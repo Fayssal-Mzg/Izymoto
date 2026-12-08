@@ -3,14 +3,15 @@
 import { useAuth } from "@/contexts/AuthContext";
 import AppleSignInButton from "@/components/auth/AppleSignInButton";
 import { socialSignInErrorMessage } from "@/lib/auth/socialErrors";
+import { safeInternalPath } from "@/lib/auth/safeInternalPath";
 import { useReservation } from "@/lib/hooks/useReservation";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { useState, useEffect } from "react";
+import { Suspense, useState, useEffect } from "react";
 import { ToastContainer, toast } from "react-toastify";
 import "react-toastify/dist/ReactToastify.css";
 
-export default function ConnexionPage() {
+function ConnexionForm() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const {
@@ -30,9 +31,10 @@ export default function ConnexionPage() {
   // Fonction pour rediriger après connexion
   const redirectAfterLogin = () => {
     // Si un redirectTo interne est passé en query param, on le privilégie.
-    // Validation : doit commencer par "/" pour éviter les open-redirects.
-    if (redirectTo && redirectTo.startsWith("/") && !redirectTo.startsWith("//")) {
-      router.push(redirectTo);
+    // Validation par safeInternalPath pour éviter les open-redirects.
+    const safeRedirect = safeInternalPath(redirectTo);
+    if (safeRedirect) {
+      router.push(safeRedirect);
       return;
     }
 
@@ -219,5 +221,13 @@ export default function ConnexionPage() {
       </div>
       <ToastContainer position="top-right" autoClose={3000} />
     </div>
+  );
+}
+
+export default function ConnexionPage() {
+  return (
+    <Suspense fallback={null}>
+      <ConnexionForm />
+    </Suspense>
   );
 }
