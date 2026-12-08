@@ -52,6 +52,18 @@ import {
 
 const db = () => getAdminFirestore();
 const DAY = 24 * 60 * 60 * 1000;
+
+// Date de course toujours dans le futur : maintenant + 10 jours, à 13 h 30 UTC (même jour à Paris).
+// Les libellés attendus sont calculés indépendamment du code applicatif (mois en dur ; heure de Paris
+// = 13 h 30 UTC + 1 h en hiver / + 2 h en été, lue via Intl uniquement pour le décalage).
+const RIDE_AT = (() => {
+  const d = new Date(Date.now() + 10 * DAY);
+  d.setUTCHours(13, 30, 0, 0);
+  return d;
+})();
+const MOIS = ["janv.", "févr.", "mars", "avr.", "mai", "juin", "juil.", "août", "sept.", "oct.", "nov.", "déc."];
+const RIDE_DAY_LABEL = `${RIDE_AT.getUTCDate()} ${MOIS[RIDE_AT.getUTCMonth()]}`;
+const RIDE_TIME_LABEL = `${new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/Paris", hour: "2-digit", hourCycle: "h23" }).format(RIDE_AT)} h 30`;
 const CRON_SECRET = "cron-secret-de-test";
 
 let n = 0;
@@ -161,7 +173,7 @@ async function seedWaiting(id: string, over: Record<string, unknown> = {}, sync 
     duree: 35,
     reservationId: `CMD-${id}`,
     prioriteReservation: false,
-    reservationDate: Timestamp.fromDate(new Date("2026-12-01T13:30:00Z")), // 14 h 30 à Paris
+    reservationDate: Timestamp.fromDate(RIDE_AT),
     createdAt: Timestamp.now(),
     ...PII,
     ...over,
@@ -346,7 +358,7 @@ describe("nouvelle course : bon public, à lui seul", () => {
     const [m] = sentMessages();
     expect(m.to).toBe(d.push);
     expect(m.title).toBe("Nouvelle course");
-    expect(m.body).toBe("Paris 1er → Aéroport d'Orly, 1 déc. 14 h 30 — 64,00 € pour vous");
+    expect(m.body).toBe(`Paris 1er → Aéroport d'Orly, ${RIDE_DAY_LABEL} ${RIDE_TIME_LABEL} — 64,00 € pour vous`);
     expect(m.data).toEqual({ type: "ride_available", bookingId: "b1" });
     assertNoPii(sentMessages());
   });
@@ -509,7 +521,7 @@ describe("course acceptée / démarrée / terminée : le client de la course seu
 
     expect((await ride("accept", driver.idToken, { bookingId: "b1" })).status).toBe(200);
     expect(sentTokens()).toEqual([passenger.push]);
-    expect(sentMessages()[0]).toMatchObject({ title: "Course acceptée", body: "Votre course du 1 déc. est acceptée : votre chauffeur se prépare." });
+    expect(sentMessages()[0]).toMatchObject({ title: "Course acceptée", body: `Votre course du ${RIDE_DAY_LABEL} est acceptée : votre chauffeur se prépare.` });
     expect(sentMessages()[0].data).toEqual({ type: "ride_accepted", bookingId: "b1" });
 
     await new Promise((r) => setTimeout(r, 5));
@@ -572,7 +584,7 @@ describe("paiement à confirmer : notification au client, en plus de l'e-mail, d
       arrivee: PII.arrivee,
       prix: 76,
       reservationId: "CMD-TEST",
-      reservationDate: Timestamp.fromDate(new Date("2026-12-01T13:30:00Z")),
+      reservationDate: Timestamp.fromDate(RIDE_AT),
       setupIntentId: "seti_saved",
       paymentMethod: "card",
       paymentStatus: "card_saved",
@@ -596,7 +608,7 @@ describe("paiement à confirmer : notification au client, en plus de l'e-mail, d
     expect(sentTokens()).toEqual([client.push]);
     expect(sentMessages()[0]).toMatchObject({
       title: "Paiement à confirmer",
-      body: "Action requise : confirmez le paiement de votre course du 1 déc.",
+      body: `Action requise : confirmez le paiement de votre course du ${RIDE_DAY_LABEL}${RIDE_DAY_LABEL.endsWith(".") ? "" : "."}`,
       data: { type: "payment_action_required", bookingId: "d1" },
     });
     assertNoPii(sentMessages(), ["client@test.dev", "Client Test"]);
