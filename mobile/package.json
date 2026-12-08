@@ -1,0 +1,23 @@
+{
+  "name": "izymoto-mobile",
+  "private": true,
+  "version": "0.1.0",
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "scripts": {
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "test": "vitest run",
+    "doctor": "npm run doctor -w @izymoto/chauffeur"
+  },
+  "devDependencies": {
+    "expo-doctor": "1.21.9",
+    "typescript": "~5.9.2",
+    "vitest": "^3.2.7"
+  },
+  "dependencies": {
+    "react": "19.3.0",
+    "react-native": "0.88.1"
+  }
+}

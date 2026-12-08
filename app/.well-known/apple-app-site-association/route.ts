@@ -18,7 +18,11 @@ export function GET() {
                 // L'exclusion passe en premier : l'inscription chauffeur reste sur le site.
                 { "/": "/chauffeur/inscription*", exclude: true, comment: "Inscription chauffeur : reste sur le web" },
                 { "/": "/chauffeur" },
-                { "/": "/chauffeur/*" },
+                // Mêmes chemins que les intent filters Android (mobile/apps/chauffeur/app.config.ts).
+                { "/": "/chauffeur/courses*" },
+                { "/": "/chauffeur/mes-courses*" },
+                { "/": "/chauffeur/profil*" },
+                { "/": "/chauffeur/connexion*" },
               ],
             },
           ]
