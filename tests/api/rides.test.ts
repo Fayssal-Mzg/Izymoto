@@ -42,6 +42,13 @@ import {
 
 const db = () => getAdminFirestore();
 
+// Date de course toujours dans le futur : maintenant + 10 jours, à 10 h UTC.
+const RIDE_AT = (() => {
+  const d = new Date(Date.now() + 10 * 24 * 60 * 60 * 1000);
+  d.setUTCHours(10, 0, 0, 0);
+  return d;
+})();
+
 let n = 0;
 const uniqueEmail = (p: string) => `${p}-${++n}@test.dev`;
 
@@ -97,7 +104,7 @@ async function seedWaiting(id: string, over: Record<string, unknown> = {}, sync 
     duree: 35,
     reservationId: `CMD-${id}`,
     prioriteReservation: false,
-    reservationDate: Timestamp.fromDate(new Date("2026-12-01T10:00:00Z")),
+    reservationDate: Timestamp.fromDate(RIDE_AT),
     createdAt: Timestamp.now(),
     ...PII,
     ...over,
@@ -734,10 +741,10 @@ describe("ridePool : aucune donnée personnelle", () => {
   });
 
   it("reservationDate du pool est un Timestamp, même si la réservation porte une chaîne ISO (course portefeuille)", async () => {
-    await seedWaiting("bi", { reservationDate: "2026-12-01T10:00:00.000Z" });
+    await seedWaiting("bi", { reservationDate: RIDE_AT.toISOString() });
     const d = (await poolDoc("bi")).data()!.reservationDate;
     expect(d).toBeInstanceOf(Timestamp);
-    expect(d.toDate().toISOString()).toBe("2026-12-01T10:00:00.000Z");
+    expect(d.toDate().toISOString()).toBe(RIDE_AT.toISOString());
     await seedWaiting("bt");
     expect((await poolDoc("bt")).data()!.reservationDate).toBeInstanceOf(Timestamp);
   });

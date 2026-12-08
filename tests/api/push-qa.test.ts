@@ -48,6 +48,13 @@ import {
 
 const db = () => getAdminFirestore();
 const DAY = 24 * 60 * 60 * 1000;
+
+// Date de course toujours dans le futur : maintenant + 10 jours, à 13 h 30 UTC.
+const RIDE_AT = (() => {
+  const d = new Date(Date.now() + 10 * DAY);
+  d.setUTCHours(13, 30, 0, 0);
+  return d;
+})();
 const CRON_SECRET = "cron-secret-de-test";
 
 let n = 0;
@@ -117,7 +124,7 @@ async function seedWaiting(id: string, over: Record<string, unknown> = {}, sync 
     duree: 35,
     reservationId: `CMD-${id}`,
     prioriteReservation: false,
-    reservationDate: Timestamp.fromDate(new Date("2026-12-01T13:30:00Z")),
+    reservationDate: Timestamp.fromDate(RIDE_AT),
     createdAt: Timestamp.now(),
     name: "Jean Dupont",
     phone: "+33612345678",
