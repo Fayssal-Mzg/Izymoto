@@ -479,6 +479,86 @@ describe("suppression complète d'un client", () => {
     expect(await authUserExists(u.uid)).toBe(false);
   });
 
+  it("M1a : appleRevocation (ok / failed) est journalisée ; toute autre valeur est ignorée", async () => {
+    for (const [value, expected] of [["failed", "failed"], ["ok", "ok"], ["n-importe-quoi", undefined]] as const) {
+      await resetEmulators();
+      const u = await client(`apple-${value}`);
+      expect((await self(u.idToken, { appleRevocation: value })).status).toBe(200);
+      const audit = (await db().collection("auditLogs").where("action", "==", "account.delete").get()).docs[0].data();
+      expect(audit.details.appleRevocation).toBe(expected);
+    }
+  });
+
+  it("M1a : appleLinked journalisé d'après les fournisseurs du compte Auth (apple.com -> true, e-mail -> false)", async () => {
+    // Compte créé par Apple dans l'émulateur Auth (jeton d'identité non signé accepté).
+    const host = process.env.FIREBASE_AUTH_EMULATOR_HOST ?? "127.0.0.1:9099";
+    const sub = `apple-sub-${++n}`;
+    const idp = await fetch(`http://${host}/identitytoolkit.googleapis.com/v1/accounts:signInWithIdp?key=fake-api-key`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        postBody: `id_token=${encodeURIComponent(JSON.stringify({ sub, email: uniqueEmail("apple"), email_verified: true }))}&providerId=apple.com`,
+        requestUri: "http://localhost",
+        returnSecureToken: true,
+      }),
+    });
+    expect(idp.ok).toBe(true);
+    const apple = (await idp.json()) as { localId: string; idToken: string };
+    const record = await getAdminAuth().getUser(apple.localId);
+    expect(record.providerData.map((p) => p.providerId)).toContain("apple.com");
+    await seedUserDoc(apple.localId, { email: record.email });
+    expect((await self(apple.idToken)).status).toBe(200);
+
+    const mail = await client("mail");
+    expect((await self(mail.idToken)).status).toBe(200);
+
+    const audits = (await db().collection("auditLogs").where("action", "==", "account.delete").get()).docs.map((d) => d.data());
+    expect(audits.map((a) => a.details.appleLinked).sort()).toEqual([false, true]);
+  });
+
+  it("M1a : appleRevocation absent, mal typé ou inattendu : ignoré, suppression inchangée, rien dans le journal", async () => {
+    const bodies: unknown[] = [undefined, {}, { appleRevocation: null }, { appleRevocation: true }, { appleRevocation: 1 },
+      { appleRevocation: ["ok"] }, { appleRevocation: { v: "ok" } }, { appleRevocation: "OK" }, { appleRevocation: " ok" }, { appleRevocation: "" }, null, [], "ok"];
+    for (const body of bodies) {
+      await resetEmulators();
+      const u = await client("ar");
+      const res = await self(u.idToken, body);
+      expect(res.status, JSON.stringify(body)).toBe(200);
+      expect(await res.json()).toEqual({ deleted: true });
+      expect(await authUserExists(u.uid)).toBe(false);
+      const audit = (await db().collection("auditLogs").where("action", "==", "account.delete").get()).docs[0].data();
+      expect(audit.details, JSON.stringify(body)).not.toHaveProperty("appleRevocation");
+    }
+  });
+
+  it("M1a : corps non JSON : la suppression a lieu quand même, sans appleRevocation", async () => {
+    const u = await client("nj");
+    const req = new Request("http://localhost/api/account/delete", {
+      method: "POST",
+      headers: { "content-type": "application/json", authorization: `Bearer ${u.idToken}` },
+      body: "{pas du json",
+    });
+    expect((await deleteSelf(req)).status).toBe(200);
+    expect(await authUserExists(u.uid)).toBe(false);
+    const audit = (await db().collection("auditLogs").where("action", "==", "account.delete").get()).docs[0].data();
+    expect(audit.details).not.toHaveProperty("appleRevocation");
+  });
+
+  it("M1a : appleRevocation n'ouvre aucun accès : sans jeton 401 et rien n'est supprimé ; l'uid du corps ne change pas la cible", async () => {
+    const a = await client("ap-a");
+    const b = await client("ap-b");
+    expect((await self(undefined, { appleRevocation: "ok" })).status).toBe(401);
+    expect(await authUserExists(a.uid)).toBe(true);
+    expect((await self(a.idToken, { appleRevocation: "ok", uid: b.uid, subject: b.uid })).status).toBe(200);
+    expect(await authUserExists(a.uid)).toBe(false);
+    expect(await authUserExists(b.uid)).toBe(true);
+    expect(await exists(`users/${b.uid}`)).toBe(true);
+    const audits = (await db().collection("auditLogs").where("action", "==", "account.delete").get()).docs.map((d) => d.data());
+    expect(audits).toHaveLength(1);
+    expect(audits[0].subject).toMatch(ANON_RE);
+    expect(JSON.stringify(audits[0])).not.toContain(b.uid);
+  });
+
   it("le corps est ignoré : impossible de supprimer un autre compte via /api/account/delete", async () => {
     const a = await client("a");
     const b = await client("b");
