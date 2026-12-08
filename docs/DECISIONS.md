@@ -169,6 +169,15 @@ Expo / React Native (TypeScript) ; appli **Chauffeur d'abord**, Client ensuite ;
 - `expo-updates` activé dès M1, un canal par profil.
 - Agent `mobile-expo` créé dès M1 (avance la phase 4 de D-007).
 
+## D-019 — Reliquats de sécurité relevés en M1a (lot 2.4)
+**Date** : 2026-12-08 · **Statut** : validée (porte 1, cadrage `docs/plans/2026-12-08-lot-2.4-reliquats-securite.md`, options recommandées retenues)
+
+- Route de diagnostic `/api/limova/ping` supprimée (exposait sans connexion les conversations du chatbot) ; un diagnostic Limova futur se fait en local ou derrière `requireAdmin`.
+- En-têtes CORS globaux de `vercel.json` supprimés (aucun appelant légitime ; une ouverture future se fera route par route, vers une origine précise). Répond au point CORS de D-012.
+- `redirectTo` validé par une fonction unique (chemin interne, même origine), utilisée par `/connexion` et `/inscription`.
+- Rôle `driver` posé par le client dans `users/{uid}` : **voulu** (inscription chauffeur d'un compte existant) ; il n'ouvre que l'affichage de l'espace chauffeur, les données exigent `drivers/{uid}.status == "active"` posé par l'admin.
+- Fusion après M1a (même fichier `app/connexion/page.tsx`).
+
 ---
 
 ## Qui voit quoi (référence d'isolation)
