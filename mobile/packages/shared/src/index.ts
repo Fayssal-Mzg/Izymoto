@@ -1,3 +1,4 @@
+export * from "./appleRevocation";
 export * from "./account";
 export * from "./apiClient";
 export * from "./auth";

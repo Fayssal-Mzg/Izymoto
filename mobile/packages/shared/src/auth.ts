@@ -16,7 +16,8 @@ import {
 import { GoogleSignin, isSuccessResponse } from "@react-native-google-signin/google-signin";
 import { Platform } from "react-native";
 import { AuthCancelledError } from "./authErrors";
-import { googleClientIds } from "./config";
+import { revokeAppleCode, type AppleRevocationResult } from "./appleRevocation";
+import { firebaseConfig, googleClientIds } from "./config";
 import { getFirebaseAuth } from "./firebase";
 import { createAppleNonce } from "./nonce";
 
@@ -63,7 +64,11 @@ export async function isAppleSignInAvailable(): Promise<boolean> {
 }
 
 // Nonce : valeur brute aléatoire pour Firebase, empreinte SHA-256 pour Apple.
-async function appleCredential(): Promise<{ credential: AuthCredential; fullName: string | null }> {
+async function appleCredential(): Promise<{
+  credential: AuthCredential;
+  fullName: string | null;
+  authorizationCode: string | null;
+}> {
   const nonce = await createAppleNonce({
     getRandomBytes: (n) => Crypto.getRandomBytes(n),
     sha256Hex: (value) => Crypto.digestStringAsync(Crypto.CryptoDigestAlgorithm.SHA256, value),
@@ -86,7 +91,11 @@ async function appleCredential(): Promise<{ credential: AuthCredential; fullName
   const parts = [apple.fullName?.givenName, apple.fullName?.familyName].filter(
     (p): p is string => typeof p === "string" && p.trim().length > 0
   );
-  return { credential, fullName: parts.length > 0 ? parts.join(" ").trim() : null };
+  return {
+    credential,
+    fullName: parts.length > 0 ? parts.join(" ").trim() : null,
+    authorizationCode: apple.authorizationCode ?? null,
+  };
 }
 
 export async function signInWithApple(): Promise<void> {
@@ -118,13 +127,34 @@ export function methodsOf(user: User): SignInMethod[] {
   return methods;
 }
 
-export async function reauthenticate(user: User, method: SignInMethod, password?: string): Promise<void> {
+// Reconnexion selon la méthode. Pour Apple, renvoie le code d'autorisation de cette
+// reconnexion (à utiliser une seule fois pour la révocation) ; null sinon.
+export async function reauthenticate(user: User, method: SignInMethod, password?: string): Promise<string | null> {
   if (method === "password") {
     await reauthenticateWithCredential(user, EmailAuthProvider.credential(user.email ?? "", password ?? ""));
   } else if (method === "google") {
     await reauthenticateWithCredential(user, await googleCredential());
   } else {
-    await reauthenticateWithCredential(user, (await appleCredential()).credential);
+    const { credential, authorizationCode } = await appleCredential();
+    await reauthenticateWithCredential(user, credential);
+    return authorizationCode;
+  }
+  return null;
+}
+
+// Révoque le jeton Apple du compte avec le code de la reconnexion Apple (jeton Firebase frais).
+// Ne lève jamais d'exception : "ok" ou "failed" (la suppression continue dans tous les cas).
+export async function revokeAppleAuthorizationCode(
+  code: string | null | undefined,
+  iosBundleId?: string
+): Promise<AppleRevocationResult> {
+  if (!code) return "failed";
+  try {
+    const user = getFirebaseAuth().currentUser;
+    const idToken = user ? await user.getIdToken(true) : null;
+    return await revokeAppleCode(code, idToken, { apiKey: firebaseConfig.apiKey, iosBundleId });
+  } catch {
+    return "failed";
   }
 }
 

@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { Alert, View } from "react-native";
+import Constants from "expo-constants";
 import {
   AuthCancelledError,
   authErrorMessage,
@@ -7,6 +8,7 @@ import {
   isAppleSignInAvailable,
   methodsOf,
   reauthenticate,
+  revokeAppleAuthorizationCode,
   getFirebaseAuth,
   type SignInMethod,
 } from "@izymoto/shared";
@@ -68,11 +70,17 @@ export function AccountActions() {
         setError("Saisissez votre mot de passe pour confirmer.");
         return;
       }
-      await reauthenticate(user, method, password);
-      // Révocation du jeton Apple : `revokeAccessToken` (Firebase JS) attend un jeton d'accès
-      // Apple, que la connexion native ne fournit pas (seulement identityToken et
-      // authorizationCode). Résultat honnête : "failed", journalisé par le serveur.
-      await deleteAccountOnServer(user, methods.includes("apple") ? "failed" : undefined);
+      let appleCode: string | null = null;
+      if (method === "password") await reauthenticate(user, "password", password);
+      // Compte lié à Apple (avec ou sans mot de passe) : reconnexion Apple (nouveau nonce), dont
+      // le code d'autorisation sert à révoquer le jeton Apple, comme sur le web.
+      if (method === "apple" || (methods.includes("apple") && appleOk)) appleCode = await reauthenticate(user, "apple");
+      else if (method === "google") await reauthenticate(user, "google");
+      // Révocation via l'API REST Identity Toolkit (code d'autorisation) ; un échec ne bloque
+      // jamais la suppression : le serveur le journalise. Sans code (Apple indisponible), "failed".
+      const appleRevocation = methods.includes("apple") ? await revokeAppleAuthorizationCode(appleCode, Constants.expoConfig?.ios?.bundleIdentifier)
+        : undefined;
+      await deleteAccountOnServer(user, appleRevocation);
       await closeLocalSession();
       Alert.alert("Compte supprimé", "Votre compte a été supprimé.");
     } catch (e) {

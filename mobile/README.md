@@ -54,6 +54,16 @@ Une compilation `production` échoue si une variable obligatoire manque (`app.co
    Profils (`eas.json`) : `development` (client de développement), `preview` (installation interne), `production` (TestFlight / AAB). Numéros de version gérés par EAS (`appVersionSource: remote`, incrément automatique en production). Mises à jour JavaScript : canal `development` / `preview` / `production` selon le profil.
 6. Fournir l'icône de l'appli (PNG 1024×1024) : non incluse dans ce lot.
 
+## Révocation du jeton Apple à la suppression du compte (règle Apple 5.1.1(v))
+
+Après la reconnexion Apple, l'appli appelle directement `POST https://identitytoolkit.googleapis.com/v2/accounts:revokeToken?key=<EXPO_PUBLIC_FIREBASE_API_KEY>` (code dans `packages/shared/src/appleRevocation.ts`) avec `{ providerId: "apple.com", tokenType: "CODE", token: <authorizationCode>, idToken: <jeton Firebase frais> }`. Google échange le code contre un jeton Apple puis le révoque. Résultat `ok` ou `failed` transmis à `/api/account/delete` (`appleRevocation`) pour le journal ; un échec ne bloque jamais la suppression.
+
+Prérequis pour que la révocation fonctionne (sinon elle renvoie `failed`) :
+- fournisseur **Apple** activé dans Firebase Authentication, avec l'identifiant d'équipe, l'identifiant de clé et la clé `.p8` « Sign in with Apple » saisis dans la console Firebase (jamais dans le dépôt) ;
+- appli iOS `com.izymoto.chauffeur` déclarée dans le **même projet Firebase** que celui de la compilation (production pour `production`, staging pour `development` et `preview`).
+
+À vérifier sur iPhone réel (non vérifiable sans appareil) : la requête REST renvoie 200 pour un code issu de la connexion native, et l'appli disparaît de « Identifiant Apple → Se connecter avec Apple » (le champ `redirectUri` que la documentation Google exige pour `CODE` n'est pas envoyé ; si Google répond 400 à cause de lui, la révocation restera `failed` et il faudra revoir le corps).
+
 ## Règles de l'appli
 
 - Le serveur est la source de vérité : aucune logique de prix, de paiement, de statut ni de rôle dans l'appli ; l'appli ne crée ni ne modifie aucun profil (`users`, `drivers`).
