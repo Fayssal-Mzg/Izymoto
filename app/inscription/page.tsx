@@ -1,17 +1,22 @@
 "use client";
 
 import { useAuth } from "@/contexts/AuthContext";
+import AppleSignInButton, { appleSignInEnabled } from "@/components/auth/AppleSignInButton";
+import { socialSignInErrorMessage } from "@/lib/auth/socialErrors";
+import { safeInternalPath } from "@/lib/auth/safeInternalPath";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
+import { Suspense, useState } from "react";
 
-export default function InscriptionPage() {
+function InscriptionForm() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [error, setError] = useState("");
-  const { signUp, signInWithGoogle } = useAuth();
+  const { signUp, signInWithGoogle, signInWithApple } = useAuth();
   const router = useRouter();
+  const searchParams = useSearchParams();
+  const redirectTo = safeInternalPath(searchParams?.get("redirectTo") ?? null);
 
   const handleSignUp = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -23,7 +28,7 @@ export default function InscriptionPage() {
     try {
       setError("");
       await signUp(email, password);
-      router.push("/");
+      router.push(redirectTo ?? "/");
     } catch (err: any) {
       if (err.code === "auth/email-already-in-use") {
         setError("Cette adresse email est déjà utilisée");
@@ -39,9 +44,22 @@ export default function InscriptionPage() {
   const handleGoogleSignIn = async () => {
     try {
       await signInWithGoogle();
-      router.push("/");
+      router.push(redirectTo ?? "/");
     } catch (err: unknown) {
-      setError("Échec de la connexion avec Google.");
+      const message = socialSignInErrorMessage(err, "Google");
+      if (message) setError(message);
+      console.error(err);
+    }
+  };
+
+  const handleAppleSignIn = async () => {
+    try {
+      setError("");
+      await signInWithApple();
+      router.push(redirectTo ?? "/");
+    } catch (err: unknown) {
+      const message = socialSignInErrorMessage(err, "Apple");
+      if (message) setError(message);
       console.error(err);
     }
   };
@@ -164,6 +182,12 @@ export default function InscriptionPage() {
               Continuer avec Google
             </button>
           </div>
+
+          {appleSignInEnabled && (
+            <div className="mt-3">
+              <AppleSignInButton onClick={handleAppleSignIn} />
+            </div>
+          )}
         </div>
 
         <div className="text-center mt-4">
@@ -179,5 +203,13 @@ export default function InscriptionPage() {
         </div>
       </div>
     </div>
+  );
+}
+
+export default function InscriptionPage() {
+  return (
+    <Suspense fallback={null}>
+      <InscriptionForm />
+    </Suspense>
   );
 }

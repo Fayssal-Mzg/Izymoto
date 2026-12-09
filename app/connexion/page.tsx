@@ -1,18 +1,26 @@
 "use client";
 
 import { useAuth } from "@/contexts/AuthContext";
+import AppleSignInButton, { appleSignInEnabled } from "@/components/auth/AppleSignInButton";
+import { socialSignInErrorMessage } from "@/lib/auth/socialErrors";
+import { safeInternalPath } from "@/lib/auth/safeInternalPath";
 import { useReservation } from "@/lib/hooks/useReservation";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { useState, useEffect } from "react";
+import { Suspense, useState, useEffect } from "react";
 import { ToastContainer, toast } from "react-toastify";
 import "react-toastify/dist/ReactToastify.css";
 
-export default function ConnexionPage() {
+function ConnexionForm() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  const { logIn, signInWithGoogle, reservationDetails, setReservationDetails } =
-    useAuth();
+  const {
+    logIn,
+    signInWithGoogle,
+    signInWithApple,
+    reservationDetails,
+    setReservationDetails,
+  } = useAuth();
   const { navigateToReservation } = useReservation();
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -23,9 +31,10 @@ export default function ConnexionPage() {
   // Fonction pour rediriger après connexion
   const redirectAfterLogin = () => {
     // Si un redirectTo interne est passé en query param, on le privilégie.
-    // Validation : doit commencer par "/" pour éviter les open-redirects.
-    if (redirectTo && redirectTo.startsWith("/") && !redirectTo.startsWith("//")) {
-      router.push(redirectTo);
+    // Validation par safeInternalPath pour éviter les open-redirects.
+    const safeRedirect = safeInternalPath(redirectTo);
+    if (safeRedirect) {
+      router.push(safeRedirect);
       return;
     }
 
@@ -68,7 +77,20 @@ export default function ConnexionPage() {
       // Rediriger avec la nouvelle logique
       redirectAfterLogin();
     } catch (err) {
-      toast.error("Échec de la connexion avec Google.");
+      const message = socialSignInErrorMessage(err, "Google");
+      if (message) toast.error(message);
+      console.error(err);
+    }
+  };
+
+  const handleAppleSignIn = async () => {
+    try {
+      await signInWithApple();
+      toast.success("Connexion avec Apple réussie!");
+      redirectAfterLogin();
+    } catch (err) {
+      const message = socialSignInErrorMessage(err, "Apple");
+      if (message) toast.error(message);
       console.error(err);
     }
   };
@@ -179,6 +201,12 @@ export default function ConnexionPage() {
               Continuer avec Google
             </button>
           </div>
+
+          {appleSignInEnabled && (
+            <div className="mt-3">
+              <AppleSignInButton onClick={handleAppleSignIn} />
+            </div>
+          )}
         </div>
 
         <div className="text-center mt-4">
@@ -195,5 +223,13 @@ export default function ConnexionPage() {
       </div>
       <ToastContainer position="top-right" autoClose={3000} />
     </div>
+  );
+}
+
+export default function ConnexionPage() {
+  return (
+    <Suspense fallback={null}>
+      <ConnexionForm />
+    </Suspense>
   );
 }

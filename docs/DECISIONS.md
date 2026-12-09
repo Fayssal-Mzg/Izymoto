@@ -60,7 +60,7 @@ Aucune modification de `firestore.rules` avant que les tests des règles sur l'�
 
 Le chef de projet est la session principale. Fayssal valide le plan (porte 1) et le résultat (porte 2). Agents actifs en phase 0 : `dev-fullstack`, `securite-reviewer`, `qa-tests`. Les agents suivants sont ajoutés plus tard, si la chaîne a fait ses preuves :
 - phases 2-3 : `paiements-stripe` (portefeuilles, Stripe, factures, Factur-X), `conformite-juridique` (signale, ne valide pas : RGPD, mentions de facture, CGV, réglementation taxi moto), `produit-btob` (parcours et textes pour dirigeants et services achats) ;
-- phase 4 : `mobile-expo`.
+- phase 4 : `mobile-expo` (avancé au lot M1, voir D-018).
 
 Les rapports à Fayssal font 10 lignes au maximum. Les rapports détaillés des agents sont conservés dans `docs/rapports/`.
 
@@ -156,6 +156,27 @@ Expo / React Native (TypeScript) ; appli **Chauffeur d'abord**, Client ensuite ;
 - « Nouvelle course » envoyée à tous les chauffeurs validés en service, sans filtrage par zone.
 - `EXPO_ACCESS_TOKEN` obligatoire en production, créé par Fayssal dans le compte Expo de la société (M0) et ajouté aux variables Vercel avant la mise en production ; les tests n'en ont pas besoin.
 - Jetons d'appareil à mentionner dans la politique de confidentialité (prérequis stores n° 4).
+
+## D-018 — Socle mobile et « Se connecter avec Apple » (lot M1)
+**Date** : 2026-12-08 · **Statut** : validée (porte 1, cadrage `docs/plans/2026-12-08-lot-M1-socle-mobile.md`, options recommandées retenues)
+
+- Deux sous-lots : **M1a** (Apple sur le web + serveur) puis **M1b** (socle `mobile/` + appli Chauffeur minimale), chacun sur sa branche.
+- `mobile/` autonome : espaces de travail `apps/chauffeur` (M1), `apps/client` (M4), `packages/shared` ; un seul code iOS/Android par appli.
+- SDK JavaScript Firebase dans l'appli ; Google via `@react-native-google-signin/google-signin` ; Apple sur iPhone et web uniquement, pas sur Android.
+- Révocation des jetons Apple à la suppression côté appareil (`revokeAccessToken`), sans nouveau secret serveur ; un échec ne bloque pas la suppression et est journalisé.
+- L'appli Chauffeur ne crée aucun profil : compte sans rôle `driver` → information, lien vers l'inscription web, suppression possible.
+- Compilations `production` / TestFlight sur le projet Firebase de production ; `development` / `preview` sur staging.
+- `expo-updates` activé dès M1, un canal par profil.
+- Agent `mobile-expo` créé dès M1 (avance la phase 4 de D-007).
+
+## D-019 — Reliquats de sécurité relevés en M1a (lot 2.4)
+**Date** : 2026-12-08 · **Statut** : validée (porte 1, cadrage `docs/plans/2026-12-08-lot-2.4-reliquats-securite.md`, options recommandées retenues)
+
+- Route de diagnostic `/api/limova/ping` supprimée (exposait sans connexion les conversations du chatbot) ; un diagnostic Limova futur se fait en local ou derrière `requireAdmin`.
+- En-têtes CORS globaux de `vercel.json` supprimés (aucun appelant légitime ; une ouverture future se fera route par route, vers une origine précise). Répond au point CORS de D-012.
+- `redirectTo` validé par une fonction unique (chemin interne, même origine), utilisée par `/connexion` et `/inscription`.
+- Rôle `driver` posé par le client dans `users/{uid}` : **voulu** (inscription chauffeur d'un compte existant) ; il n'ouvre que l'affichage de l'espace chauffeur, les données exigent `drivers/{uid}.status == "active"` posé par l'admin.
+- Fusion après M1a (même fichier `app/connexion/page.tsx`).
 
 ---
 
