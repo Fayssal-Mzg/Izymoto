@@ -84,6 +84,20 @@ describe("compte client / particulier — AuthContext, bookings.js, useWallet*",
     );
   });
 
+  it("M1a : un profil créé par « Se connecter avec Apple » (mêmes champs que Google) passe ; rôle admin / isAdmin true refusés", async () => {
+    const profile = (uid: string) => ({
+      uid, email: "apple@privaterelay.appleid.com", displayName: null, photoURL: null, role: "client",
+      createdAt: new Date(), lastLogin: new Date(), isAdmin: false,
+    });
+    await assertSucceeds(env.authenticatedContext("appleUser").firestore().collection("users").doc("appleUser").set(profile("appleUser")));
+    await assertSucceeds(env.authenticatedContext("appleUser2").firestore().collection("users").doc("appleUser2").set({ ...profile("appleUser2"), displayName: "Prénom Nom", photoURL: "https://x/y.png" }));
+    const bad = env.authenticatedContext("appleBad").firestore().collection("users").doc("appleBad");
+    await assertFails(bad.set({ ...profile("appleBad"), role: "admin" }));
+    await assertFails(bad.set({ ...profile("appleBad"), isAdmin: true }));
+    await assertFails(bad.set({ ...profile("appleBad"), companyId: COMPANY_A }));
+    await assertFails(env.authenticatedContext("appleOther").firestore().collection("users").doc("appleVictim").set(profile("appleVictim")));
+  });
+
   it("lit et met à jour son profil (lastLogin, téléphone, nom, pendingReservation)", async () => {
     const db = as.client().firestore();
     await assertSucceeds(db.collection("users").doc(UID.client).get());

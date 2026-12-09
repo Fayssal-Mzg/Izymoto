@@ -38,5 +38,5 @@
     "lib/hooks/useUserInformation.js",
     "lib/hooks/useReservation.js"
   ],
-  "exclude": ["node_modules"]
+  "exclude": ["node_modules", "mobile"]
 }

@@ -7,6 +7,7 @@ import {
   signInWithEmailAndPassword,
   signOut,
   GoogleAuthProvider,
+  OAuthProvider,
   signInWithPopup,
   User,
   updateProfile,
@@ -45,6 +46,7 @@ interface AuthContextType {
   logIn: (email: string, password: string) => Promise<void>;
   logOut: () => Promise<void>;
   signInWithGoogle: () => Promise<void>;
+  signInWithApple: () => Promise<void>;
   setReservationDetails: (details: ReservationDetails) => void;
   clearReservationDetails: () => void;
   updatePhoneNumber: (phoneNumber: string) => Promise<void>;
@@ -211,6 +213,45 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     }
   };
 
+  // Apple ne transmet le nom qu'à la première connexion : on n'enregistre que ce que
+  // Firebase expose (displayName), sans rien inventer. Même profil que Google (rôle client).
+  const signInWithApple = async () => {
+    const provider = new OAuthProvider("apple.com");
+    provider.addScope("email");
+    provider.addScope("name");
+    const userCredential = await signInWithPopup(auth, provider);
+    const user = userCredential.user;
+
+    const userDoc = await getDoc(doc(db, "users", user.uid));
+
+    if (!userDoc.exists()) {
+      await setDoc(doc(db, "users", user.uid), {
+        uid: user.uid,
+        email: user.email,
+        displayName: user.displayName || null,
+        photoURL: user.photoURL,
+        role: "client",
+        createdAt: serverTimestamp(),
+        lastLogin: serverTimestamp(),
+        isAdmin: false,
+        ...(reservationDetails
+          ? { pendingReservation: reservationDetails }
+          : {}),
+      });
+    } else {
+      await setDoc(
+        doc(db, "users", user.uid),
+        {
+          lastLogin: serverTimestamp(),
+          ...(reservationDetails
+            ? { pendingReservation: reservationDetails }
+            : {}),
+        },
+        { merge: true }
+      );
+    }
+  };
+
   const logOut = async () => {
     await signOut(auth);
   };
@@ -245,6 +286,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
         logIn,
         logOut,
         signInWithGoogle,
+        signInWithApple,
         setReservationDetails,
         clearReservationDetails,
         updatePhoneNumber,

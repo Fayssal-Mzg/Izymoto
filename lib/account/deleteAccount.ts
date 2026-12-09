@@ -46,6 +46,7 @@ export interface DeletionCheck {
   email: string | null;
   companyId: string | null;
   isCompanyOwner: boolean;
+  appleLinked: boolean;
 }
 
 // Vérifications préalables : aucune écriture.
@@ -107,7 +108,8 @@ export async function checkAccountDeletable(uid: string): Promise<DeletionCheck>
   // E-mail utilisé pour retrouver devis invités et invitations : seulement s'il est
   // VÉRIFIÉ (sinon un compte créé avec l'adresse d'un tiers effacerait ses données).
   const email = authUser?.emailVerified === true && authUser.email ? authUser.email.toLowerCase() : null;
-  return { uid, email, companyId, isCompanyOwner };
+  const appleLinked = authUser?.providerData.some((p) => p.providerId === "apple.com") === true;
+  return { uid, email, companyId, isCompanyOwner, appleLinked };
 }
 
 async function forEachDoc(query: Query, apply: (batch: FirebaseFirestore.WriteBatch, doc: FirebaseFirestore.QueryDocumentSnapshot) => void) {
@@ -137,7 +139,8 @@ function pseudonymizedBooking(b: DocumentData, anon: string, uid: string, now: T
 
 export async function deleteAccount(
   uid: string,
-  actor: { uid: string; role: "self" | "admin" }
+  actor: { uid: string; role: "self" | "admin" },
+  options: { appleRevocation?: "ok" | "failed" } = {}
 ): Promise<{ bookings: number; transactions: number }> {
   const db = getAdminFirestore();
   const userRef = db.collection("users").doc(uid);
@@ -187,7 +190,7 @@ export async function deleteAccount(
   }
   const now = Timestamp.now();
   try {
-    return await eraseAccountData({ uid, anon, now, email, check, actor, userRef, driverRef, driverExists: driverSnap.exists, bucketName });
+    return await eraseAccountData({ uid, anon, now, email, check, actor, appleRevocation: options.appleRevocation, userRef, driverRef, driverExists: driverSnap.exists, bucketName });
   } catch (err) {
     // Échec en cours de route : le compte reste utilisable (recharges créditées) et
     // la suppression peut être relancée avec le même pseudonyme.
@@ -203,6 +206,7 @@ async function eraseAccountData(p: {
   email: string | null;
   check: DeletionCheck;
   actor: { uid: string; role: "self" | "admin" };
+  appleRevocation?: "ok" | "failed";
   userRef: FirebaseFirestore.DocumentReference;
   driverRef: FirebaseFirestore.DocumentReference;
   driverExists: boolean;
@@ -340,7 +344,7 @@ async function eraseAccountData(p: {
     actorRole: actor.role,
     actorUid: actor.role === "self" ? anon : actor.uid,
     subject: anon,
-    details: { bookings, transactions },
+    details: { bookings, transactions, appleLinked: check.appleLinked, ...(p.appleRevocation ? { appleRevocation: p.appleRevocation } : {}) },
     at: now,
   });
   // Un appareil enregistré pendant la suppression ne doit pas survivre au compte.

@@ -60,7 +60,7 @@ Aucune modification de `firestore.rules` avant que les tests des règles sur l'�
 
 Le chef de projet est la session principale. Fayssal valide le plan (porte 1) et le résultat (porte 2). Agents actifs en phase 0 : `dev-fullstack`, `securite-reviewer`, `qa-tests`. Les agents suivants sont ajoutés plus tard, si la chaîne a fait ses preuves :
 - phases 2-3 : `paiements-stripe` (portefeuilles, Stripe, factures, Factur-X), `conformite-juridique` (signale, ne valide pas : RGPD, mentions de facture, CGV, réglementation taxi moto), `produit-btob` (parcours et textes pour dirigeants et services achats) ;
-- phase 4 : `mobile-expo`.
+- phase 4 : `mobile-expo` (avancé au lot M1, voir D-018).
 
 Les rapports à Fayssal font 10 lignes au maximum. Les rapports détaillés des agents sont conservés dans `docs/rapports/`.
 
@@ -156,6 +156,18 @@ Expo / React Native (TypeScript) ; appli **Chauffeur d'abord**, Client ensuite ;
 - « Nouvelle course » envoyée à tous les chauffeurs validés en service, sans filtrage par zone.
 - `EXPO_ACCESS_TOKEN` obligatoire en production, créé par Fayssal dans le compte Expo de la société (M0) et ajouté aux variables Vercel avant la mise en production ; les tests n'en ont pas besoin.
 - Jetons d'appareil à mentionner dans la politique de confidentialité (prérequis stores n° 4).
+
+## D-018 — Socle mobile et « Se connecter avec Apple » (lot M1)
+**Date** : 2026-12-08 · **Statut** : validée (porte 1, cadrage `docs/plans/2026-12-08-lot-M1-socle-mobile.md`, options recommandées retenues)
+
+- Deux sous-lots : **M1a** (Apple sur le web + serveur) puis **M1b** (socle `mobile/` + appli Chauffeur minimale), chacun sur sa branche.
+- `mobile/` autonome : espaces de travail `apps/chauffeur` (M1), `apps/client` (M4), `packages/shared` ; un seul code iOS/Android par appli.
+- SDK JavaScript Firebase dans l'appli ; Google via `@react-native-google-signin/google-signin` ; Apple sur iPhone et web uniquement, pas sur Android.
+- Révocation des jetons Apple à la suppression côté appareil, sans nouveau secret serveur ; un échec ne bloque pas la suppression et est journalisé. Web : `revokeAccessToken`. Appli iPhone (option A, décision de Fayssal du 2026-12-08) : appel direct de l'API Firebase `accounts:revokeToken` avec le code d'autorisation Apple, le SDK JS ne sachant révoquer qu'un jeton d'accès. Le résultat journalisé (`appleRevocation`) est déclaré par l'appareil, non vérifié par le serveur : ce n'est pas une preuve de révocation.
+- L'appli Chauffeur ne crée aucun profil : compte sans rôle `driver` → information, lien vers l'inscription web, suppression possible.
+- Compilations `production` / TestFlight sur le projet Firebase de production ; `development` / `preview` sur staging.
+- `expo-updates` activé dès M1, un canal par profil.
+- Agent `mobile-expo` créé dès M1 (avance la phase 4 de D-007).
 
 ---
 

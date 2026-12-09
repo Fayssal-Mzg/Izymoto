@@ -14,6 +14,7 @@ import {
   EmailAuthProvider,
   GoogleAuthProvider,
   OAuthProvider,
+  revokeAccessToken,
   getAuth,
   signOut,
   User,
@@ -197,17 +198,37 @@ export default function ProfilPage() {
     setDeleteError("");
     setDeleting(true);
     try {
+      // Résultat de la révocation du jeton Apple (D-018), transmis au serveur pour le journal.
+      let appleRevocation: "ok" | "failed" | undefined;
+      const hasApple = user.providerData.some((p) => p.providerId === "apple.com");
       if (usesPassword) {
         await reauthenticateWithCredential(user, EmailAuthProvider.credential(user.email ?? "", password));
-      } else if (user.providerData.some((p) => p.providerId === "apple.com")) {
-        await reauthenticateWithPopup(user, new OAuthProvider("apple.com"));
-      } else {
+      }
+      if (hasApple) {
+        // Compte lié à Apple (avec ou sans mot de passe) : reconnexion Apple puis révocation.
+        const result = await reauthenticateWithPopup(user, new OAuthProvider("apple.com"));
+        // Apple exige la révocation de ses jetons à la suppression du compte. Un échec ne
+        // bloque jamais la suppression : il est journalisé côté serveur.
+        try {
+          const accessToken = OAuthProvider.credentialFromResult(result)?.accessToken;
+          if (!accessToken) throw new Error("Jeton Apple indisponible");
+          await revokeAccessToken(getAuth(), accessToken);
+          appleRevocation = "ok";
+        } catch (revokeError) {
+          console.error("Révocation du jeton Apple impossible:", revokeError);
+          appleRevocation = "failed";
+        }
+      } else if (!usesPassword) {
         await reauthenticateWithPopup(user, new GoogleAuthProvider());
       }
       const token = await user.getIdToken(true);
       const res = await fetch("/api/account/delete", {
         method: "POST",
-        headers: { Authorization: `Bearer ${token}` },
+        headers: {
+          Authorization: `Bearer ${token}`,
+          ...(appleRevocation ? { "Content-Type": "application/json" } : {}),
+        },
+        ...(appleRevocation ? { body: JSON.stringify({ appleRevocation }) } : {}),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {

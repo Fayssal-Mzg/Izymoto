@@ -1,6 +1,8 @@
 "use client";
 
 import { useAuth } from "@/contexts/AuthContext";
+import AppleSignInButton from "@/components/auth/AppleSignInButton";
+import { socialSignInErrorMessage } from "@/lib/auth/socialErrors";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
@@ -10,7 +12,7 @@ export default function InscriptionPage() {
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [error, setError] = useState("");
-  const { signUp, signInWithGoogle } = useAuth();
+  const { signUp, signInWithGoogle, signInWithApple } = useAuth();
   const router = useRouter();
 
   const handleSignUp = async (e: React.FormEvent) => {
@@ -41,7 +43,20 @@ export default function InscriptionPage() {
       await signInWithGoogle();
       router.push("/");
     } catch (err: unknown) {
-      setError("Échec de la connexion avec Google.");
+      const message = socialSignInErrorMessage(err, "Google");
+      if (message) setError(message);
+      console.error(err);
+    }
+  };
+
+  const handleAppleSignIn = async () => {
+    try {
+      setError("");
+      await signInWithApple();
+      router.push("/");
+    } catch (err: unknown) {
+      const message = socialSignInErrorMessage(err, "Apple");
+      if (message) setError(message);
       console.error(err);
     }
   };
@@ -163,6 +178,10 @@ export default function InscriptionPage() {
               </svg>
               Continuer avec Google
             </button>
+          </div>
+
+          <div className="mt-3">
+            <AppleSignInButton onClick={handleAppleSignIn} />
           </div>
         </div>
 

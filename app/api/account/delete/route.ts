@@ -25,8 +25,13 @@ export async function POST(request: Request) {
       { status: 409 }
     );
   }
+  // Information facultative du navigateur, pour le journal seulement (révocation du jeton
+  // Apple, D-018) : valeur restreinte à "ok" / "failed", aucun effet sur la suppression.
+  const body = await request.json().catch(() => null);
+  const appleRevocation =
+    body?.appleRevocation === "ok" || body?.appleRevocation === "failed" ? (body.appleRevocation as "ok" | "failed") : undefined;
   try {
-    await deleteAccount(auth.uid, { uid: auth.uid, role: "self" });
+    await deleteAccount(auth.uid, { uid: auth.uid, role: "self" }, { appleRevocation });
     return NextResponse.json({ deleted: true });
   } catch (err) {
     if (err instanceof AccountDeletionError) {

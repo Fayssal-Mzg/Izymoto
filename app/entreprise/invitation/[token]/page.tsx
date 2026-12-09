@@ -7,6 +7,9 @@ import { sendEmailVerification } from "firebase/auth";
 import { Building2, Loader2, AlertCircle, Check } from "lucide-react";
 import { useAuth } from "@/contexts/AuthContext";
 
+const APPLE_RELAY_MESSAGE =
+  "Vous êtes connecté·e avec une adresse masquée Apple : elle ne peut pas être reconnue. Acceptez l'invitation avec le compte dont l'adresse a reçu l'invitation.";
+
 interface Preview {
   companyName: string;
   email: string;
@@ -28,6 +31,7 @@ export default function InvitationPage() {
   const [errorCode, setErrorCode] = useState<string | null>(null);
   const [verifSent, setVerifSent] = useState(false);
   const [sendingVerif, setSendingVerif] = useState(false);
+  const isAppleRelay = /@privaterelay\.appleid\.com$/i.test(user?.email ?? "");
 
   useEffect(() => {
     if (!token) return;
@@ -78,7 +82,9 @@ export default function InvitationPage() {
         if (data.code === "EMAIL_MISMATCH") {
           setErrorCode("EMAIL_MISMATCH");
           setError(
-            `Cette invitation a été envoyée à ${
+            isAppleRelay
+              ? APPLE_RELAY_MESSAGE
+              : `Cette invitation a été envoyée à ${
               preview?.email || "une autre adresse"
             } ; connectez-vous avec cette adresse.`
           );
@@ -92,7 +98,7 @@ export default function InvitationPage() {
       setError(e instanceof Error ? e.message : "Erreur");
       setAccepting(false);
     }
-  }, [user, token, router, preview]);
+  }, [user, token, router, preview, isAppleRelay]);
 
   const sendVerification = useCallback(async () => {
     if (!user) return;
@@ -164,6 +170,13 @@ export default function InvitationPage() {
               <div className="mb-4 p-3 bg-red-50 border border-red-200 rounded-lg flex items-start gap-2 text-sm text-red-800 text-left">
                 <AlertCircle className="h-4 w-4 flex-shrink-0 mt-0.5" />
                 <span>{error}</span>
+              </div>
+            )}
+
+            {user && isAppleRelay && errorCode !== "EMAIL_MISMATCH" && (
+              <div className="mb-4 p-3 bg-amber-50 border border-amber-200 rounded-lg flex items-start gap-2 text-sm text-amber-900 text-left">
+                <AlertCircle className="h-4 w-4 flex-shrink-0 mt-0.5" />
+                <span>{APPLE_RELAY_MESSAGE}</span>
               </div>
             )}
 
