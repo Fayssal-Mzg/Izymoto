@@ -178,6 +178,17 @@ Expo / React Native (TypeScript) ; appli **Chauffeur d'abord**, Client ensuite ;
 - Rôle `driver` posé par le client dans `users/{uid}` : **voulu** (inscription chauffeur d'un compte existant) ; il n'ouvre que l'affichage de l'espace chauffeur, les données exigent `drivers/{uid}.status == "active"` posé par l'admin.
 - Fusion après M1a (même fichier `app/connexion/page.tsx`).
 
+## D-020 — Appli Chauffeur v1 (lot M3)
+**Date** : 2026-12-09 · **Statut** : validée (porte 1, cadrage `docs/plans/2026-12-09-lot-M3-appli-chauffeur.md`, choix de Fayssal)
+
+- « En service / hors service » et envoi des documents depuis l'appli **par routes serveur** (sous-lot **M3a**, `dev-fullstack`, avant l'appli) ; l'appli n'écrit ni `drivers/{uid}` ni Storage.
+- Envoi des documents ouvert aux chauffeurs `active` et `pending` ; l'appli ne crée aucune fiche (D-018).
+- Remplacement d'un document déjà présent **refusé** pour un chauffeur `active` ; il contacte Izymoto.
+- Formats acceptés dans l'appli : photos (JPEG compressé) **et PDF**.
+- Signature des mises à jour `expo-updates` **reportée** après M3 (nouvelle compilation native requise à l'activation).
+- Risque « détournement de jeton push » (lot 2.3) **non accepté** : lot serveur dédié sur la propriété des jetons, avant M3.
+- Branche `lot/M3-appli-chauffeur` créée depuis `main` après fusion de M1a/M1b.
+
 ---
 
 ## Qui voit quoi (référence d'isolation)
