@@ -1,7 +1,7 @@
 "use client";
 
 import { useAuth } from "@/contexts/AuthContext";
-import AppleSignInButton from "@/components/auth/AppleSignInButton";
+import AppleSignInButton, { appleSignInEnabled } from "@/components/auth/AppleSignInButton";
 import { socialSignInErrorMessage } from "@/lib/auth/socialErrors";
 import { safeInternalPath } from "@/lib/auth/safeInternalPath";
 import { useReservation } from "@/lib/hooks/useReservation";
@@ -202,9 +202,11 @@ function ConnexionForm() {
             </button>
           </div>
 
-          <div className="mt-3">
-            <AppleSignInButton onClick={handleAppleSignIn} />
-          </div>
+          {appleSignInEnabled && (
+            <div className="mt-3">
+              <AppleSignInButton onClick={handleAppleSignIn} />
+            </div>
+          )}
         </div>
 
         <div className="text-center mt-4">

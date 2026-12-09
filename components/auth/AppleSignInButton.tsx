@@ -1,5 +1,8 @@
 "use client";
 
+// Masqué tant que le fournisseur Apple n'est pas configuré dans Firebase : passer la variable à "true" sur Vercel puis redéployer.
+export const appleSignInEnabled = process.env.NEXT_PUBLIC_APPLE_SIGNIN_ENABLED === "true";
+
 interface AppleSignInButtonProps {
   onClick: () => void;
 }
