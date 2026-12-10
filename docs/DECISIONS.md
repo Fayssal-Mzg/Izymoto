@@ -189,6 +189,26 @@ Expo / React Native (TypeScript) ; appli **Chauffeur d'abord**, Client ensuite ;
 - Risque « détournement de jeton push » (lot 2.3) **non accepté** : lot serveur dédié sur la propriété des jetons, avant M3.
 - Branche `lot/M3-appli-chauffeur` créée depuis `main` après fusion de M1a/M1b.
 
+## D-021 — Routes serveur chauffeur (lot M3a)
+**Date** : 2026-12-10 · **Statut** : validée (porte 1, cadrage `docs/plans/2026-12-09-lot-M3a-routes-serveur-chauffeur.md`, options recommandées retenues)
+
+- Dépôt des documents par **URL signée** émise par le serveur (5 min, type et taille imposés), puis finalisation serveur avec vérification du contenu réel (octets magiques) ; limite 10 Mo conservée. Précise D-020 : l'appli envoie les octets, mais uniquement vers l'adresse fixée par le serveur.
+- Lecture des documents par **lien signé de 5 min** via route, dans M3a ; chaque consultation admin journalisée ; plus d'URL à jeton.
+- **Règles modifiées (accord explicite de Fayssal)** : `availability` et `documents` retirés des écritures client dans `firestore.rules` ; plus de dépôt ni de suppression client dans `storage.rules` ; le web chauffeur passe sur les routes. Tests sur l'émulateur obligatoires (D-006).
+- Passage hors service autorisé pendant une course ; `offline` accepté pour toute fiche, `online` réservé aux chauffeurs `active`.
+- Jetons de téléchargement des documents existants révoqués par un script ponctuel lancé par Fayssal.
+- Remplacement par un chauffeur `pending` : l'ancien fichier est supprimé.
+
+## D-022 — Propriété des jetons de notification (lot 2.5)
+**Date** : 2026-12-10 · **Statut** : validée (porte 1, cadrage `docs/plans/2026-12-09-lot-2.5-jetons-push.md`, options recommandées retenues)
+
+- **Preuve de possession pour les seules réattributions** : un jeton détenu par un autre compte n'est transféré qu'après renvoi d'un défi envoyé au téléphone (route `/api/push/verify`, défi à usage unique, 10 min, plafonds par compte et par jeton).
+- Défi envoyé par une notification visible au texte neutre, masquée au premier plan (pas de compilation native supplémentaire).
+- Partie appli livrée dans M3 ; avant M3, un changement de compte sans déconnexion laisse le nouveau compte sans notifications sur ce téléphone (accepté en phase TestFlight interne).
+- Pas d'alerte admin : le journal d'audit suffit.
+- Expo injoignable : réponse normale (202), réessai au prochain retour au premier plan, aucune réattribution.
+- Branche `lot/2.5-jetons-push` depuis `main`, en parallèle de M3a.
+
 ---
 
 ## Qui voit quoi (référence d'isolation)

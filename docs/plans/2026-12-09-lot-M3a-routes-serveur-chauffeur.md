@@ -1,6 +1,6 @@
 # Cadrage — sous-lot M3a « routes serveur chauffeur »
 
-Date : 2026-12-09 · Statut : **à valider par Fayssal (porte 1)** · Classement : **SENSIBLE** (documents d'identité et RIB, règles Firestore et Storage, journal d'audit) · Branche : `lot/M3a-serveur-chauffeur`, créée depuis `main` · Décision de référence : D-020 · Plan parent : `docs/plans/2026-12-09-lot-M3-appli-chauffeur.md` (décisions 1, 2 et 4).
+Date : 2026-12-09 · Statut : **validé par Fayssal (porte 1, 2026-12-10, options recommandées retenues — D-021), y compris la modification des règles** · Classement : **SENSIBLE** (documents d'identité et RIB, règles Firestore et Storage, journal d'audit) · Branche : `lot/M3a-serveur-chauffeur`, créée depuis `main` · Décision de référence : D-020 · Plan parent : `docs/plans/2026-12-09-lot-M3-appli-chauffeur.md` (décisions 1, 2 et 4).
 
 Agents : `dev-fullstack` implémente ; `securite-reviewer` et `qa-tests` relisent systématiquement. Ordre (D-020) : en parallèle du lot « jetons push », avant M3 (appli).
 
