@@ -21,6 +21,7 @@ vi.mock("resend", () => ({
 
 import { POST as registerRoute } from "@/app/api/push/register/route";
 import { POST as unregisterRoute } from "@/app/api/push/unregister/route";
+import { POST as verifyRoute } from "@/app/api/push/verify/route";
 import { POST as ridesRoute } from "@/app/api/rides/[action]/route";
 import { POST as finalizeCard } from "@/app/api/finalize-card-booking/route";
 import { POST as debitForBooking } from "@/app/api/wallet/debit-for-booking/route";
@@ -87,6 +88,7 @@ const sentTokens = () => sentMessages().map((m) => m.to as string).sort();
 // ---------------------------------------------------------------- acteurs
 const reg = (token: string | undefined, body: unknown) => registerRoute(jsonRequest("/api/push/register", { token, body }));
 const unreg = (token: string | undefined, body: unknown) => unregisterRoute(jsonRequest("/api/push/unregister", { token, body }));
+const verify = (token: string | undefined, body: unknown) => verifyRoute(jsonRequest("/api/push/verify", { token, body }));
 
 async function addDevice(u: TestUser, app: "chauffeur" | "client", pushToken = newPushToken()): Promise<string> {
   expect((await reg(u.idToken, { token: pushToken, platform: "android", app })).status).toBe(200);
@@ -307,7 +309,9 @@ describe("QA : jetons réattribués et appareils", () => {
     const b = await createAuthUser(uniqueEmail("rb"));
     const shared = body();
     await reg(a.idToken, shared);
-    await reg(b.idToken, shared);
+    expect((await reg(b.idToken, shared)).status).toBe(202);
+    const challenge = expoCalls.filter((c) => c.url.endsWith("/send")).slice(-1)[0].body[0].data.challenge;
+    expect((await verify(b.idToken, { token: shared.token, challenge })).status).toBe(200);
     expect((await unreg(a.idToken, { token: shared.token })).status).toBe(200);
     const hash = tokenHash(shared.token);
     expect(await exists(`pushDevices/${b.uid}/devices/${hash}`)).toBe(true);
