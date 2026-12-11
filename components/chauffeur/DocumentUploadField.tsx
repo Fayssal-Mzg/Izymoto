@@ -5,6 +5,7 @@ import { UploadCloud, FileCheck2, Loader2, Trash2, FileText } from "lucide-react
 import {
   uploadDriverDocument,
   deleteDriverDocument,
+  getDriverDocumentUrl,
   type DocKind,
   type DriverDocument,
 } from "@/lib/firebase/drivers";
@@ -58,6 +59,25 @@ export default function DocumentUploadField({
     }
   };
 
+  // L'URL de lecture est signée et expire en 5 minutes : demandée au clic. La fenêtre est
+  // ouverte tout de suite pour ne pas être bloquée par le navigateur.
+  const handleOpen = async () => {
+    const win = window.open("", "_blank");
+    try {
+      setError(null);
+      const url = await getDriverDocumentUrl(kind);
+      if (win) {
+        win.opener = null;
+        win.location.href = url;
+      } else {
+        window.location.href = url;
+      }
+    } catch (err: any) {
+      win?.close();
+      setError(err.message || "Impossible d'ouvrir le document");
+    }
+  };
+
   const handleDelete = async () => {
     if (!current?.path) return;
     if (!confirm("Supprimer ce document ?")) return;
@@ -88,22 +108,21 @@ export default function DocumentUploadField({
             <p className="text-xs text-slate-500 mt-0.5">{helper}</p>
           )}
         </div>
-        {current?.url ? (
+        {current?.path ? (
           <FileCheck2 className="h-5 w-5 text-emerald-600 flex-shrink-0" />
         ) : null}
       </div>
 
-      {current?.url ? (
+      {current?.path ? (
         <div className="flex items-center gap-3 p-3 bg-emerald-50 border border-emerald-200 rounded-md">
           <FileText className="h-4 w-4 text-emerald-700 flex-shrink-0" />
-          <a
-            href={current.url}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="text-xs text-emerald-900 truncate flex-1 hover:underline"
+          <button
+            type="button"
+            onClick={handleOpen}
+            className="text-xs text-emerald-900 truncate flex-1 text-left hover:underline"
           >
             {current.filename || "Document"}
-          </a>
+          </button>
           <button
             type="button"
             onClick={triggerPick}

@@ -28,6 +28,7 @@ import {
   rejectDriver,
   suspendDriver,
   reinstateDriver,
+  getDriverDocumentUrlAsAdmin,
   hasRequiredDocs,
   missingDocs,
   DOC_LABELS,
@@ -73,6 +74,25 @@ function DriverDetail() {
   useEffect(() => {
     if (uid) fetch();
   }, [uid]);
+
+  // URL signée de 5 minutes, journalisée côté serveur ; la fenêtre est ouverte tout de suite
+  // pour ne pas être bloquée par le navigateur.
+  const openDocument = async (kind: DocKind) => {
+    const win = window.open("", "_blank");
+    try {
+      setError(null);
+      const url = await getDriverDocumentUrlAsAdmin(uid, kind);
+      if (win) {
+        win.opener = null;
+        win.location.href = url;
+      } else {
+        window.location.href = url;
+      }
+    } catch (err: any) {
+      win?.close();
+      setError(err.message);
+    }
+  };
 
   const handleApprove = async () => {
     if (!driver) return;
@@ -360,15 +380,14 @@ function DriverDetail() {
                     )}
                   </div>
                   {doc && (
-                    <a
-                      href={doc.url}
-                      target="_blank"
-                      rel="noopener noreferrer"
+                    <button
+                      type="button"
+                      onClick={() => openDocument(kind)}
                       className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-white border border-gray-200 hover:border-amber-400 hover:text-amber-700 text-xs font-semibold rounded-md transition-colors"
                     >
                       Ouvrir
                       <ExternalLink className="h-3 w-3" />
-                    </a>
+                    </button>
                   )}
                 </div>
               );
