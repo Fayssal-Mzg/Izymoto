@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { AdminAuthError, requireAuth } from "@/lib/firebase/admin-server";
 import { sendPushVerification } from "@/lib/push/send";
-import { PushRegistrationError, createChallenge, parseRegistration, registerDevice } from "@/lib/push/tokens";
+import { PushRegistrationError, createChallenge, parseRegistration, registerDevice, tokenHash } from "@/lib/push/tokens";
 
 // lot 2.3 : POST /api/push/register { token, platform, app } — appareil de notification
 // du compte appelant. Le compte est celui du jeton Firebase ; tout autre champ est ignoré.
@@ -25,6 +25,7 @@ export async function POST(request: Request) {
     if ((await registerDevice(auth.uid, reg)) === "registered") return NextResponse.json({ registered: true });
     const challenge = await createChallenge(auth.uid, reg);
     if (challenge.status === "limited") {
+      console.warn(`[push/register] plafond de défis atteint uid=${auth.uid} tokenHash=${tokenHash(reg.token)}`);
       return NextResponse.json({ error: "Trop de vérifications, réessayez plus tard.", code: "TOO_MANY_CHALLENGES" }, { status: 429 });
     }
     if (challenge.status === "created") await sendPushVerification(reg.token, challenge.challenge);

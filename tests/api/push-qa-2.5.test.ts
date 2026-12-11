@@ -37,6 +37,11 @@ const lastChallenge = (): string => challenges().slice(-1)[0].data.challenge;
 const ownerOf = async (h: string) => (await db().doc(`pushTokens/${h}`).get()).data()?.uid;
 const has = async (p: string) => (await db().doc(p).get()).exists;
 const count = async (c: string) => (await db().collection(c).get()).size;
+// Recule la création des défis d'un jeton (le délai minimal de 2 minutes entre deux défis s'applique sinon).
+const backdate = async (h: string, ms: number) => {
+  const snap = await db().collection("pushChallenges").where("tokenHash", "==", h).get();
+  await Promise.all(snap.docs.map((d) => d.ref.update({ createdAt: Timestamp.fromMillis(d.data().createdAt.toMillis() - ms) })));
+};
 
 beforeEach(async () => {
   await resetEmulators();
@@ -297,6 +302,7 @@ describe("QA 2.5 : plafonds, limites exactes", () => {
     await reg(x.b.idToken, x.body);
     const old = lastChallenge();
     await db().doc(`pushChallenges/${tokenHash(old)}`).update({ expiresAt: Timestamp.fromMillis(Date.now() - 1) });
+    await backdate(x.hash, 3 * 60 * 1000);
     expect((await reg(x.b.idToken, x.body)).status).toBe(202);
     expect(challenges()).toHaveLength(2);
     expect((await verify(x.b.idToken, { token: x.body.token, challenge: old })).status).toBe(403);
@@ -305,12 +311,12 @@ describe("QA 2.5 : plafonds, limites exactes", () => {
 });
 
 describe("QA 2.5 : suppression de compte et cron", () => {
-  it("compte de B supprimé pendant un défi actif : défi effacé, verify ensuite refusé, jeton toujours à A", async () => {
+  it("compte de B supprimé pendant un défi actif : défi rendu inutilisable, verify ensuite refusé, jeton toujours à A", async () => {
     const x = await heldByA("delact");
     await reg(x.b.idToken, x.body);
     const challenge = lastChallenge();
     await deleteAccount(x.b.uid, { uid: x.b.uid, role: "self" });
-    expect(await count("pushChallenges")).toBe(0);
+    expect((await db().collection("pushChallenges").get()).docs.every((d) => d.data().uid === null)).toBe(true);
     const res = await verify(x.b.idToken, { token: x.body.token, challenge });
     expect([401, 403, 409]).toContain(res.status);
     expect(await ownerOf(x.hash)).toBe(x.a.uid);
@@ -328,14 +334,15 @@ describe("QA 2.5 : suppression de compte et cron", () => {
     expect(await count("auditLogs")).toBeGreaterThanOrEqual(0);
   });
 
-  it("deleteAccount de B ne supprime pas le défi d'un autre compte visant le même jeton", async () => {
+  it("deleteAccount de B ne touche pas le défi d'un autre compte visant le même jeton", async () => {
     const x = await heldByA("delcoh");
     const c = await createAuthUser(email("delcoh-c"));
     await reg(x.b.idToken, x.body);
+    await backdate(x.hash, 3 * 60 * 1000);
     await reg(c.idToken, x.body);
     await deleteAccount(x.b.uid, { uid: x.b.uid, role: "self" });
     const left = (await db().collection("pushChallenges").get()).docs.map((d) => d.data().uid);
-    expect(left).toEqual([c.uid]);
+    expect(left.sort((p, q) => String(p).localeCompare(String(q)))).toEqual([c.uid, null].sort((p, q) => String(p).localeCompare(String(q))));
   });
 
   const cron = (headers: Record<string, string>) => cronPushReceipts(new Request("http://localhost/api/cron/push-receipts", { headers }));
@@ -343,7 +350,8 @@ describe("QA 2.5 : suppression de compte et cron", () => {
   it("cron sans secret / mauvais secret / secret absent de l'environnement : 401 et aucun défi purgé", async () => {
     const x = await heldByA("cron");
     await reg(x.b.idToken, x.body);
-    await db().doc(`pushChallenges/${tokenHash(lastChallenge())}`).update({ expiresAt: Timestamp.fromMillis(Date.now() - 1000) });
+    const veryOld = Timestamp.fromMillis(Date.now() - 25 * HOUR);
+    await db().doc(`pushChallenges/${tokenHash(lastChallenge())}`).update({ createdAt: veryOld, expiresAt: veryOld });
     expect((await cron({})).status).toBe(401);
     expect((await cron({ authorization: "Bearer mauvais" })).status).toBe(401);
     expect((await cron({ authorization: "cron-secret-de-test" })).status).toBe(401);
@@ -353,8 +361,8 @@ describe("QA 2.5 : suppression de compte et cron", () => {
     expect(await count("pushChallenges")).toBe(1);
   });
 
-  it("cron : purge toutes les pages (plus de 400 défis expirés), garde l'actif, est idempotent", async () => {
-    const past = Timestamp.fromMillis(Date.now() - 5000);
+  it("cron : purge toutes les pages (plus de 400 défis de plus de 24 h), garde l'actif, est idempotent", async () => {
+    const past = Timestamp.fromMillis(Date.now() - 25 * HOUR);
     for (let i = 0; i < 450; i += 50) {
       const batch = db().batch();
       for (let j = 0; j < 50; j += 1) {

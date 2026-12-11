@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from "node:crypto";
-import { Timestamp } from "firebase-admin/firestore";
+import { FieldValue, Timestamp } from "firebase-admin/firestore";
 import { getAdminFirestore } from "@/lib/firebase/admin-server";
 
 // Appareils de notification (lot 2.3, M2c). Collections RÉSERVÉES AU SERVEUR (aucune
@@ -7,18 +7,25 @@ import { getAdminFirestore } from "@/lib/firebase/admin-server";
 // - pushDevices/{uid}/devices/{empreinte du jeton} : appareils d'un compte ;
 // - pushTokens/{empreinte} -> { uid } : un jeton n'appartient qu'à un compte ;
 // - pushEvents/{clé} : anti-doublon des envois ; pushReceipts/{ticket} : accusés d'Expo à relever ;
-// - pushChallenges/{sha256(défi)} : défis de preuve de possession d'un jeton (lot 2.5, D-022).
+// - pushChallenges/{sha256(défi)} : défis de preuve de possession d'un jeton (lot 2.5, D-022) ;
+// - pushVerifyAttempts/{uid} : compteur horaire des essais de /api/push/verify.
 
 export const PUSH_DEVICES = "pushDevices";
 export const PUSH_TOKENS = "pushTokens";
 export const PUSH_EVENTS = "pushEvents";
 export const PUSH_RECEIPTS = "pushReceipts";
 export const PUSH_CHALLENGES = "pushChallenges";
+export const PUSH_VERIFY_ATTEMPTS = "pushVerifyAttempts";
 export const MAX_DEVICES_PER_ACCOUNT = 10;
 export const CHALLENGE_TTL_MS = 10 * 60 * 1000;
 export const CHALLENGES_PER_ACCOUNT_PER_HOUR = 5;
 export const CHALLENGES_PER_TOKEN_PER_HOUR = 10;
+export const CHALLENGES_PER_TOKEN_PER_DAY = 20;
+export const CHALLENGE_MIN_GAP_PER_TOKEN_MS = 2 * 60 * 1000;
+export const VERIFY_ATTEMPTS_PER_HOUR = 20;
 const HOUR_MS = 60 * 60 * 1000;
+// Durée de conservation d'un défi : la plus longue fenêtre de plafond (le plafond quotidien).
+export const CHALLENGE_RETENTION_MS = 24 * HOUR_MS;
 
 export class PushRegistrationError extends Error {
   constructor(public status: number, public code: string, message: string) {
@@ -109,7 +116,9 @@ async function applyRegistration(
     }
     tx.set(deviceRef, { token: reg.token, platform: reg.platform, app: reg.app, createdAt: now, lastSeenAt: now });
   }
-  tx.set(tokenRef, { uid, updatedAt: now });
+  // `previousOwner` : dernier compte à avoir perdu ce jeton par preuve, jamais bloqué par le plafond par jeton.
+  const carried = previousOwner !== uid && typeof previousOwner === "string" ? previousOwner : tokenSnap.data()?.previousOwner;
+  tx.set(tokenRef, { uid, updatedAt: now, ...(typeof carried === "string" ? { previousOwner: carried } : {}) });
   return "registered";
 }
 
@@ -121,22 +130,33 @@ export type ChallengeOutcome = { status: "created"; challenge: string } | { stat
 
 // Crée le défi de preuve de possession d'un jeton détenu par un autre compte. Le défi (32 octets
 // aléatoires) n'est jamais stocké : seule son empreinte sert d'identifiant. Plafonds : un défi
-// actif par (jeton, compte), 5 par heure et par compte, 10 par heure et par jeton.
+// actif par (jeton, compte), 5 par heure et par compte ; par jeton : 2 minutes entre deux défis,
+// 10 par heure, 20 par jour. Le dernier propriétaire perdu du jeton n'est pas soumis aux plafonds
+// par jeton (un attaquant ne peut pas l'empêcher de reprendre son appareil).
 export async function createChallenge(uid: string, reg: PushRegistration): Promise<ChallengeOutcome> {
   const db = getAdminFirestore();
   const hash = tokenHash(reg.token);
   const challenge = randomBytes(32).toString("base64url");
   return db.runTransaction(async (tx): Promise<ChallengeOutcome> => {
-    const [byUid, byToken] = await Promise.all([
+    const [byUid, byToken, tokenSnap] = await Promise.all([
       tx.get(db.collection(PUSH_CHALLENGES).where("uid", "==", uid)),
       tx.get(db.collection(PUSH_CHALLENGES).where("tokenHash", "==", hash)),
+      tx.get(db.collection(PUSH_TOKENS).doc(hash)),
     ]);
     const nowMs = Date.now();
     const millis = (d: FirebaseFirestore.QueryDocumentSnapshot, f: string): number => d.data()[f]?.toMillis?.() ?? 0;
     if (byUid.docs.some((d) => d.data().tokenHash === hash && millis(d, "expiresAt") > nowMs)) return { status: "active" };
-    const recent = (docs: FirebaseFirestore.QueryDocumentSnapshot[]) => docs.filter((d) => millis(d, "createdAt") > nowMs - HOUR_MS).length;
-    if (recent(byUid.docs) >= CHALLENGES_PER_ACCOUNT_PER_HOUR || recent(byToken.docs) >= CHALLENGES_PER_TOKEN_PER_HOUR) {
-      return { status: "limited" };
+    const since = (docs: FirebaseFirestore.QueryDocumentSnapshot[], windowMs: number) =>
+      docs.filter((d) => millis(d, "createdAt") > nowMs - windowMs).length;
+    if (since(byUid.docs, HOUR_MS) >= CHALLENGES_PER_ACCOUNT_PER_HOUR) return { status: "limited" };
+    if (tokenSnap.data()?.previousOwner !== uid) {
+      if (
+        since(byToken.docs, CHALLENGE_MIN_GAP_PER_TOKEN_MS) > 0 ||
+        since(byToken.docs, HOUR_MS) >= CHALLENGES_PER_TOKEN_PER_HOUR ||
+        since(byToken.docs, CHALLENGE_RETENTION_MS) >= CHALLENGES_PER_TOKEN_PER_DAY
+      ) {
+        return { status: "limited" };
+      }
     }
     tx.set(db.collection(PUSH_CHALLENGES).doc(tokenHash(challenge)), {
       uid,
@@ -148,6 +168,23 @@ export async function createChallenge(uid: string, reg: PushRegistration): Promi
       expiresAt: Timestamp.fromMillis(nowMs + CHALLENGE_TTL_MS),
     });
     return { status: "created", challenge };
+  });
+}
+
+// Plafond des essais de /api/push/verify : 20 par heure et par compte. Retourne false au-delà.
+export async function allowVerifyAttempt(uid: string): Promise<boolean> {
+  const db = getAdminFirestore();
+  const ref = db.collection(PUSH_VERIFY_ATTEMPTS).doc(uid);
+  return db.runTransaction(async (tx) => {
+    const data = (await tx.get(ref)).data();
+    const nowMs = Date.now();
+    if (!data || !(data.windowStart?.toMillis?.() > nowMs - HOUR_MS)) {
+      tx.set(ref, { windowStart: Timestamp.fromMillis(nowMs), count: 1 });
+      return true;
+    }
+    if (data.count >= VERIFY_ATTEMPTS_PER_HOUR) return false;
+    tx.update(ref, { count: data.count + 1 });
+    return true;
   });
 }
 
@@ -205,10 +242,19 @@ export async function deletePushDataForUid(uid: string): Promise<void> {
     await batch.commit();
   }
   await db.collection(PUSH_DEVICES).doc(uid).delete();
+  // Défis du compte : rendus inutilisables (uid retiré, jeton effacé) mais conservés jusqu'à la purge,
+  // pour que les plafonds par jeton ne soient pas remis à zéro par une suppression de compte.
   const challenges = await db.collection(PUSH_CHALLENGES).where("uid", "==", uid).get();
   for (let i = 0; i < challenges.docs.length; i += 400) {
     const batch = db.batch();
-    for (const d of challenges.docs.slice(i, i + 400)) batch.delete(d.ref);
+    for (const d of challenges.docs.slice(i, i + 400)) batch.update(d.ref, { uid: null, token: FieldValue.delete() });
+    await batch.commit();
+  }
+  await db.collection(PUSH_VERIFY_ATTEMPTS).doc(uid).delete();
+  const lost = await db.collection(PUSH_TOKENS).where("previousOwner", "==", uid).get();
+  for (let i = 0; i < lost.docs.length; i += 400) {
+    const batch = db.batch();
+    for (const d of lost.docs.slice(i, i + 400)) batch.update(d.ref, { previousOwner: FieldValue.delete() });
     await batch.commit();
   }
   // Index orphelins éventuels (appareil déjà retiré mais index resté) pointant vers ce compte.

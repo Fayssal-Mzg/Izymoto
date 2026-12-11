@@ -1,7 +1,7 @@
 import { Timestamp } from "firebase-admin/firestore";
 import { getAdminFirestore } from "@/lib/firebase/admin-server";
 import { EXPO_RECEIPTS_URL, expoHeaders } from "@/lib/push/send";
-import { PUSH_CHALLENGES, PUSH_EVENTS, PUSH_RECEIPTS, removeTokenByHash } from "@/lib/push/tokens";
+import { CHALLENGE_RETENTION_MS, PUSH_CHALLENGES, PUSH_EVENTS, PUSH_RECEIPTS, PUSH_VERIFY_ATTEMPTS, removeTokenByHash } from "@/lib/push/tokens";
 
 // Tâche quotidienne (lot 2.3) : accusés différés d'Expo (jetons désinscrits) et purge
 // des clés anti-doublon de plus de 30 jours.
@@ -81,12 +81,22 @@ export async function purgePushEvents(now: Date = new Date()): Promise<number> {
   return purged;
 }
 
-// Défis de preuve de possession expirés (lot 2.5).
+// Défis de preuve de possession (lot 2.5) : purgés seulement une fois sortis de la plus longue
+// fenêtre de plafond (24 h après leur création), car les plafonds par jeton les comptent encore.
+// Les compteurs d'essais de verify périmés sont purgés avec eux.
 export async function purgePushChallenges(now: Date = new Date()): Promise<number> {
   const db = getAdminFirestore();
+  const cutoff = Timestamp.fromMillis(now.getTime() - CHALLENGE_RETENTION_MS);
+  for (;;) {
+    const snap = await db.collection(PUSH_VERIFY_ATTEMPTS).where("windowStart", "<", cutoff).limit(400).get();
+    if (snap.empty) break;
+    const batch = db.batch();
+    for (const d of snap.docs) batch.delete(d.ref);
+    await batch.commit();
+  }
   let purged = 0;
   for (;;) {
-    const snap = await db.collection(PUSH_CHALLENGES).where("expiresAt", "<", Timestamp.fromMillis(now.getTime())).limit(400).get();
+    const snap = await db.collection(PUSH_CHALLENGES).where("createdAt", "<", cutoff).limit(400).get();
     if (snap.empty) break;
     const batch = db.batch();
     for (const d of snap.docs) batch.delete(d.ref);

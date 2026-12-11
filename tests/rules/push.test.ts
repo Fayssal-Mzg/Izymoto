@@ -25,6 +25,7 @@ beforeEach(async () => {
     await db.doc("pushTokens/h1").set({ uid: UID.client });
     await db.doc("pushEvents/ride_available:bkPool:1").set({ createdAt: new Date() });
     await db.doc("pushReceipts/t1").set({ tokenHash: "h1", createdAt: new Date() });
+    await db.doc(`pushVerifyAttempts/${UID.client}`).set({ windowStart: new Date(), count: 1 });
     await db.doc("pushChallenges/c1").set({ uid: UID.client, tokenHash: "h1", token: "ExponentPushToken[abc]", platform: "ios", app: "client", createdAt: new Date(), expiresAt: new Date() });
   });
 });
@@ -63,6 +64,9 @@ describe("collections de notification : serveur uniquement", () => {
       await assertFails(db.doc("pushChallenges/c9").set({ uid: own, tokenHash: "h1" }));
       await assertFails(db.doc("pushChallenges/c1").update({ uid: own }));
       await assertFails(db.doc("pushChallenges/c1").delete());
+      await assertFails(db.doc(`pushVerifyAttempts/${UID.client}`).get());
+      await assertFails(db.doc(`pushVerifyAttempts/${own}`).set({ windowStart: new Date(), count: 0 }));
+      await assertFails(db.doc(`pushVerifyAttempts/${UID.client}`).delete());
     });
   }
 });

@@ -1223,15 +1223,27 @@ describe("propriété des jetons : preuve de possession pour les réattributions
     expect((await db().collection("pushChallenges").get()).docs[0].data().uid).toBe(x.b.uid);
   });
 
-  it("attaquant qui connaît le jeton sans le défi : 100 essais, jamais de prise", async () => {
+  it("attaquant qui connaît le jeton sans le défi : 20 essais refusés (403), puis 429, jamais de prise", async () => {
     const x = await heldByA("brute");
     await reg(x.b.idToken, x.body);
     const { randomBytes } = await import("node:crypto");
-    for (let i = 0; i < 100; i += 1) {
-      const res = await verify(x.b.idToken, { token: x.body.token, challenge: randomBytes(32).toString("base64url") });
-      expect(res.status).toBe(403);
-    }
+    const guess = () => verify(x.b.idToken, { token: x.body.token, challenge: randomBytes(32).toString("base64url") });
+    for (let i = 0; i < 20; i += 1) expect((await guess()).status).toBe(403);
+    for (let i = 0; i < 5; i += 1) expect((await guess()).status).toBe(429);
     await unchanged(x);
+  });
+
+  it("plafond de verify : le 21e essai de l'heure est refusé même avec le bon défi, et le compteur repart après une heure", async () => {
+    const x = await heldByA("v21");
+    await reg(x.b.idToken, x.body);
+    const challenge = lastChallenge();
+    for (let i = 0; i < 20; i += 1) await verify(x.b.idToken, { token: x.body.token, challenge: "A".repeat(43) });
+    const res = await verify(x.b.idToken, { token: x.body.token, challenge });
+    expect(res.status).toBe(429);
+    expect((await res.json()).code).toBe("TOO_MANY_ATTEMPTS");
+    await unchanged(x);
+    await db().doc(`pushVerifyAttempts/${x.b.uid}`).update({ windowStart: Timestamp.fromMillis(Date.now() - 61 * 60 * 1000) });
+    expect((await verify(x.b.idToken, { token: x.body.token, challenge })).status).toBe(200);
   });
 
   it("plafond par compte : 5 défis par heure, le 6e donne 429 sans envoi", async () => {
@@ -1247,15 +1259,87 @@ describe("propriété des jetons : preuve de possession pour les réattributions
     expect(sendCalls()).toHaveLength(5);
   });
 
-  it("plafond par jeton : 10 défis par heure, le 11e donne 429 sans envoi", async () => {
-    const x = await heldByA("capt");
-    for (let i = 0; i < 11; i += 1) {
-      const u = await createAuthUser(uniqueEmail(`capt-u${i}`));
-      expect((await reg(u.idToken, x.body)).status).toBe(i < 10 ? 202 : 429);
+  const seedChallenges = async (tokenH: string, k: number, ageMs: number, uid: string | null = "autre-compte") => {
+    for (let i = 0; i < k; i += 1) {
+      await db().collection("pushChallenges").add({
+        uid,
+        tokenHash: tokenH,
+        createdAt: Timestamp.fromMillis(Date.now() - ageMs),
+        expiresAt: Timestamp.fromMillis(Date.now() - ageMs + 10 * 60 * 1000),
+      });
     }
-    expect(await count("pushChallenges")).toBe(10);
-    expect(sendCalls()).toHaveLength(10);
-    await unchanged(x);
+  };
+
+  it("plafond par jeton, délai : un second compte moins de 2 minutes après un défi donne 429 sans envoi ; après 2 minutes, 202", async () => {
+    const x = await heldByA("gap");
+    const c = await createAuthUser(uniqueEmail("gap-c"));
+    expect((await reg(x.b.idToken, x.body)).status).toBe(202);
+    expect((await reg(c.idToken, x.body)).status).toBe(429);
+    expect(sendCalls()).toHaveLength(1);
+    const [first] = (await db().collection("pushChallenges").get()).docs;
+    await first.ref.update({ createdAt: Timestamp.fromMillis(Date.now() - 121 * 1000) });
+    expect((await reg(c.idToken, x.body)).status).toBe(202);
+    expect(sendCalls()).toHaveLength(2);
+  });
+
+  it("plafond par jeton, heure : 10 défis dans l'heure (tous espacés de plus de 2 min) donnent 429", async () => {
+    const x = await heldByA("hr");
+    await seedChallenges(x.hash, 10, 30 * 60 * 1000);
+    expect((await reg(x.b.idToken, x.body)).status).toBe(429);
+    expect(sendCalls()).toHaveLength(0);
+  });
+
+  it("plafond par jeton, jour : 20 défis en 24 h donnent 429, 19 laissent passer", async () => {
+    const x = await heldByA("day");
+    await seedChallenges(x.hash, 19, 5 * 60 * 60 * 1000);
+    expect((await reg(x.b.idToken, x.body)).status).toBe(202);
+    const y = await heldByA("day2");
+    await seedChallenges(y.hash, 20, 5 * 60 * 60 * 1000);
+    expect((await reg(y.b.idToken, y.body)).status).toBe(429);
+    expect(await count("pushChallenges")).toBe(40);
+  });
+
+  it("l'ancien propriétaire n'est jamais bloqué par les plafonds par jeton, un compte tiers l'est", async () => {
+    const x = await heldByA("exempt");
+    const c = await createAuthUser(uniqueEmail("exempt-c"));
+    await takeOver(x.b, x.body); // A perd le jeton au profit de B (preuve faite) : A devient l'ancien propriétaire
+    expect((await db().doc(`pushTokens/${x.hash}`).get()).data()?.previousOwner).toBe(x.a.uid);
+    await seedChallenges(x.hash, 20, 1000); // l'attaquant épuise délai, heure et jour
+    expect((await reg(c.idToken, x.body)).status).toBe(429);
+    const res = await reg(x.a.idToken, x.body);
+    expect(res.status).toBe(202);
+    expect(await ownedBy(x.hash)).toBe(x.b.uid);
+    expect(challengeMessages()).toHaveLength(2); // celui de la prise de B, puis celui de A
+    expect((await verify(x.a.idToken, { token: x.body.token, challenge: lastChallenge() })).status).toBe(200);
+    expect(await ownedBy(x.hash)).toBe(x.a.uid);
+  });
+
+  it("l'ancien propriétaire reste soumis au plafond par compte (5 par heure)", async () => {
+    const x = await heldByA("exempt5");
+    await takeOver(x.b, x.body);
+    await seedChallenges("autre-jeton", 5, 1000, x.a.uid);
+    expect((await reg(x.a.idToken, x.body)).status).toBe(429);
+  });
+
+  it("journalisation : un 429 et un verify refusé laissent une trace (uid + empreinte), jamais le jeton ni le défi", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const x = await heldByA("trace");
+      const c = await createAuthUser(uniqueEmail("trace-c"));
+      await reg(x.b.idToken, x.body);
+      const challenge = lastChallenge();
+      expect((await reg(c.idToken, x.body)).status).toBe(429);
+      expect((await verify(c.idToken, { token: x.body.token, challenge })).status).toBe(403);
+      const lines = warn.mock.calls.map((a) => a.join(" "));
+      expect(lines.some((l) => l.includes("[push/register]") && l.includes(c.uid) && l.includes(x.hash))).toBe(true);
+      expect(lines.some((l) => l.includes("[push/verify]") && l.includes(c.uid) && l.includes(x.hash))).toBe(true);
+      for (const l of lines) {
+        expect(l).not.toContain(x.body.token);
+        expect(l).not.toContain(challenge);
+      }
+    } finally {
+      warn.mockRestore();
+    }
   });
 
   it("les plafonds ne comptent que la dernière heure", async () => {
@@ -1276,28 +1360,52 @@ describe("propriété des jetons : preuve de possession pour les réattributions
     expect(await count("pushChallenges")).toBe(1);
   }, 10000);
 
-  it("la suppression du compte efface ses défis, pas ceux des autres", async () => {
+  it("la suppression du compte rend ses défis inutilisables (uid retiré) mais les garde pour les plafonds, sans toucher ceux des autres", async () => {
     const x = await heldByA("delchal");
     const y = await heldByA("delchal2");
     await reg(x.b.idToken, x.body);
+    const challenge = lastChallenge();
     await reg(y.b.idToken, y.body);
     expect(await count("pushChallenges")).toBe(2);
     await deleteAccount(x.b.uid, { uid: x.b.uid, role: "self" });
-    const left = (await db().collection("pushChallenges").get()).docs.map((d) => d.data().uid);
-    expect(left).toEqual([y.b.uid]);
+    const docs = (await db().collection("pushChallenges").get()).docs.map((d) => d.data());
+    expect(docs).toHaveLength(2);
+    expect(docs.filter((d) => d.uid === null)).toHaveLength(1);
+    expect(docs.filter((d) => d.uid === y.b.uid)).toHaveLength(1);
+    expect(JSON.stringify(docs)).not.toContain(x.b.uid);
+    expect(docs.every((d) => !("token" in d && d.uid === null))).toBe(true);
+    // Le défi du compte supprimé ne peut plus être vérifié, par personne.
+    expect((await verify(y.b.idToken, { token: x.body.token, challenge })).status).toBe(403);
+    expect(await ownedBy(x.hash)).toBe(x.a.uid);
   });
 
-  it("la tâche cron purge les défis expirés et garde les défis actifs", async () => {
+  it("créer puis supprimer des comptes ne remet pas à zéro le plafond par jeton", async () => {
+    const x = await heldByA("recycle");
+    for (let i = 0; i < 20; i += 1) {
+      await db().collection("pushChallenges").add({ uid: null, tokenHash: x.hash, createdAt: Timestamp.fromMillis(Date.now() - 3 * 60 * 60 * 1000), expiresAt: Timestamp.fromMillis(Date.now() - 3 * 60 * 60 * 1000) });
+    }
+    expect((await reg(x.b.idToken, x.body)).status).toBe(429);
+  });
+
+  it("la tâche cron purge les défis créés il y a plus de 24 h, garde les récents même expirés et les actifs", async () => {
     const x = await heldByA("purge");
     const y = await heldByA("purge2");
+    const z = await heldByA("purge3");
     await reg(x.b.idToken, x.body);
     await reg(y.b.idToken, y.body);
-    const [first] = (await db().collection("pushChallenges").where("uid", "==", x.b.uid).get()).docs;
-    await first.ref.update({ expiresAt: Timestamp.fromMillis(Date.now() - 1000) });
+    await reg(z.b.idToken, z.body);
+    const ids = async (uid: string) => (await db().collection("pushChallenges").where("uid", "==", uid).get()).docs[0];
+    const old = Timestamp.fromMillis(Date.now() - 25 * 60 * 60 * 1000);
+    await (await ids(x.b.uid)).ref.update({ createdAt: old, expiresAt: old });
+    await (await ids(y.b.uid)).ref.update({ createdAt: Timestamp.fromMillis(Date.now() - 2 * 60 * 60 * 1000), expiresAt: Timestamp.fromMillis(Date.now() - 1000) });
+    await db().doc(`pushVerifyAttempts/${x.b.uid}`).set({ windowStart: old, count: 3 });
+    await db().doc(`pushVerifyAttempts/${y.b.uid}`).set({ windowStart: Timestamp.now(), count: 3 });
     const res = await cronPushReceipts(new Request("http://localhost/api/cron/push-receipts", { headers: { authorization: `Bearer ${CRON_SECRET}` } }));
     expect(res.status).toBe(200);
     expect((await res.json()).purgedChallenges).toBe(1);
-    const left = (await db().collection("pushChallenges").get()).docs.map((d) => d.data().uid);
-    expect(left).toEqual([y.b.uid]);
+    const left = (await db().collection("pushChallenges").get()).docs.map((d) => d.data().uid).sort();
+    expect(left).toEqual([y.b.uid, z.b.uid].sort());
+    expect(await exists(`pushVerifyAttempts/${x.b.uid}`)).toBe(false);
+    expect(await exists(`pushVerifyAttempts/${y.b.uid}`)).toBe(true);
   });
 });
