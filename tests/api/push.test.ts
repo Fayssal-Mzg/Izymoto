@@ -39,7 +39,7 @@ import { refreshRidePool } from "@/lib/rides/pool";
 import { notifyRidesAvailable } from "@/lib/push/events";
 import { processPushReceipts } from "@/lib/push/receipts";
 import { sendPush } from "@/lib/push/send";
-import { registerDevice, tokenHash } from "@/lib/push/tokens";
+import { PushRegistrationError, createChallenge, registerDevice, tokenHash } from "@/lib/push/tokens";
 import {
   createAuthUser,
   jsonRequest,
@@ -1270,20 +1270,21 @@ describe("propriété des jetons : preuve de possession pour les réattributions
     }
   };
 
-  it("plafond par jeton, délai : un second compte moins de 2 minutes après un défi donne 429 sans envoi ; après 2 minutes, 202", async () => {
+  it("plafond par jeton, délai : la 2e demande d'un compte moins de 2 minutes après son défi donne 429 sans envoi ; après 2 minutes, 202", async () => {
     const x = await heldByA("gap");
-    const c = await createAuthUser(uniqueEmail("gap-c"));
     expect((await reg(x.b.idToken, x.body)).status).toBe(202);
-    expect((await reg(c.idToken, x.body)).status).toBe(429);
-    expect(sendCalls()).toHaveLength(1);
     const [first] = (await db().collection("pushChallenges").get()).docs;
+    await first.ref.update({ expiresAt: Timestamp.fromMillis(Date.now() - 1000) });
+    expect((await reg(x.b.idToken, x.body)).status).toBe(429);
+    expect(sendCalls()).toHaveLength(1);
     await first.ref.update({ createdAt: Timestamp.fromMillis(Date.now() - 121 * 1000) });
-    expect((await reg(c.idToken, x.body)).status).toBe(202);
+    expect((await reg(x.b.idToken, x.body)).status).toBe(202);
     expect(sendCalls()).toHaveLength(2);
   });
 
   it("plafond par jeton, heure : 10 défis dans l'heure (tous espacés de plus de 2 min) donnent 429", async () => {
     const x = await heldByA("hr");
+    await seedChallenges(x.hash, 1, 3 * 60 * 60 * 1000, x.b.uid); // ce n'est plus la première demande de B
     await seedChallenges(x.hash, 10, 30 * 60 * 1000);
     expect((await reg(x.b.idToken, x.body)).status).toBe(429);
     expect(sendCalls()).toHaveLength(0);
@@ -1291,27 +1292,66 @@ describe("propriété des jetons : preuve de possession pour les réattributions
 
   it("plafond par jeton, jour : 20 défis en 24 h donnent 429, 19 laissent passer", async () => {
     const x = await heldByA("day");
-    await seedChallenges(x.hash, 19, 5 * 60 * 60 * 1000);
+    await seedChallenges(x.hash, 1, 3 * 60 * 60 * 1000, x.b.uid);
+    await seedChallenges(x.hash, 18, 5 * 60 * 60 * 1000);
     expect((await reg(x.b.idToken, x.body)).status).toBe(202);
     const y = await heldByA("day2");
-    await seedChallenges(y.hash, 20, 5 * 60 * 60 * 1000);
+    await seedChallenges(y.hash, 1, 3 * 60 * 60 * 1000, y.b.uid);
+    await seedChallenges(y.hash, 19, 5 * 60 * 60 * 1000);
     expect((await reg(y.b.idToken, y.body)).status).toBe(429);
     expect(await count("pushChallenges")).toBe(40);
   });
 
-  it("l'ancien propriétaire n'est jamais bloqué par les plafonds par jeton, un compte tiers l'est", async () => {
+  it("la première demande d'un compte pour un jeton passe les plafonds par jeton même épuisés ; sa 2e demande y est soumise", async () => {
+    const x = await heldByA("first");
+    const e1 = await createAuthUser(uniqueEmail("first-e1"));
+    const e2 = await createAuthUser(uniqueEmail("first-e2"));
+    const holder = await createAuthUser(uniqueEmail("first-holder"));
+    // Deux comptes d'attaquant épuisent le jeton : délai, heure et jour.
+    await seedChallenges(x.hash, 10, 1000, e1.uid);
+    await seedChallenges(x.hash, 10, 1000, e2.uid);
+    expect((await reg(holder.idToken, x.body)).status).toBe(202); // nouveau détenteur : 1re demande
+    expect(challengeMessages()).toHaveLength(1);
+    const [mine] = (await db().collection("pushChallenges").where("uid", "==", holder.uid).get()).docs;
+    await mine.ref.update({ expiresAt: Timestamp.fromMillis(Date.now() - 1000) });
+    expect((await reg(holder.idToken, x.body)).status).toBe(429); // 2e demande dans les 24 h
+    expect(challengeMessages()).toHaveLength(1);
+  });
+
+  it("la première demande reste soumise au plafond par compte (5 par heure)", async () => {
+    const x = await heldByA("first5");
+    await seedChallenges("autre-jeton", 5, 1000, x.b.uid);
+    expect((await reg(x.b.idToken, x.body)).status).toBe(429);
+  });
+
+  it("l'ancien propriétaire n'est pas bloqué par les plafonds par jeton, mais a son propre plafond de 5 par 24 h sur ce jeton", async () => {
     const x = await heldByA("exempt");
-    const c = await createAuthUser(uniqueEmail("exempt-c"));
     await takeOver(x.b, x.body); // A perd le jeton au profit de B (preuve faite) : A devient l'ancien propriétaire
     expect((await db().doc(`pushTokens/${x.hash}`).get()).data()?.previousOwner).toBe(x.a.uid);
-    await seedChallenges(x.hash, 20, 1000); // l'attaquant épuise délai, heure et jour
-    expect((await reg(c.idToken, x.body)).status).toBe(429);
-    const res = await reg(x.a.idToken, x.body);
-    expect(res.status).toBe(202);
-    expect(await ownedBy(x.hash)).toBe(x.b.uid);
-    expect(challengeMessages()).toHaveLength(2); // celui de la prise de B, puis celui de A
-    expect((await verify(x.a.idToken, { token: x.body.token, challenge: lastChallenge() })).status).toBe(200);
-    expect(await ownedBy(x.hash)).toBe(x.a.uid);
+    await seedChallenges(x.hash, 20, 1000); // les plafonds par jeton sont épuisés
+    await seedChallenges(x.hash, 3, 5 * 60 * 60 * 1000, x.a.uid); // 3 défis de A sur ce jeton dans les 24 h
+    expect((await reg(x.a.idToken, x.body)).status).toBe(202); // 4e
+    const expire = async () => {
+      for (const d of (await db().collection("pushChallenges").where("uid", "==", x.a.uid).get()).docs) await d.ref.update({ expiresAt: Timestamp.fromMillis(Date.now() - 1000) });
+    };
+    await expire();
+    expect((await reg(x.a.idToken, x.body)).status).toBe(202); // 5e
+    await expire();
+    expect((await reg(x.a.idToken, x.body)).status).toBe(429); // 6e : plafond propre de l'ancien propriétaire
+  });
+
+  it("compte en cours de suppression : createChallenge refuse (409 ACCOUNT_DELETING), sans défi ni envoi", async () => {
+    const x = await heldByA("delchal409");
+    await db().collection("users").doc(x.b.uid).set({ deletionPseudonym: "supprime_abc" });
+    await expect(createChallenge(x.b.uid, { token: x.body.token, platform: "ios", app: "client" })).rejects.toMatchObject({ status: 409, code: "ACCOUNT_DELETING" });
+    expect(await count("pushChallenges")).toBe(0);
+    const res = await reg(x.b.idToken, x.body);
+    expect(res.status).toBe(409);
+    expect(await count("pushChallenges")).toBe(0);
+    expect(sendCalls()).toHaveLength(0);
+    // Suppression échouée : le compte redevient normal.
+    await db().collection("users").doc(x.b.uid).set({ deletionPseudonym: "supprime_abc", deletionFailedAt: Timestamp.now() });
+    expect((await reg(x.b.idToken, x.body)).status).toBe(202);
   });
 
   it("l'ancien propriétaire reste soumis au plafond par compte (5 par heure)", async () => {
@@ -1326,6 +1366,7 @@ describe("propriété des jetons : preuve de possession pour les réattributions
     try {
       const x = await heldByA("trace");
       const c = await createAuthUser(uniqueEmail("trace-c"));
+      await seedChallenges(x.hash, 1, 3 * 60 * 60 * 1000, c.uid); // pas la première demande de C
       await reg(x.b.idToken, x.body);
       const challenge = lastChallenge();
       expect((await reg(c.idToken, x.body)).status).toBe(429);
@@ -1381,6 +1422,7 @@ describe("propriété des jetons : preuve de possession pour les réattributions
 
   it("créer puis supprimer des comptes ne remet pas à zéro le plafond par jeton", async () => {
     const x = await heldByA("recycle");
+    await db().collection("pushChallenges").add({ uid: x.b.uid, tokenHash: x.hash, createdAt: Timestamp.fromMillis(Date.now() - 3 * 60 * 60 * 1000), expiresAt: Timestamp.fromMillis(Date.now() - 3 * 60 * 60 * 1000) });
     for (let i = 0; i < 20; i += 1) {
       await db().collection("pushChallenges").add({ uid: null, tokenHash: x.hash, createdAt: Timestamp.fromMillis(Date.now() - 3 * 60 * 60 * 1000), expiresAt: Timestamp.fromMillis(Date.now() - 3 * 60 * 60 * 1000) });
     }

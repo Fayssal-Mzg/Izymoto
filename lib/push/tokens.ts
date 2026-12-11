@@ -21,6 +21,7 @@ export const CHALLENGE_TTL_MS = 10 * 60 * 1000;
 export const CHALLENGES_PER_ACCOUNT_PER_HOUR = 5;
 export const CHALLENGES_PER_TOKEN_PER_HOUR = 10;
 export const CHALLENGES_PER_TOKEN_PER_DAY = 20;
+export const CHALLENGES_PER_PREVIOUS_OWNER_PER_DAY = 5;
 export const CHALLENGE_MIN_GAP_PER_TOKEN_MS = 2 * 60 * 1000;
 export const VERIFY_ATTEMPTS_PER_HOUR = 20;
 const HOUR_MS = 60 * 60 * 1000;
@@ -131,26 +132,36 @@ export type ChallengeOutcome = { status: "created"; challenge: string } | { stat
 // Crée le défi de preuve de possession d'un jeton détenu par un autre compte. Le défi (32 octets
 // aléatoires) n'est jamais stocké : seule son empreinte sert d'identifiant. Plafonds : un défi
 // actif par (jeton, compte), 5 par heure et par compte ; par jeton : 2 minutes entre deux défis,
-// 10 par heure, 20 par jour. Le dernier propriétaire perdu du jeton n'est pas soumis aux plafonds
-// par jeton (un attaquant ne peut pas l'empêcher de reprendre son appareil).
+// 10 par heure, 20 par jour. Ces plafonds par jeton ne s'appliquent pas à la première demande d'un
+// compte pour ce jeton sur 24 h (le vrai détenteur du téléphone n'est jamais bloqué par d'autres
+// comptes ; inonder le téléphone coûte un compte par notification), ni au dernier propriétaire
+// perdu du jeton, qui a son propre plafond de 5 par jour sur ce jeton.
 export async function createChallenge(uid: string, reg: PushRegistration): Promise<ChallengeOutcome> {
   const db = getAdminFirestore();
   const hash = tokenHash(reg.token);
   const challenge = randomBytes(32).toString("base64url");
   return db.runTransaction(async (tx): Promise<ChallengeOutcome> => {
-    const [byUid, byToken, tokenSnap] = await Promise.all([
+    const [byUid, byToken, tokenSnap, userSnap] = await Promise.all([
       tx.get(db.collection(PUSH_CHALLENGES).where("uid", "==", uid)),
       tx.get(db.collection(PUSH_CHALLENGES).where("tokenHash", "==", hash)),
       tx.get(db.collection(PUSH_TOKENS).doc(hash)),
+      tx.get(db.collection("users").doc(uid)),
     ]);
+    const user = userSnap.data();
+    if (user?.deletionPseudonym && !user.deletionFailedAt) {
+      throw new PushRegistrationError(409, "ACCOUNT_DELETING", "Suppression du compte en cours : l'appareil ne peut pas être enregistré.");
+    }
     const nowMs = Date.now();
     const millis = (d: FirebaseFirestore.QueryDocumentSnapshot, f: string): number => d.data()[f]?.toMillis?.() ?? 0;
     if (byUid.docs.some((d) => d.data().tokenHash === hash && millis(d, "expiresAt") > nowMs)) return { status: "active" };
     const since = (docs: FirebaseFirestore.QueryDocumentSnapshot[], windowMs: number) =>
       docs.filter((d) => millis(d, "createdAt") > nowMs - windowMs).length;
     if (since(byUid.docs, HOUR_MS) >= CHALLENGES_PER_ACCOUNT_PER_HOUR) return { status: "limited" };
-    if (tokenSnap.data()?.previousOwner !== uid) {
-      if (
+    const ownForToken = byUid.docs.filter((d) => d.data().tokenHash === hash);
+    if (since(ownForToken, CHALLENGE_RETENTION_MS) > 0) {
+      if (tokenSnap.data()?.previousOwner === uid) {
+        if (since(ownForToken, CHALLENGE_RETENTION_MS) >= CHALLENGES_PER_PREVIOUS_OWNER_PER_DAY) return { status: "limited" };
+      } else if (
         since(byToken.docs, CHALLENGE_MIN_GAP_PER_TOKEN_MS) > 0 ||
         since(byToken.docs, HOUR_MS) >= CHALLENGES_PER_TOKEN_PER_HOUR ||
         since(byToken.docs, CHALLENGE_RETENTION_MS) >= CHALLENGES_PER_TOKEN_PER_DAY

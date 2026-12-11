@@ -281,6 +281,7 @@ describe("QA 2.5 : plafonds, limites exactes", () => {
 
   it("10 défis du jeton à 59 min 55 s (autres comptes) : refus 429 ; à 60 min 05 s : accepté", async () => {
     const x = await heldByA("limtok");
+    await seedChallenges(x.b.uid, x.hash, 1, 3 * HOUR); // ce n'est plus la première demande de B pour ce jeton
     await seedChallenges("autre-compte", x.hash, 10, HOUR - 5000);
     expect((await reg(x.b.idToken, x.body)).status).toBe(429);
     await resetEmulators();
