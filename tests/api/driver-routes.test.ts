@@ -582,3 +582,78 @@ describe("lecture des documents par URL signée", () => {
     expect(await audits("admin.document.read")).toHaveLength(1);
   });
 });
+
+// ================================================================ corrections relecture sécurité et QA
+describe("durcissements (aller-retour 1)", () => {
+  it("la copie finale ne reprend aucune métadonnée du client (jeton, disposition, encodage, cache)", async () => {
+    const d = await mkDriver("meta");
+    const id = randomUUID();
+    await bucket().file(`driverUploads/${d.uid}/${id}`).save(PDF, {
+      resumable: false,
+      metadata: {
+        contentType: "text/html",
+        contentDisposition: "inline",
+        cacheControl: "public, max-age=31536000",
+        metadata: { firebaseStorageDownloadTokens: "jeton-permanent", autre: "x" },
+      },
+    });
+    const res = await finalize(d.token, { uploadId: id, kind: "rib", filename: "r.pdf" });
+    expect(res.status).toBe(200);
+    const meta = (await bucket().file((await driverDoc(d.uid)).documents.rib.path).getMetadata())[0];
+    expect(meta.contentType).toBe("application/pdf");
+    expect(meta.contentDisposition).toBe("attachment");
+    expect(meta.cacheControl).toBe("private, no-store");
+    expect(meta.contentEncoding).toBeUndefined();
+    expect(meta.metadata?.firebaseStorageDownloadTokens).toBeUndefined();
+    expect(meta.metadata?.autre).toBeUndefined();
+  });
+
+  it("même uploadId finalisé deux fois : un seul succès, un seul journal, un seul fichier", async () => {
+    const d = await mkDriver("idem");
+    const id = await deposit(d.uid, PDF);
+    const res = await Promise.all([1, 2].map(() => finalize(d.token, { uploadId: id, kind: "rib", filename: "r.pdf" })));
+    const codes = res.map((r) => r.status).sort();
+    expect(codes.filter((c) => c === 200)).toHaveLength(1);
+    expect(codes.filter((c) => c !== 200).every((c) => c === 409 || c === 404)).toBe(true);
+    expect(await audits("driver.document.upload")).toHaveLength(1);
+    expect((await bucket().getFiles({ prefix: `drivers/${d.uid}/` }))[0]).toHaveLength(1);
+    expect(await exists((await driverDoc(d.uid)).documents.rib.path)).toBe(true);
+  });
+
+  it("plafond de 20 URL de dépôt par heure et par chauffeur -> 429 ; un autre chauffeur n'est pas touché", async () => {
+    const d = await mkDriver("quota");
+    const ok = { kind: "rib", contentType: "application/pdf", size: 10 };
+    for (let i = 0; i < 20; i++) expect((await uploadUrl(d.token, ok)).status, `appel ${i + 1}`).toBe(200);
+    const res = await uploadUrl(d.token, ok);
+    expect(res.status).toBe(429);
+    expect((await res.json()).code).toBe("RATE_LIMITED");
+    const other = await mkDriver("quota2");
+    expect((await uploadUrl(other.token, ok)).status).toBe(200);
+    // Fenêtre écoulée : le compteur repart.
+    await db().collection("drivers").doc(d.uid).update({ "uploadUrlQuota.windowStart": Date.now() - 61 * 60 * 1000 });
+    expect((await uploadUrl(d.token, ok)).status).toBe(200);
+  });
+
+  it("URL de lecture : type et disposition imposés (PDF en téléchargement, image en ligne)", async () => {
+    const d = await mkDriver("resp", { status: "active" });
+    const types: Record<string, string> = { rib: "application/pdf", identityCard: "image/jpeg" };
+    for (const [kind, type] of Object.entries(types)) {
+      const path = `drivers/${d.uid}/${kind}_1_${kind}.x`;
+      await bucket().file(path).save(PDF, { resumable: false });
+      await db().collection("drivers").doc(d.uid).update({ [`documents.${kind}`]: { path, filename: "f", uploadedAt: Timestamp.now(), contentType: type } });
+    }
+    const pdf = new URL((await (await readDoc(d.token, "rib")).json()).url);
+    expect(pdf.searchParams.get("response-content-type")).toBe("application/pdf");
+    expect(pdf.searchParams.get("response-content-disposition")).toBe('attachment; filename="rib.pdf"');
+    const img = new URL((await (await readDoc(d.token, "identityCard")).json()).url);
+    expect(img.searchParams.get("response-content-type")).toBe("image/jpeg");
+    expect(img.searchParams.get("response-content-disposition")).toBe('inline; filename="identityCard.jpg"');
+  });
+
+  it("route admin : uid hostile -> 400 INVALID_UID", async () => {
+    const admin = await mkAdmin();
+    const res = await adminReadDoc(admin.token, "a/b", "rib");
+    expect(res.status).toBe(400);
+    expect((await res.json()).code).toBe("INVALID_UID");
+  });
+});

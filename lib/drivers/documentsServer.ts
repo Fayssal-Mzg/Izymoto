@@ -20,6 +20,8 @@ import {
 
 const SIGNED_URL_TTL_MS = 5 * 60 * 1000;
 const UPLOAD_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const MAX_UPLOAD_URLS_PER_HOUR = 20;
+const QUOTA_WINDOW_MS = 60 * 60 * 1000;
 const LOCKED_MESSAGE = "Contactez Izymoto pour remplacer un document validé.";
 
 function bucket() {
@@ -28,6 +30,11 @@ function bucket() {
   getAdminFirestore(); // initialise l'application Admin
   return getStorage().bucket(name);
 }
+
+// Horodatage strictement croissant dans le processus : deux dépôts n'obtiennent jamais le même nom.
+// Entre instances, ifGenerationMatch: 0 à l'écriture interdit l'écrasement (décalage et nouvel essai).
+let lastStamp = 0;
+const nextStamp = () => (lastStamp = Math.max(Date.now(), lastStamp + 1));
 
 const tempPath = (uid: string, uploadId: string) => `driverUploads/${uid}/${uploadId}`;
 
@@ -59,8 +66,21 @@ export async function createUploadUrl(
   if (typeof size !== "number" || !Number.isInteger(size) || size <= 0 || size > MAX_DOC_BYTES) {
     throw new DriverApiError(400, "INVALID_SIZE", "Fichier vide ou trop volumineux (10 Mo maximum).");
   }
-  const driver = (await getAdminFirestore().collection("drivers").doc(uid).get()).data();
-  assertCanDeposit(driver, kind);
+  const db = getAdminFirestore();
+  const driverRef = db.collection("drivers").doc(uid);
+  // Plafond d'URL délivrées par heure et par chauffeur (abus de coût Storage), compté côté serveur.
+  await db.runTransaction(async (tx) => {
+    const driver = (await tx.get(driverRef)).data();
+    assertCanDeposit(driver, kind);
+    const now = Date.now();
+    const quota = driver?.uploadUrlQuota as { windowStart?: number; count?: number } | undefined;
+    const windowStart = typeof quota?.windowStart === "number" && now - quota.windowStart < QUOTA_WINDOW_MS ? quota.windowStart : null;
+    const count = windowStart !== null ? (quota?.count ?? 0) : 0;
+    if (count >= MAX_UPLOAD_URLS_PER_HOUR) {
+      throw new DriverApiError(429, "RATE_LIMITED", "Trop de dépôts demandés. Réessayez dans une heure.");
+    }
+    tx.update(driverRef, { uploadUrlQuota: { windowStart: windowStart ?? now, count: count + 1 } });
+  });
 
   const uploadId = randomUUID();
   const expires = Date.now() + SIGNED_URL_TTL_MS;
@@ -90,10 +110,11 @@ export async function finalizeUpload(
   if (typeof input.uploadId !== "string" || !UPLOAD_ID_RE.test(input.uploadId)) {
     throw new DriverApiError(400, "INVALID_UPLOAD", "Dépôt invalide.");
   }
+  const uploadId = input.uploadId;
   const b = bucket();
   // Le chemin est construit avec l'uid du jeton : l'identifiant d'un autre compte ne mène nulle part.
-  const tmp = b.file(tempPath(uid, input.uploadId));
-  let copied: ReturnType<typeof b.file> | null = null;
+  const tmp = b.file(tempPath(uid, uploadId));
+  let created: ReturnType<typeof b.file> | null = null; // copie créée par CET appel : seule à pouvoir être supprimée ici
   try {
     if (!(await tmp.exists())[0]) throw new DriverApiError(404, "UPLOAD_NOT_FOUND", "Dépôt introuvable ou expiré.");
 
@@ -101,49 +122,82 @@ export async function finalizeUpload(
     const driverRef = db.collection("drivers").doc(uid);
     assertCanDeposit((await driverRef.get()).data(), kind);
 
-    const size = Number((await tmp.getMetadata())[0].size);
+    // L'URL de dépôt reste valable 5 min et peut réécrire le temporaire : tout ce qui suit porte sur
+    // la génération lue ici, et les octets contrôlés sont exactement ceux qui sont enregistrés.
+    const meta = (await tmp.getMetadata())[0];
+    const size = Number(meta.size);
     if (!Number.isFinite(size) || size <= 0 || size > MAX_DOC_BYTES) {
       throw new DriverApiError(400, "INVALID_SIZE", "Fichier vide ou trop volumineux (10 Mo maximum).");
     }
-    const head = (await tmp.download({ start: 0, end: 15 }))[0];
-    const contentType: DocContentType | null = detectDocType(new Uint8Array(head));
+    const pinned = b.file(tempPath(uid, uploadId), { generation: meta.generation });
+    const data = (await pinned.download())[0];
+    if (data.length === 0 || data.length > MAX_DOC_BYTES) {
+      throw new DriverApiError(400, "INVALID_SIZE", "Fichier vide ou trop volumineux (10 Mo maximum).");
+    }
+    const contentType: DocContentType | null = detectDocType(new Uint8Array(data.subarray(0, 16)));
     if (!contentType) {
       throw new DriverApiError(400, "INVALID_FILE_TYPE", "Le fichier n'est pas un JPG, PNG, HEIC ou PDF valide.");
     }
 
-    const now = Date.now();
-    const path = `drivers/${uid}/${kind}_${now}_${kind}.${DOC_EXTENSIONS[contentType]}`;
-    copied = b.file(path);
-    await tmp.copy(copied);
-    await copied.setMetadata({ contentType });
+    // Nouvel objet : seules nos métadonnées (rien n'est repris du client : ni jeton de téléchargement,
+    // ni Content-Disposition, ni Content-Encoding). Jamais d'écrasement : en cas de collision de nom, on décale.
+    let path = "";
+    for (let attempt = 0; attempt < 5 && !created; attempt++) {
+      path = `drivers/${uid}/${kind}_${nextStamp()}_${kind}.${DOC_EXTENSIONS[contentType]}`;
+      const dest = b.file(path);
+      try {
+        await dest.save(data, {
+          resumable: false,
+          preconditionOpts: { ifGenerationMatch: 0 },
+          metadata: { contentType, contentDisposition: "attachment", cacheControl: "private, no-store" },
+        });
+        created = dest;
+      } catch (err) {
+        if ((err as { code?: number }).code !== 412) throw err;
+      }
+    }
+    if (!created) throw new DriverApiError(503, "UPLOAD_BUSY", "Réessayez dans un instant.");
+    const finalPath = path;
 
     const filename = safeFilename(input.filename, `${kind}.${DOC_EXTENSIONS[contentType]}`);
-    const previousPath = await db.runTransaction(async (tx) => {
-      const driver = (await tx.get(driverRef)).data();
-      assertCanDeposit(driver, kind);
-      const at = Timestamp.now();
-      const previous = driver?.documents?.[kind]?.path;
-      tx.update(driverRef, {
-        [`documents.${kind}`]: { path, filename, uploadedAt: at, contentType, size },
-        updatedAt: at,
+    let previousPath: string | null;
+    try {
+      previousPath = await db.runTransaction(async (tx) => {
+        const driver = (await tx.get(driverRef)).data();
+        assertCanDeposit(driver, kind);
+        const at = Timestamp.now();
+        const previous = driver?.documents?.[kind]?.path;
+        tx.update(driverRef, {
+          [`documents.${kind}`]: { path: finalPath, filename, uploadedAt: at, contentType, size: data.length },
+          updatedAt: at,
+        });
+        // Identifiant déterministe : un même dépôt ne peut être finalisé qu'une fois (rejeu, appels parallèles).
+        tx.create(db.collection("auditLogs").doc(`driver.document.upload_${uploadId}`), {
+          actorUid: uid,
+          actorRole: "driver",
+          action: "driver.document.upload",
+          details: { kind, contentType, size: data.length },
+          at,
+        });
+        return typeof previous === "string" ? previous : null;
       });
-      tx.set(db.collection("auditLogs").doc(), {
-        actorUid: uid,
-        actorRole: "driver",
-        action: "driver.document.upload",
-        details: { kind, contentType, size },
-        at,
-      });
-      return typeof previous === "string" ? previous : null;
-    });
-    copied = null;
+    } catch (err) {
+      if ((err as { code?: number }).code === 6) {
+        throw new DriverApiError(409, "UPLOAD_ALREADY_USED", "Ce dépôt a déjà été finalisé.");
+      }
+      throw err;
+    }
+    created = null;
     // Fiche en attente qui remplace un document : l'ancien fichier est supprimé.
-    if (previousPath && previousPath.startsWith(`drivers/${uid}/`) && previousPath !== path) {
+    if (previousPath && previousPath.startsWith(`drivers/${uid}/`) && previousPath !== finalPath) {
       await b.file(previousPath).delete({ ignoreNotFound: true }).catch(() => undefined);
     }
-    return { kind, document: { path, filename, contentType, size, uploadedAt: new Date(now).toISOString() } };
+    return {
+      kind,
+      document: { path: finalPath, filename, contentType, size: data.length, uploadedAt: new Date().toISOString() },
+    };
   } catch (err) {
-    if (copied) await copied.delete({ ignoreNotFound: true }).catch(() => undefined);
+    if (created) await created.delete({ ignoreNotFound: true }).catch(() => undefined);
     throw err;
   } finally {
     await tmp.delete({ ignoreNotFound: true }).catch(() => undefined);
@@ -183,6 +237,7 @@ export async function createReadUrl(driverUid: string, kind: unknown, admin?: { 
   const k = cleanKind(kind);
   const db = getAdminFirestore();
   const driverRef = db.collection("drivers").doc(driverUid);
+  let storedType: unknown;
   const path = await db.runTransaction(async (tx) => {
     const driver = (await tx.get(driverRef)).data();
     if (!driver) throw new DriverApiError(404, "NO_DRIVER", "Fiche chauffeur introuvable.");
@@ -190,6 +245,7 @@ export async function createReadUrl(driverUid: string, kind: unknown, admin?: { 
     if (typeof current !== "string" || !current.startsWith(`drivers/${driverUid}/`)) {
       throw new DriverApiError(404, "NO_DOCUMENT", "Document introuvable.");
     }
+    storedType = driver.documents[k].contentType;
     if (admin) {
       tx.set(db.collection("auditLogs").doc(), {
         actorUid: admin.uid,
@@ -203,6 +259,20 @@ export async function createReadUrl(driverUid: string, kind: unknown, admin?: { 
     return current;
   });
   const expires = Date.now() + SIGNED_URL_TTL_MS;
-  const [url] = await bucket().file(path).getSignedUrl({ version: "v4", action: "read", expires });
+  // Type et disposition imposés à la réponse : un PDF se télécharge, une image s'affiche ; jamais de HTML.
+  const type = isDocContentType(storedType) ? storedType : null;
+  const [url] = await bucket()
+    .file(path)
+    .getSignedUrl({
+      version: "v4",
+      action: "read",
+      expires,
+      ...(type
+        ? {
+            responseType: type,
+            responseDisposition: `${type === "application/pdf" ? "attachment" : "inline"}; filename="${k}.${DOC_EXTENSIONS[type]}"`,
+          }
+        : { responseDisposition: "attachment" }),
+    });
   return { url, expiresAt: new Date(expires).toISOString() };
 }

@@ -19,3 +19,9 @@ export function driverErrorResponse(err: unknown, tag: string): NextResponse {
   console.error(`[${tag}] erreur:`, err);
   return NextResponse.json({ error: "Erreur serveur" }, { status: 500 });
 }
+
+// Corps JSON réduit à un objet : absent, illisible, `null`, tableau ou scalaire valent `{}` (donc un 400 métier).
+export async function readJsonObject(request: Request): Promise<Record<string, unknown>> {
+  const body: unknown = await request.json().catch(() => null);
+  return body !== null && typeof body === "object" && !Array.isArray(body) ? (body as Record<string, unknown>) : {};
+}

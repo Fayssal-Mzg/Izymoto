@@ -2,7 +2,7 @@ rules_version = '2';
 
 // Règles Storage (lot 0.6). Aucun bucket en prod au 2026-10-11 : déployées d'abord sur izymoto-staging.
 // - drivers/<uid>/ : documents KYC du chauffeur, écrits UNIQUEMENT par le serveur (/api/driver/documents/*,
-//                    Admin SDK, lot M3a), lus par lui et l'admin ; aucune écriture client.
+//                    Admin SDK, lot M3a), lus par URL signée via les routes ; aucun accès client (lecture comprise).
 // - driverUploads/ : dépôts temporaires par URL signée du serveur ; aucun accès client (règle finale).
 // Prérequis au déploiement : accorder le rôle « Firebase Rules Firestore Service Agent » proposé par la CLI,
 // sinon isAdmin() échoue (refus total).
@@ -21,17 +21,11 @@ service firebase.storage {
         && firestore.get(/databases/(default)/documents/users/$(request.auth.uid)).data.get('isAdmin', false) == true;
     }
 
-    function isOwner(uid) {
-      return isSignedIn() && request.auth.uid == uid;
-    }
-
-    // Lecture seule côté client : le dépôt, le remplacement et la suppression par le chauffeur
-    // passent par le serveur (contrôle du contenu réel, verrou d'un document validé, journal).
-    // L'admin peut supprimer un fichier.
+    // Plus aucun accès client (décision de Fayssal du 2026-12-11) : lecture, dépôt, remplacement et suppression
+    // passent par le serveur (/api/driver/documents/*, /api/admin/drivers/*/documents/*) : URL signée de 5 min,
+    // contrôle du contenu réel, verrou d'un document validé, journal des lectures admin.
     match /drivers/{uid}/{fileName} {
-      allow read: if isOwner(uid) || isAdmin();
-      allow create, update: if false;
-      allow delete: if isAdmin();
+      allow read, write: if false;
     }
 
     match /factures/{fileName} {

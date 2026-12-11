@@ -68,24 +68,20 @@ describe("drivers/{uid}/ — documents chauffeur (écriture serveur seulement, l
     await assertFails(as.admin().storage().ref(ownDoc).updateMetadata({ contentType: "text/html" }));
   });
 
-  it("lecture : le chauffeur et l'admin seulement", async () => {
-    await assertSucceeds(url(as.driver(), ownDoc));
-    await assertSucceeds(url(as.admin(), ownDoc));
-    await assertFails(url(as.driver2(), ownDoc));
-    await assertFails(url(as.client(), ownDoc));
-    await assertFails(url(as.anonymous(), ownDoc));
+  it("lecture directe fermée : refusée au propriétaire, à l'admin, aux autres et aux anonymes (URL signée serveur seulement)", async () => {
+    for (const who of [as.driver(), as.admin(), as.driver2(), as.client(), as.driverPending(), as.anonymous()]) {
+      await assertFails(url(who, ownDoc));
+      await assertFails(who.storage().ref(ownDoc).getMetadata());
+    }
   });
 
-  it("suppression : refusée au chauffeur (en attente ou validé), à un autre et au client ; l'admin garde la main", async () => {
+  it("suppression refusée à tous, y compris l'admin (le serveur passe par l'Admin SDK)", async () => {
     const pendingDoc = driverDoc(UID.driverPending, "rib_1_rib.pdf");
     await env.withSecurityRulesDisabled((ctx) => put(ctx, pendingDoc));
-    await assertFails(del(as.driverPending(), pendingDoc));
-    await assertFails(del(as.driver(), pendingDoc));
-    await assertFails(del(as.driver(), ownDoc));
-    await assertFails(del(as.driver2(), ownDoc));
-    await assertFails(del(as.client(), ownDoc));
-    await assertFails(del(as.anonymous(), ownDoc));
-    await assertSucceeds(del(as.admin(), ownDoc));
+    for (const who of [as.driverPending(), as.driver(), as.driver2(), as.client(), as.anonymous(), as.admin()]) {
+      await assertFails(del(who, pendingDoc));
+      await assertFails(del(who, ownDoc));
+    }
   });
 });
 

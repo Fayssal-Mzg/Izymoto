@@ -28,6 +28,7 @@ const emulator = Boolean(process.env.FIRESTORE_EMULATOR_HOST);
 const projectId = process.env.REVOKE_PROJECT_ID ?? (emulator ? "demo-izymoto" : "");
 if (!projectId) fail("REVOKE_PROJECT_ID manquant.");
 if (emulator && !projectId.startsWith("demo-")) fail("sur l'émulateur, le projet doit commencer par demo-.");
+if (emulator && !process.env.FIREBASE_STORAGE_EMULATOR_HOST) fail("sur l'émulateur, FIREBASE_STORAGE_EMULATOR_HOST est requis (sinon le bucket visé serait le vrai).");
 if (!emulator) {
   const credPath = process.env.GOOGLE_APPLICATION_CREDENTIALS;
   if (!credPath) fail("GOOGLE_APPLICATION_CREDENTIALS manquant (chemin du JSON du compte de service).");
