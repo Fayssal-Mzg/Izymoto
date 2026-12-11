@@ -8,7 +8,8 @@ import { DriverApiError, driverErrorResponse } from "@/lib/drivers/errors";
 export async function GET(request: Request, { params }: { params: { uid: string; kind: string } }) {
   try {
     const admin = await requireAdmin(request);
-    if (!/^[A-Za-z0-9]{1,128}$/.test(params.uid)) {
+    // Firestore réserve les identifiants de la forme __x__.
+    if (!/^(?!__.*__$)[A-Za-z0-9_-]{1,128}$/.test(params.uid)) {
       throw new DriverApiError(400, "INVALID_UID", "Identifiant chauffeur invalide.");
     }
     return NextResponse.json(await createReadUrl(params.uid, params.kind, { uid: admin.uid }), {

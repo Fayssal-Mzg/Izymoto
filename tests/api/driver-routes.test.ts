@@ -656,4 +656,11 @@ describe("durcissements (aller-retour 1)", () => {
     expect(res.status).toBe(400);
     expect((await res.json()).code).toBe("INVALID_UID");
   });
+
+  it("route admin : uid avec tiret (comptes seedés de staging) accepté", async () => {
+    const admin = await mkAdmin();
+    const res = await adminReadDoc(admin.token, "seed-driver", "rib");
+    expect(res.status).not.toBe(400);
+    expect(res.status).toBeLessThan(500);
+  });
 });
