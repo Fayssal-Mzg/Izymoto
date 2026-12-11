@@ -198,6 +198,7 @@ Expo / React Native (TypeScript) ; appli **Chauffeur d'abord**, Client ensuite ;
 - Passage hors service autorisé pendant une course ; `offline` accepté pour toute fiche, `online` réservé aux chauffeurs `active`.
 - Jetons de téléchargement des documents existants révoqués par un script ponctuel lancé par Fayssal.
 - Remplacement par un chauffeur `pending` : l'ancien fichier est supprimé.
+- Accès client à `drivers/` entièrement fermé dans `storage.rules` — lecture, écriture et suppression, admin compris (décision de Fayssal du 2026-12-11) : accès uniquement par les routes à URL signée, journalisées pour l'admin ; ne pas ouvrir ces fichiers depuis la console Firebase (création possible d'un jeton de téléchargement).
 
 ## D-022 — Propriété des jetons de notification (lot 2.5)
 **Date** : 2026-12-10 · **Statut** : validée (porte 1, cadrage `docs/plans/2026-12-09-lot-2.5-jetons-push.md`, options recommandées retenues)

@@ -48,24 +48,6 @@ service cloud.firestore {
         && get(/databases/$(database)/documents/drivers/$(request.auth.uid)).data.get('availability', '') == 'online';
     }
 
-    // Documents chauffeur : seules les 6 clés connues, chacune null ou avec un `path`
-    // de Storage sous drivers/<uid>/ (uploadDriverDocument).
-    function docPathOk(docs, kind, uid) {
-      return !(kind in docs)
-        || docs[kind] == null
-        || (docs[kind].path is string && docs[kind].path.matches('drivers/' + uid + '/.*'));
-    }
-    function driverDocsOk(docs, uid) {
-      return docs is map
-        && docs.keys().hasOnly(['identityCard', 'drivingLicense', 'vehicleRegistration', 'insurance', 'rib', 'motoPhoto'])
-        && docPathOk(docs, 'identityCard', uid)
-        && docPathOk(docs, 'drivingLicense', uid)
-        && docPathOk(docs, 'vehicleRegistration', uid)
-        && docPathOk(docs, 'insurance', uid)
-        && docPathOk(docs, 'rib', uid)
-        && docPathOk(docs, 'motoPhoto', uid);
-    }
-
     // Membre ACTIF de l'entreprise (un membre retiré, status "removed", ne lit plus rien).
     function isCompanyMember(companyId) {
       return isSignedIn()
@@ -121,8 +103,9 @@ service cloud.firestore {
     // --- drivers -------------------------------------------------------------
     // read   : soi-même ou admin (jamais la fiche d'un autre chauffeur).
     // create : soi-même, fiche vide « pending » (createDriverProfile).
-    // update : soi-même, profil / disponibilité / documents / banque seulement.
-    //          Jamais status, acceptedAt, rejectedAt, rejectionReason, stats, uid, email.
+    // update : soi-même, profil / banque seulement. Jamais status, acceptedAt, rejectedAt,
+    //          rejectionReason, stats, uid, email, ni availability ni documents : ces deux
+    //          champs sont écrits par le serveur (/api/driver/availability, /api/driver/documents/*, lot M3a).
     // delete : admin seulement.
     match /drivers/{uid} {
       allow read: if isAdmin() || (isSignedIn() && request.auth.uid == uid);
@@ -140,7 +123,7 @@ service cloud.firestore {
                ])
             && request.resource.data.get('uid', uid) == uid
             && request.resource.data.get('email', '') == request.auth.token.get('email', '')
-            && driverDocsOk(request.resource.data.get('documents', {}), uid)
+            && request.resource.data.get('documents', {}) == {}
             && request.resource.data.get('status', '') == 'pending'
             && request.resource.data.get('availability', 'offline') == 'offline'
             && request.resource.data.get('acceptedAt', null) == null
@@ -152,14 +135,12 @@ service cloud.firestore {
       allow update: if isAdmin()
         || (isSignedIn() && request.auth.uid == uid
             && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
-                 'availability', 'updatedAt',
+                 'updatedAt',
                  'firstName', 'lastName', 'phone', 'dateOfBirth', 'address',
                  'legalForm', 'companyName', 'siret', 'vatNumber',
                  'licenseNumber', 'licenseDeliveryDate',
-                 'moto', 'bank', 'documents'
-               ])
-            && request.resource.data.get('availability', 'offline') in ['online', 'offline']
-            && driverDocsOk(request.resource.data.get('documents', {}), uid));
+                 'moto', 'bank'
+               ]));
 
       allow delete: if isAdmin();
     }
