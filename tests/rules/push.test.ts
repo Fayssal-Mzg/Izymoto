@@ -1,4 +1,4 @@
-// Lot 2.3 : pushDevices, pushTokens, pushEvents et pushReceipts sont réservés au serveur
+// Lot 2.3 (+ lot 2.5 : pushChallenges) : pushDevices, pushTokens, pushEvents, pushReceipts et pushChallenges sont réservés au serveur
 // (Admin SDK, qui contourne les règles). Aucun client — particulier, chauffeur, validé ou non,
 // admin, anonyme — ne lit ni n'écrit ces collections : refus par défaut, sans règle d'ouverture.
 import { afterAll, beforeAll, beforeEach, describe, it } from "vitest";
@@ -25,6 +25,7 @@ beforeEach(async () => {
     await db.doc("pushTokens/h1").set({ uid: UID.client });
     await db.doc("pushEvents/ride_available:bkPool:1").set({ createdAt: new Date() });
     await db.doc("pushReceipts/t1").set({ tokenHash: "h1", createdAt: new Date() });
+    await db.doc("pushChallenges/c1").set({ uid: UID.client, tokenHash: "h1", token: "ExponentPushToken[abc]", platform: "ios", app: "client", createdAt: new Date(), expiresAt: new Date() });
   });
 });
 
@@ -56,6 +57,12 @@ describe("collections de notification : serveur uniquement", () => {
       await assertFails(db.doc("pushEvents/ride_available:bkPool:1").delete());
       await assertFails(db.doc("pushReceipts/t1").get());
       await assertFails(db.doc("pushReceipts/t2").set({ tokenHash: "h1" }));
+      await assertFails(db.doc("pushChallenges/c1").get());
+      await assertFails(db.collection("pushChallenges").get());
+      await assertFails(db.collection("pushChallenges").where("uid", "==", own).get());
+      await assertFails(db.doc("pushChallenges/c9").set({ uid: own, tokenHash: "h1" }));
+      await assertFails(db.doc("pushChallenges/c1").update({ uid: own }));
+      await assertFails(db.doc("pushChallenges/c1").delete());
     });
   }
 });
