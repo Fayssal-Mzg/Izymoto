@@ -1,4 +1,5 @@
 import type { ConfigContext, ExpoConfig } from "expo/config";
+import { assertNonProductionConfig } from "./config-guard";
 
 // Configuration de l'appli Chauffeur (D-018). Aucune valeur propre à un compte n'est écrite
 // ici : identifiant de projet EAS, identifiants Google, etc. viennent de variables
@@ -33,6 +34,14 @@ export default ({ config }: ConfigContext): ExpoConfig => {
       throw new Error("EXPO_PUBLIC_API_BASE_URL doit valoir exactement https://izymoto.com pour la production.");
     }
   }
+
+  // Miroir de la garde ci-dessus : un profil `preview` ou `development` ne vise jamais la production
+  // (projet Firebase « izymoto », serveur https://izymoto.com). Voir mobile/README.md, « Tester sur staging ».
+  assertNonProductionConfig({
+    profile: process.env.EAS_BUILD_PROFILE,
+    firebaseProjectId: process.env.EXPO_PUBLIC_FIREBASE_PROJECT_ID,
+    apiBaseUrl: process.env.EXPO_PUBLIC_API_BASE_URL,
+  });
 
   return {
     ...config,
@@ -128,6 +137,8 @@ export default ({ config }: ConfigContext): ExpoConfig => {
     ],
     extra: {
       ...(projectId ? { eas: { projectId } } : {}),
+      // Profil de compilation, relu à l'exécution par le même garde-fou.
+      buildProfile: process.env.EAS_BUILD_PROFILE ?? null,
     },
   };
 };

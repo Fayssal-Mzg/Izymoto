@@ -36,6 +36,25 @@ Aucune valeur n'est écrite dans le dépôt. En local : `apps/chauffeur/.env` (i
 
 Une compilation `production` échoue si une variable obligatoire manque (`app.config.ts`).
 
+## Tester sur staging
+
+Les profils `development` et `preview` de `eas.json` doivent viser le **staging** : projet Firebase de staging (ex. `izymoto-staging-1dec9`) et serveur de prévisualisation / staging, jamais la production. Le profil `production` vise `izymoto` et `https://izymoto.com`.
+
+Garde-fou (`apps/chauffeur/config-guard.js`, appelé par `app.config.ts`) : une compilation de profil `preview` ou `development` **échoue** si `EXPO_PUBLIC_FIREBASE_PROJECT_ID` vaut `izymoto` ou si `EXPO_PUBLIC_API_BASE_URL` vaut `https://izymoto.com` (ou `https://www.izymoto.com`). Le message nomme la variable en cause. L'appli relit le même contrôle au lancement (profil mémorisé dans la configuration compilée) et affiche « Configuration refusée » au lieu de démarrer. C'est le miroir de la garde `production` (variables obligatoires, URL exacte). Il ne protège pas une mise à jour JavaScript publiée à la main avec les mauvaises variables : vérifier l'environnement EAS avant `eas update`.
+
+Pour tester :
+1. Déclarer les variables EAS `development` et `preview` avec les valeurs de staging (voir plus haut).
+2. Amorcer le staging : `npm run seed:staging` (voir l'en-tête de `scripts/seed-staging.mjs` ; refuse tout projet qui n'est pas un staging ou un émulateur). Le script crée des comptes fictifs, des réservations, `ridePool` (réservations `awaiting_driver`) et l'historique `driverRides` du chauffeur de test, avec les mêmes fonctions que le serveur (`lib/rides/pool.ts`). Node 22.18 ou plus requis pour cette partie.
+3. Compiler `preview` (voir « Étapes EAS ») et se connecter avec le compte `chauffeur` du seed.
+
+## Fonctionnement de l'appli Chauffeur (lot M3)
+
+- **En service / hors service** : `POST /api/driver/availability` ; la fiche `drivers/{uid}` est écoutée en temps réel (suspension ou refus par l'admin : retour à « Votre compte »). L'appli n'écrit jamais dans Firestore.
+- **Offres** : écoute de `ridePool` seulement si le compte est actif ET en service, arrêtée avant de passer hors service. « Masquer » est local (AsyncStorage, par compte).
+- **Course** : `/course/{id}` ; accepter, démarrer, terminer, libérer (motif obligatoire, 500 caractères) par `/api/rides/*`, toujours après confirmation. Une notification ou un lien n'exécute jamais d'action.
+- **Itinéraire** : liens `https://waze.com/ul` et `https://www.google.com/maps/dir` (départ si « assigned », arrivée si « in_progress »).
+- **Notifications** : réenregistrement au lancement, au retour au premier plan (au plus toutes les 30 s) et au changement de jeton. Réponse 202 de `/api/push/register` : l'appli attend le défi `push_verify` (jamais affiché ni routé) et le renvoie à `/api/push/verify` seulement si elle vient de recevoir ce 202 ; après un redémarrage de l'appli, la mémoire de l'attente est perdue et le prochain réenregistrement relance un défi.
+
 ## Étapes EAS pour Fayssal (rien n'est lancé par le code)
 
 1. `cd mobile/apps/chauffeur && npx eas-cli login` (compte membre de l'organisation Expo **IZYMOTO**), puis `npx eas-cli init` : le projet doit être créé dans l'organisation `izymoto`, pas dans un compte personnel. Noter l'identifiant donné et le déclarer comme variable `EAS_PROJECT_ID` (`app.config.ts` le lit ; ne pas laisser `eas init` l'écrire ailleurs).

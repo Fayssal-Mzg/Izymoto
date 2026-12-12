@@ -18,6 +18,11 @@ import { initializeApp, applicationDefault } from "firebase-admin/app";
 import { getAuth } from "firebase-admin/auth";
 import { getFirestore, Timestamp } from "firebase-admin/firestore";
 import { getStorage } from "firebase-admin/storage";
+import { register } from "node:module";
+
+// Réutilise la logique du serveur pour construire `ridePool` et `driverRides` (lib/rides/pool.ts,
+// liste blanche sans données personnelles) : chargeur d'alias « @/ » pour ce TypeScript (Node >= 22.18).
+register("./lib/ts-alias-loader.mjs", import.meta.url);
 
 function fail(msg) {
   console.error(`\n[seed] ARRÊT : ${msg}\n`);
@@ -229,10 +234,10 @@ async function main() {
   // Courses
   const R = {
     devis: ride({ n: 1, depart: "Paris 8e", arrivee: "Aéroport Roissy-CDG", distance: 32, duree: 45, prix: PRICE.parisRoissy, when: at(5, 7, 30), who: C.client, notes: "Devis de démonstration" }),
-    pool1: ride({ n: 2, depart: "Paris 11e", arrivee: "Aéroport d'Orly", distance: 18, duree: 30, prix: PRICE.parisOrly, when: at(1, 9), who: C.client }),
-    pool2: ride({ n: 3, depart: "Paris 2e", arrivee: "Paris 16e", distance: 7, duree: 20, prix: PRICE.parisParis, when: at(2, 18, 15), who: C.member }),
-    assigned: ride({ n: 4, depart: "Paris 15e", arrivee: "Aéroport Roissy-CDG", distance: 34, duree: 50, prix: PRICE.parisRoissy, when: at(3, 6, 45), who: C.client }),
-    done: ride({ n: 5, depart: "Paris 9e", arrivee: "Paris 5e", distance: 6, duree: 18, prix: PRICE.parisParis, when: at(-3, 14), who: C.client }),
+    pool1: ride({ n: 2, depart: "27 rue Oberkampf, 75011 Paris", arrivee: "Aéroport d'Orly, 94390 Orly", distance: 18, duree: 30, prix: PRICE.parisOrly, when: at(1, 9), who: C.client }),
+    pool2: ride({ n: 3, depart: "15 rue Montmartre, 75002 Paris", arrivee: "40 avenue Kléber, 75116 Paris", distance: 7, duree: 20, prix: PRICE.parisParis, when: at(2, 18, 15), who: C.member }),
+    assigned: ride({ n: 4, depart: "8 rue Lecourbe, 75015 Paris", arrivee: "Aéroport Paris-Charles de Gaulle, 95700 Roissy-en-France", distance: 34, duree: 50, prix: PRICE.parisRoissy, when: at(3, 6, 45), who: C.client }),
+    done: ride({ n: 5, depart: "12 rue de Trévise, 75009 Paris", arrivee: "3 rue Mouffetard, 75005 Paris", distance: 6, duree: 18, prix: PRICE.parisParis, when: at(-3, 14), who: C.client }),
     cancelled: ride({ n: 6, depart: "Paris 1er", arrivee: "Aéroport d'Orly", distance: 17, duree: 30, prix: PRICE.parisOrly, when: at(-7, 11), who: C.client }),
     guest: ride({ n: 7, depart: "Paris 10e", arrivee: "Aéroport Roissy-CDG", distance: 28, duree: 40, prix: PRICE.parisRoissy, when: at(6, 8), who: { displayName: "Invité Fictif", email: alias("invite") } }),
   };
@@ -308,6 +313,25 @@ async function main() {
 
   for (const [id, data] of Object.entries(bookings)) set(`bookings/${id}`, data);
 
+  // Pool des courses à prendre et historique du chauffeur : mêmes fonctions que le serveur
+  // (D-010, lot 2.1), pour que l'appli et le site voient des données conformes à la production.
+  let pool;
+  try {
+    pool = await import("../lib/rides/pool.ts");
+  } catch (e) {
+    fail(`lib/rides/pool.ts illisible (Node 22.18 ou plus requis : ${process.version}) : ${e?.message ?? e}`);
+  }
+  let poolCount = 0;
+  for (const [id, data] of Object.entries(bookings)) {
+    if (pool.isPoolEligible(data)) {
+      set(`${pool.RIDE_POOL}/${id}`, pool.poolEntryFor(id, data));
+      poolCount += 1;
+    }
+    if (typeof data.driverId === "string") {
+      set(`${pool.DRIVER_RIDES}/${data.driverId}/rides/${id}`, pool.driverHistoryEntryFor(id, data));
+    }
+  }
+
   set(`wallets/${C.client.uid}`, {
     userId: C.client.uid, balanceCents: clientBalance, cumulativeRechargedCents: rechargeCents, currency: "EUR",
     createdAt: ts(at(-10)), updatedAt: ts(at(-2)),
@@ -354,7 +378,7 @@ async function main() {
 
   console.log("\n[seed] terminé. Comptes (e-mail vérifié, mot de passe = SEED_PASSWORD) :");
   for (const [role, a] of Object.entries(ACCOUNTS)) console.log(`  ${role.padEnd(14)} ${a.email}`);
-  console.log(`  + ${Object.keys(bookings).length} réservations, wallet client ${clientBalance / 100} €, entreprise « Société Fictive SAS ».`);
+  console.log(`  + ${Object.keys(bookings).length} réservations (dont ${poolCount} dans ridePool),wallet client ${clientBalance / 100} €, entreprise « Société Fictive SAS ».`);
 }
 
 main().catch((e) => {
