@@ -1,6 +1,7 @@
 import { Timestamp, type DocumentData, type Transaction } from "firebase-admin/firestore";
 import { getAdminFirestore } from "@/lib/firebase/admin-server";
 import { identifierZone } from "@/lib/pricing";
+import { syncRideTrackingInTx } from "@/lib/rides/location";
 
 // Pool des courses à prendre (lot 2.1, fin de l'écart D-010).
 // `ridePool/{bookingId}` est une copie RÉDUITE de la course, écrite uniquement par le
@@ -158,6 +159,7 @@ export async function refreshRidePool(bookingId: string): Promise<void> {
     const snap = await tx.get(db.collection("bookings").doc(bookingId));
     syncRidePoolInTx(tx, bookingId, snap.data());
     syncDriverHistoryInTx(tx, bookingId, undefined, snap.data());
+    syncRideTrackingInTx(tx, bookingId, undefined, snap.data());
   });
 }
 

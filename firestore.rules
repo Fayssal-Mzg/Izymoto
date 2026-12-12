@@ -200,6 +200,58 @@ service cloud.firestore {
       allow write: if false;
     }
 
+    // --- rideLocations : dernière position du chauffeur pendant la course (lot M3b) ---
+    // SEUL écart à « écritures par le serveur » (D-020, D-023) : l'appli du chauffeur
+    // assigné écrit son propre document toutes les ~4 s (une route Vercel serait coûteuse
+    // pour une donnée sans valeur d'argent). Un document par course, écrasé, sans historique.
+    // create/update : chauffeur validé ET assigné à la course, course en `assigned` /
+    //          `in_progress`, liste blanche de champs, types et bornes, `ts` posé par le
+    //          serveur, une écriture toutes les 2 s au plus (course et chauffeur
+    //          revérifiés par get() à chaque écriture).
+    // read   : le client de la course PENDANT le suivi, ou l'admin. Jamais le chauffeur
+    //          (il ne relit pas sa position), jamais en liste.
+    // delete : le chauffeur concerné ou l'admin (le serveur efface aussi, dans la
+    //          transaction qui change le statut de la course).
+    match /rideLocations/{bookingId} {
+      function rideBooking() {
+        return get(/databases/$(database)/documents/bookings/$(bookingId)).data;
+      }
+      function rideTracked() {
+        return exists(/databases/$(database)/documents/bookings/$(bookingId))
+          && rideBooking().get('status', '') in ['assigned', 'in_progress'];
+      }
+      function optNum(k, lo, hi) {
+        return request.resource.data.get(k, null) == null
+          || (request.resource.data[k] is number
+              && request.resource.data[k] >= lo
+              && request.resource.data[k] <= hi);
+      }
+
+      allow get: if (isSignedIn() && rideTracked()
+                     && rideBooking().get('userId', '') == request.auth.uid)
+                 || isAdmin();
+
+      allow create, update: if isSignedIn()
+        && request.resource.data.keys().hasOnly(['driverId', 'lat', 'lng', 'heading', 'speed', 'accuracy', 'ts'])
+        && request.resource.data.keys().hasAll(['driverId', 'lat', 'lng', 'ts'])
+        && request.resource.data.driverId == request.auth.uid
+        && request.resource.data.lat is number
+        && request.resource.data.lat >= -90 && request.resource.data.lat <= 90
+        && request.resource.data.lng is number
+        && request.resource.data.lng >= -180 && request.resource.data.lng <= 180
+        && optNum('heading', 0, 359.99)
+        && optNum('speed', 0, 70)
+        && optNum('accuracy', 0, 5000)
+        && request.resource.data.ts == request.time
+        && (resource == null || request.time > resource.data.ts + duration.value(2, 's'))
+        && rideTracked()
+        && rideBooking().get('driverId', '') == request.auth.uid
+        && isValidatedDriver();
+
+      allow delete: if (isSignedIn() && resource.data.get('driverId', '') == request.auth.uid)
+                    || isAdmin();
+    }
+
     // --- wallets : lecture de son solde ; écriture serveur uniquement ---
     match /wallets/{uid} {
       allow read: if isAdmin() || (isSignedIn() && request.auth.uid == uid);

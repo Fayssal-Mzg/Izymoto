@@ -6,12 +6,14 @@ import {
   placeDeferredHold,
   type HoldOutcome,
 } from "@/lib/payments/deferredHold";
+import { purgeStaleRideLocations } from "@/lib/rides/location";
 import { reconcileRidePool } from "@/lib/rides/pool";
 
 // lot 1.1 : tâche quotidienne (Vercel Cron, voir vercel.json) qui pose les empreintes
 // des courses enregistrées avec une carte dont le départ approche, relance celles
 // refusées la veille, puis annule les paiements restés ouverts sur des courses annulées.
 // lot 2.1 : réconcilie aussi le pool des chauffeurs (ridePool) avec les réservations.
+// lot M3b : efface aussi les positions de chauffeur devenues sans objet (purgeStaleRideLocations).
 // Vercel envoie « Authorization: Bearer <CRON_SECRET> » ; tout autre appel est refusé.
 
 export const dynamic = "force-dynamic";
@@ -60,6 +62,10 @@ export async function GET(request: Request) {
     console.error("[cron deferred-holds] réconciliation du pool impossible:", err);
     return { added: 0, removed: 0 };
   });
-  console.log(`[cron deferred-holds] ${ids.length} réservation(s) :`, counts, `courses annulées nettoyées : ${holdsCleaned}`, "pool :", pool);
-  return NextResponse.json({ processed: ids.length, ...counts, holdsCleaned, pool });
+  const tracking = await purgeStaleRideLocations().catch((err) => {
+    console.error("[cron deferred-holds] purge des positions impossible:", err);
+    return { locations: 0, routes: 0 };
+  });
+  console.log(`[cron deferred-holds] ${ids.length} réservation(s) :`, counts, `courses annulées nettoyées : ${holdsCleaned}`, "pool :", pool, "positions effacées :", tracking);
+  return NextResponse.json({ processed: ids.length, ...counts, holdsCleaned, pool, tracking });
 }

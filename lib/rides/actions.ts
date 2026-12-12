@@ -1,6 +1,7 @@
 import { FieldValue, Timestamp, type DocumentData } from "firebase-admin/firestore";
 import { getAdminFirestore } from "@/lib/firebase/admin-server";
 import { COMMISSION_RATE, phoneKey, sharesFor, syncDriverHistoryInTx, syncRidePoolInTx } from "@/lib/rides/pool";
+import { syncRideTrackingInTx } from "@/lib/rides/location";
 import { notifyRideAvailable, notifyRideStatus } from "@/lib/push/events";
 
 // Actions du chauffeur sur une course (lot 2.1) : exécutées par le serveur, en
@@ -117,6 +118,7 @@ export async function runRideAction(
     }
     syncRidePoolInTx(tx, id, finalRide);
     syncDriverHistoryInTx(tx, id, ride, finalRide);
+    syncRideTrackingInTx(tx, id, ride, finalRide);
     audit(tx, {
       actorUid: driverUid,
       actorRole: "driver",
@@ -180,6 +182,7 @@ export async function adminSetBookingStatus(
     tx.update(ref, changes);
     syncRidePoolInTx(tx, ref.id, { ...b, ...changes });
     syncDriverHistoryInTx(tx, ref.id, b, { ...b, ...changes });
+    syncRideTrackingInTx(tx, ref.id, b, { ...b, ...changes });
     audit(tx, {
       actorUid: adminUid,
       actorRole: "admin",
@@ -205,6 +208,7 @@ export async function adminDeleteBooking(adminUid: string, bookingId: unknown): 
     tx.delete(ref);
     syncRidePoolInTx(tx, ref.id, undefined);
     syncDriverHistoryInTx(tx, ref.id, b, undefined);
+    syncRideTrackingInTx(tx, ref.id, b, undefined);
     audit(tx, {
       actorUid: adminUid,
       actorRole: "admin",

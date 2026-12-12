@@ -3,6 +3,7 @@ import { FieldValue, Timestamp, type DocumentData, type Query } from "firebase-a
 import { getStorage } from "firebase-admin/storage";
 import { getAdminAuth, getAdminFirestore } from "@/lib/firebase/admin-server";
 import { stripe } from "@/lib/stripe-server";
+import { deleteDriverLocations } from "@/lib/rides/location";
 import { zoneLabel } from "@/lib/rides/pool";
 import { deletePushDataForUid } from "@/lib/push/tokens";
 
@@ -215,6 +216,9 @@ async function eraseAccountData(p: {
   const { uid, anon, now, email, check, actor, userRef, driverRef, bucketName } = p;
   const db = getAdminFirestore();
   const driverSnap = { exists: p.driverExists };
+
+  // 2 bis. Positions partagées en course (lot M3b) : effacées avant tout le reste.
+  await deleteDriverLocations(uid);
 
   // 3. Courses du client (dont devis invités envoyés avec son e-mail) et du chauffeur.
   let bookings = await forEachDoc(db.collection("bookings").where("userId", "==", uid), (batch, d) =>
