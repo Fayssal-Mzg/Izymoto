@@ -17,6 +17,7 @@ import {
   AlertCircle,
 } from "lucide-react";
 import { useAuth } from "@/contexts/AuthContext";
+import { rideStepLabel } from "@/lib/rides/steps";
 
 // Timestamp Firestore brut (champs non convertis par getAllBookings) ou Date.
 const formatAdminDate = (value) => {
@@ -236,6 +237,31 @@ export default function ReservationDetailsModal({
               </div>
             </div>
           </div>
+
+          {booking.driverAcceptedAt && (
+            <div className="mt-6">
+              <h4 className="font-medium text-gray-500 uppercase text-xs mb-2">
+                Chronologie chauffeur
+                {rideStepLabel(booking) ? ` · ${rideStepLabel(booking)}` : ""}
+              </h4>
+              <ul className="space-y-1 text-sm">
+                {[
+                  ["Acceptée", booking.driverAcceptedAt],
+                  ["En route", booking.driverEnRouteAt],
+                  ["Arrivé au point de départ", booking.driverArrivedAt],
+                  ["Course démarrée", booking.driverStartedAt],
+                  ["Course terminée", booking.driverCompletedAt],
+                ]
+                  .filter(([, value]) => value)
+                  .map(([label, value]) => (
+                    <li key={label} className="flex justify-between gap-4">
+                      <span className="text-gray-500">{label}</span>
+                      <span>{formatAdminDate(value)}</span>
+                    </li>
+                  ))}
+              </ul>
+            </div>
+          )}
 
           <div className="mt-6">
             <h4 className="font-medium text-gray-500 uppercase text-xs mb-2">

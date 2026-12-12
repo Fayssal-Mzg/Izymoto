@@ -23,18 +23,25 @@ import {
   type Fix,
   type LatLng,
 } from "@/lib/rides/tracking";
+import { rideStep, trackingOpensAtMs } from "@/lib/rides/steps";
 
 // Lot M3b : « Suivre ma course ». Le client lit sa course puis, tant qu'elle est suivie
 // (assigned / in_progress), la dernière position du chauffeur (`rideLocations/{id}`,
 // lisible par le seul client de la course). La fin du suivi est détectée par le statut
 // de la course ou par un refus de lecture (permission-denied), jamais par un message
-// d'erreur technique.
+// d'erreur technique. Avant `trackingOpensAt` (60 min avant le départ), la lecture est refusée
+// par les règles : on ne s'abonne qu'à partir de cette heure et on affiche « Le suivi démarrera
+// vers HH:MM » (lot M3d).
 
 interface BookingView {
   userId?: string;
   status?: string;
   depart?: string;
   arrivee?: string;
+  reservationDate?: unknown;
+  trackingOpensAt?: unknown;
+  driverEnRouteAt?: unknown;
+  driverArrivedAt?: unknown;
   trackingRoute?: { phase?: string; polyline?: string; distanceMeters?: number; durationSeconds?: number };
 }
 
@@ -47,6 +54,10 @@ interface Position extends Fix {
 const TRACKED = new Set(["assigned", "in_progress"]);
 const ROUTE_RETRY_MS = 60_000;
 const MAPS_WAIT_MS = 15_000;
+// Tolérance d'écart d'horloge entre le navigateur et le serveur à l'ouverture de la fenêtre.
+const OPEN_GRACE_MS = 15_000;
+const OPEN_RETRY_MS = 3_000;
+const TRACKING_LEAD_MS = 60 * 60_000;
 const PARIS: LatLng = { lat: 48.8566, lng: 2.3522 };
 const COLOR_LIVE = "#0F2730";
 const COLOR_STALE = "#9CA3AF";
@@ -59,6 +70,13 @@ const END_MESSAGES: Record<string, { title: string; text: string }> = {
   pending: { title: "Course en attente", text: "Le suivi sera disponible une fois la course confirmée et attribuée." },
   confirmed: { title: "Course confirmée", text: "Le suivi sera disponible une fois un chauffeur attribué." },
 };
+
+const STEP_HEADLINES = {
+  accepted: "Votre chauffeur a accepté votre course.",
+  en_route: "Votre chauffeur est en route vers vous.",
+  arrived: "Votre chauffeur est arrivé au point de départ.",
+  in_progress: "Vous êtes en route vers votre destination.",
+} as const;
 
 const mapsReady = () => typeof window !== "undefined" && !!window.google?.maps;
 
@@ -80,10 +98,19 @@ export default function SuiviCoursePage() {
   const [mapsLoaded, setMapsLoaded] = useState(mapsReady);
   const [mapsFailed, setMapsFailed] = useState(false);
   const [follow, setFollow] = useState(true);
+  const [openRetry, setOpenRetry] = useState(0);
 
   const status = booking?.status ?? "";
   const tracked = TRACKED.has(status);
   const phase = status === "assigned" ? "pickup" : "dropoff";
+  const step = rideStep(booking);
+
+  // Fenêtre de partage : même logique que les règles (course démarrée -> ouverte ; sinon
+  // trackingOpensAt ; sinon départ − 60 min ; sinon ouverte).
+  const departureMs = (booking?.reservationDate as { toMillis?: () => number } | undefined)?.toMillis?.();
+  const opensAtMs = trackingOpensAtMs(booking) ?? (typeof departureMs === "number" ? departureMs - TRACKING_LEAD_MS : null);
+  const windowOpen = status === "in_progress" || opensAtMs === null || now >= opensAtMs;
+  const listening = tracked && windowOpen;
 
   useEffect(() => {
     if (!loading && !user) router.push("/connexion");
@@ -111,15 +138,18 @@ export default function SuiviCoursePage() {
     return unsubscribe;
   }, [user, bookingId]);
 
-  // Position : écoutée seulement tant que la course est suivie. Un refus = fin du suivi.
+  // Position : écoutée seulement tant que la course est suivie ET la fenêtre ouverte. Un refus
+  // = fin du suivi, sauf juste après l'ouverture (écart d'horloge : nouvel essai). Se réabonne
+  // si trackingOpensAt change.
   useEffect(() => {
-    if (!user || !bookingId || !tracked) {
+    if (!user || !bookingId || !listening) {
       setPosition(null);
       setPositionEnded(!tracked && bookingState === "ok");
       return;
     }
     setPositionEnded(false);
     let first = true;
+    let retryTimer: ReturnType<typeof setTimeout> | undefined;
     const unsubscribe = onSnapshot(
       doc(db, "rideLocations", bookingId),
       (snap) => {
@@ -149,11 +179,18 @@ export default function SuiviCoursePage() {
       },
       () => {
         setPosition(null);
+        if (opensAtMs !== null && Date.now() < opensAtMs + OPEN_GRACE_MS) {
+          retryTimer = setTimeout(() => setOpenRetry((n) => n + 1), OPEN_RETRY_MS);
+          return;
+        }
         setPositionEnded(true);
       }
     );
-    return unsubscribe;
-  }, [user, bookingId, tracked, bookingState]);
+    return () => {
+      unsubscribe();
+      if (retryTimer) clearTimeout(retryTimer);
+    };
+  }, [user, bookingId, listening, tracked, bookingState, opensAtMs, openRetry]);
 
   // Horloge d'une seconde : âge de la position, heure d'arrivée, rythme des demandes d'itinéraire.
   useEffect(() => {
@@ -243,7 +280,7 @@ export default function SuiviCoursePage() {
 
   // Destination géocodée côté navigateur, seulement pour l'estimation à vol d'oiseau
   // (sans itinéraire). Aucune adresse n'est envoyée ailleurs qu'à Google Maps, déjà utilisé par le site.
-  const destinationAddress = tracked ? (phase === "pickup" ? booking?.depart : booking?.arrivee) : undefined;
+  const destinationAddress = listening ? (phase === "pickup" ? booking?.depart : booking?.arrivee) : undefined;
   useEffect(() => {
     setDestination(null);
     if (!mapsLoaded || !destinationAddress) return;
@@ -420,12 +457,23 @@ export default function SuiviCoursePage() {
   return (
     <Shell wide>
       <h1 className="text-xl font-semibold mb-1">Suivre ma course</h1>
-      <p className="text-sm text-gray-600 mb-4">
-        {phase === "pickup" ? "Votre chauffeur arrive vers vous." : "Vous êtes en route vers votre destination."}
-      </p>
+      <p className="text-sm text-gray-600 mb-4">{STEP_HEADLINES[step ?? "accepted"]}</p>
 
       <div className="rounded-xl border border-gray-200 bg-white p-4 mb-4" aria-live="polite">
-        {!position ? (
+        {!windowOpen && opensAtMs !== null ? (
+          <p className="text-gray-700">
+            Le suivi démarrera vers {new Date(opensAtMs).toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" })}.
+          </p>
+        ) : step === "arrived" ? (
+          <>
+            <p className="text-lg font-semibold">Votre chauffeur vous attend au point de départ.</p>
+            {stale && (
+              <p className="mt-2 text-sm text-amber-700">
+                Position non mise à jour depuis {Math.max(30, Math.round(ageMs / 1000))} s : le chauffeur est peut-être dans une zone sans réseau.
+              </p>
+            )}
+          </>
+        ) : !position ? (
           <p className="flex items-center gap-2 text-gray-700">
             <Loader2 className="h-4 w-4 animate-spin" />
             En attente de la position de votre chauffeur…
@@ -452,7 +500,7 @@ export default function SuiviCoursePage() {
         )}
       </div>
 
-      <div className="relative rounded-xl overflow-hidden border border-gray-200 bg-gray-100" style={{ height: "55vh", minHeight: 320 }}>
+      {windowOpen && <div className="relative rounded-xl overflow-hidden border border-gray-200 bg-gray-100" style={{ height: "55vh", minHeight: 320 }}>
         {mapsLoaded ? (
           <>
             <GoogleMap
@@ -492,7 +540,7 @@ export default function SuiviCoursePage() {
             )}
           </div>
         )}
-      </div>
+      </div>}
       <p className="mt-3 text-xs text-gray-500">
         La position de votre chauffeur n&apos;est partagée que pendant votre course, avec vous seul, et effacée à la fin.
       </p>

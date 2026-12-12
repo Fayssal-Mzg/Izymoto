@@ -113,6 +113,8 @@ export function subscribeDriverRides(
         createdAt: coerceDate(d.data().createdAt),
         reservationDate: coerceDate(d.data().reservationDate),
         driverAcceptedAt: coerceDate(d.data().driverAcceptedAt),
+        driverEnRouteAt: coerceDate(d.data().driverEnRouteAt),
+        driverArrivedAt: coerceDate(d.data().driverArrivedAt),
       }));
       emit();
     },
@@ -154,7 +156,7 @@ export class RideUnavailableError extends Error {
 
 // Appel d'une action de course côté serveur. Les erreurs métier (course déjà prise,
 // mauvais état…) remontent en RideUnavailableError avec le message du serveur.
-async function rideAction(action: "accept" | "start" | "complete" | "release", rideId: string, reason?: string) {
+async function rideAction(action: "accept" | "en_route" | "arrived" | "start" | "complete" | "release", rideId: string, reason?: string) {
   const user = getAuth().currentUser;
   if (!user) throw new RideUnavailableError("Session expirée : reconnectez-vous.");
   const res = await fetch(`/api/rides/${action}`, {
@@ -174,6 +176,14 @@ async function rideAction(action: "accept" | "start" | "complete" | "release", r
 // chauffeur par son jeton, jamais par une valeur envoyée par le navigateur.
 export async function acceptRide(rideId: string, _driverId?: string): Promise<void> {
   await rideAction("accept", rideId);
+}
+
+export async function enRouteRide(rideId: string, _driverId?: string): Promise<void> {
+  await rideAction("en_route", rideId);
+}
+
+export async function arrivedRide(rideId: string, _driverId?: string): Promise<void> {
+  await rideAction("arrived", rideId);
 }
 
 export async function startRide(rideId: string, _driverId?: string): Promise<void> {

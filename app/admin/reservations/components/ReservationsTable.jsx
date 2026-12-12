@@ -1,3 +1,4 @@
+import { rideStep, rideStepLabel } from "@/lib/rides/steps";
 import {
   Check,
   Clock,
@@ -117,15 +118,18 @@ function PaymentBadge({ method }) {
   );
 }
 
-function StatusBadge({ status }) {
+function StatusBadge({ status, sublabel }) {
   const m = getStatusMeta(status);
   return (
-    <span
-      className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold ${m.bg} ${m.text}`}
-    >
-      <span className={`w-1.5 h-1.5 rounded-full ${m.dot}`} />
-      {m.label}
-    </span>
+    <>
+      <span
+        className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold ${m.bg} ${m.text}`}
+      >
+        <span className={`w-1.5 h-1.5 rounded-full ${m.dot}`} />
+        {m.label}
+      </span>
+      {sublabel && <span className="text-xs text-gray-500">{sublabel}</span>}
+    </>
   );
 }
 
@@ -253,7 +257,10 @@ export default function ReservationsTable({
                 {/* Bloc meta (date, prix, statut, mode) */}
                 <div className="lg:w-56 lg:border-l lg:border-gray-100 lg:pl-6 mt-4 lg:mt-0 flex flex-col gap-2">
                   <div className="flex flex-wrap items-center gap-2">
-                    <StatusBadge status={booking.status} />
+                    <StatusBadge
+                      status={booking.status}
+                      sublabel={rideStep(booking) === "en_route" || rideStep(booking) === "arrived" ? rideStepLabel(booking) : null}
+                    />
                     <PaymentBadge method={booking.paymentMethod} />
                     {/* lot 1.1 : empreinte différée refusée, course non garantie */}
                     {booking.paymentStatus === "action_required" && booking.status !== "cancelled" && (

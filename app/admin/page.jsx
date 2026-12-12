@@ -8,6 +8,7 @@ import {
   getAllBookings,
 } from "@/lib/firebase/admin";
 import { formatEuro } from "@/lib/wallet/tiers";
+import { rideStep, rideStepLabel } from "@/lib/rides/steps";
 import { useState, useEffect } from "react";
 import {
   CalendarClock,
@@ -320,6 +321,9 @@ export default function AdminDashboard() {
                               <span className={`w-1 h-1 rounded-full ${statusMeta.dot}`} />
                               {statusMeta.label}
                             </span>
+                            {(rideStep(booking) === "en_route" || rideStep(booking) === "arrived") && (
+                              <span className="text-xs text-gray-500">{rideStepLabel(booking)}</span>
+                            )}
                             {isWallet ? (
                               <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 text-xs font-semibold">
                                 <Wallet className="h-3 w-3" />

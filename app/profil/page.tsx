@@ -4,6 +4,7 @@ import AdminButton from "@/components/AdminButton";
 import { useAuth } from "@/contexts/AuthContext";
 import { useWallet } from "@/lib/hooks/useWallet";
 import { formatEuro } from "@/lib/wallet/tiers";
+import { rideStep, rideStepLabel } from "@/lib/rides/steps";
 import { getUserBookings } from "@/lib/firebase/bookings";
 import { db } from "@/lib/firebaseConfig";
 import {
@@ -506,6 +507,9 @@ export default function ProfilPage() {
                               />
                               {statusMeta.label}
                             </span>
+                            {(rideStep(booking) === "en_route" || rideStep(booking) === "arrived") && (
+                              <span className="text-xs text-gray-500">{rideStepLabel(booking)}</span>
+                            )}
 
                             <span
                               className={`inline-flex items-center gap-1.5 text-xs font-medium ${

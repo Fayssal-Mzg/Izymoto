@@ -1,11 +1,14 @@
 "use client";
 
 import { useState } from "react";
-import { Loader2, Calendar, Phone, AlertCircle, Play, CheckCircle2, RotateCcw } from "lucide-react";
+import { Loader2, Calendar, Phone, AlertCircle, Play, CheckCircle2, RotateCcw, Navigation, MapPinCheck } from "lucide-react";
 import DriverLayout from "@/components/chauffeur/DriverLayout";
 import { useDriver } from "@/lib/hooks/useDriver";
 import { useDriverRides } from "@/lib/hooks/useRidePool";
+import { rideStep, rideStepLabel } from "@/lib/rides/steps";
 import {
+  enRouteRide,
+  arrivedRide,
   startRide,
   completeRide,
   releaseRide,
@@ -122,13 +125,18 @@ function RideCard({
     dot: "bg-slate-400",
   };
 
+  const step = rideStep(ride);
+  const stepLabel = rideStepLabel(ride);
+
   const driverShareEur = (ride.driverShareCents ?? Math.round(ride.prix * 80)) / 100;
 
-  const run = async (action: "start" | "complete" | "release") => {
+  const run = async (action: "en_route" | "arrived" | "start" | "complete" | "release") => {
     setBusy(action);
     setError(null);
     try {
-      if (action === "start") await startRide(ride.id, driverId);
+      if (action === "en_route") await enRouteRide(ride.id, driverId);
+      else if (action === "arrived") await arrivedRide(ride.id, driverId);
+      else if (action === "start") await startRide(ride.id, driverId);
       else if (action === "complete") await completeRide(ride.id, driverId);
       else if (action === "release") {
         const reason = prompt("Motif de libération de la course ?");
@@ -158,7 +166,7 @@ function RideCard({
             className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-semibold mt-1 ${meta.bg} ${meta.text}`}
           >
             <span className={`w-1.5 h-1.5 rounded-full ${meta.dot}`} />
-            {meta.label}
+            {ride.status === "assigned" && stepLabel ? stepLabel : meta.label}
           </span>
         </div>
         <div className="text-right">
@@ -219,18 +227,48 @@ function RideCard({
         <div className="flex flex-col sm:flex-row gap-2">
           {ride.status === "assigned" && (
             <>
-              <button
-                onClick={() => run("start")}
-                disabled={busy !== null}
-                className="flex-1 inline-flex items-center justify-center gap-2 px-4 py-2 bg-blue-600 text-white text-sm font-semibold rounded-md hover:bg-blue-700 transition-colors disabled:opacity-50"
-              >
-                {busy === "start" ? (
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                ) : (
-                  <Play className="h-4 w-4" />
-                )}
-                Démarrer
-              </button>
+              {step === "accepted" && (
+                <button
+                  onClick={() => run("en_route")}
+                  disabled={busy !== null}
+                  className="flex-1 inline-flex items-center justify-center gap-2 px-4 py-2 bg-amber-500 text-white text-sm font-semibold rounded-md hover:bg-amber-600 transition-colors disabled:opacity-50"
+                >
+                  {busy === "en_route" ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : (
+                    <Navigation className="h-4 w-4" />
+                  )}
+                  En route
+                </button>
+              )}
+              {step === "en_route" && (
+                <button
+                  onClick={() => run("arrived")}
+                  disabled={busy !== null}
+                  className="flex-1 inline-flex items-center justify-center gap-2 px-4 py-2 bg-amber-500 text-white text-sm font-semibold rounded-md hover:bg-amber-600 transition-colors disabled:opacity-50"
+                >
+                  {busy === "arrived" ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : (
+                    <MapPinCheck className="h-4 w-4" />
+                  )}
+                  Arrivé
+                </button>
+              )}
+              {step === "arrived" && (
+                <button
+                  onClick={() => run("start")}
+                  disabled={busy !== null}
+                  className="flex-1 inline-flex items-center justify-center gap-2 px-4 py-2 bg-blue-600 text-white text-sm font-semibold rounded-md hover:bg-blue-700 transition-colors disabled:opacity-50"
+                >
+                  {busy === "start" ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : (
+                    <Play className="h-4 w-4" />
+                  )}
+                  Démarrer
+                </button>
+              )}
               <button
                 onClick={() => run("release")}
                 disabled={busy !== null}
