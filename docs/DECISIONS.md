@@ -211,6 +211,16 @@ Expo / React Native (TypeScript) ; appli **Chauffeur d'abord**, Client ensuite ;
 - Branche `lot/2.5-jetons-push` depuis `main`, en parallèle de M3a.
 - Suppression de compte : les défis du compte sont **pseudonymisés** (uid retiré, jeton effacé) au lieu d'être supprimés, pour qu'ils continuent de compter dans les plafonds par jeton jusqu'à leur purge (24 h) ; ils ne sont plus vérifiables. Écart au critère « aucun `pushChallenges` du compte » du cadrage, accepté par Fayssal le 2026-12-11.
 
+## D-023 — Feuille de route de l'appli Chauffeur et mode autonome
+**Date** : 2026-12-12 · **Statut** : validée (porte 1 pour chaque lot listé, feuille de route `docs/plans/2026-12-12-appli-chauffeur-feuille-de-route.md`, recommandations retenues)
+
+- Ordre : **M3** (MVP) → **M3b** (position) → **M3d** (en route / arrivé) → **M3c** (documents) → **M3e** (gains) → **M3f** (notifications d'annulation et de rappel). Le périmètre « documents » du cadrage M3 (D-020) passe dans M3c.
+- Offres en **liste** (pas de carte) ; refuser une offre = **masquage local** ; gains affichés comme « **gains estimés** » (parts chauffeur), historique des paiements après Stripe Connect ; **IBAN non modifiable dans l'appli** (lot dédié « IBAN journalisé » avant les versements).
+- Position (M3b) : toutes les **3 à 5 s pendant la course seulement** (de l'acceptation à la fin), filtre de distance, **dernière position uniquement** ; seul le chauffeur assigné écrit, seul le client de la course lit ; marqueur fluide côté client (interpolation + cap) ; itinéraire calculé une fois à l'acceptation puis recalculé en cas de déviation nette ; heure d'arrivée calculée localement. Calage sur la route : non. Carte des chauffeurs autour du client : hors périmètre. Lien de partage du suivi : option évaluée en fin de M3b.
+- Librairies autorisées : `expo-location`, `expo-task-manager`, `expo-image-picker`, `expo-image-manipulator`, `expo-document-picker`. Aucune autre sans accord.
+- Tests sur **staging** uniquement ; le compte de test de production n'est jamais mis en ligne.
+- **Mode autonome** (2026-12-12) : branches de lot empilées sur une branche d'intégration locale (`integration/M3-base` = main + #11 + #13 + #14), commits locaux autorisés, règles Firestore/Storage modifiables sur ces branches sous condition (relecture `securite-reviewer`, tests émulateur verts, signalement dans le rapport) ; ni push, ni déploiement, ni fusion. Journal : `docs/rapports/journal-autonome.md`.
+
 ---
 
 ## Qui voit quoi (référence d'isolation)
