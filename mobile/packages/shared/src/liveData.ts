@@ -1,0 +1,104 @@
+import {
+  collection,
+  doc,
+  onSnapshot,
+  orderBy,
+  query,
+  where,
+  type Unsubscribe,
+} from "firebase/firestore";
+import { getFirebaseDb } from "./firebase";
+import {
+  hydrateActiveRide,
+  hydrateHistoryRide,
+  hydratePoolRide,
+  type ActiveRide,
+  type HistoryRide,
+  type PoolRide,
+} from "./rides";
+
+// Écoutes temps réel (lot M3), en LECTURE SEULE ; les règles Firestore décident de ce qui est
+// lisible. Chaque fonction renvoie la fonction d'arrêt de l'écoute. Les erreurs sont transmises
+// brutes à l'appelant, qui les convertit en message (`listenErrorMessage`) : jamais affichées telles quelles.
+
+export interface DriverLive {
+  status: string | null;
+  availability: "online" | "offline";
+}
+
+// Fiche `drivers/{uid}` : suspension, refus ou changement de disponibilité vus en quelques secondes.
+// `null` si la fiche n'existe pas (ou plus).
+export function subscribeDriver(uid: string, onData: (driver: DriverLive | null) => void, onError: (e: unknown) => void): Unsubscribe {
+  return onSnapshot(
+    doc(getFirebaseDb(), "drivers", uid),
+    (snap) => {
+      const d = snap.data();
+      onData(
+        snap.exists() && d
+          ? { status: typeof d.status === "string" ? d.status : null, availability: d.availability === "online" ? "online" : "offline" }
+          : null
+      );
+    },
+    onError
+  );
+}
+
+// Pool : même requête que le site (`ridePool`, createdAt décroissant). À n'ouvrir que pour un
+// chauffeur actif ET en service (règle `isOnlineValidatedDriver`).
+export function subscribePool(onData: (rides: PoolRide[]) => void, onError: (e: unknown) => void): Unsubscribe {
+  return onSnapshot(
+    query(collection(getFirebaseDb(), "ridePool"), orderBy("createdAt", "desc")),
+    (snap) => onData(snap.docs.map((d) => hydratePoolRide(d.id, d.data()))),
+    onError
+  );
+}
+
+// Courses en cours du chauffeur (réservation complète : adresse, téléphone), statuts assigned / in_progress.
+export function subscribeActiveRides(uid: string, onData: (rides: ActiveRide[]) => void, onError: (e: unknown) => void): Unsubscribe {
+  return onSnapshot(
+    query(
+      collection(getFirebaseDb(), "bookings"),
+      where("driverId", "==", uid),
+      where("status", "in", ["assigned", "in_progress"]),
+      orderBy("createdAt", "desc")
+    ),
+    (snap) => onData(snap.docs.map((d) => hydrateActiveRide(d.id, d.data()))),
+    onError
+  );
+}
+
+// Historique réduit (`driverRides/{uid}/rides`) : zones, date, statut, part chauffeur.
+export function subscribeHistoryRides(uid: string, onData: (rides: HistoryRide[]) => void, onError: (e: unknown) => void): Unsubscribe {
+  return onSnapshot(
+    query(collection(getFirebaseDb(), "driverRides", uid, "rides"), orderBy("createdAt", "desc")),
+    (snap) => onData(snap.docs.map((d) => hydrateHistoryRide(d.id, d.data()))),
+    onError
+  );
+}
+
+// Détail : `bookings/{id}` (lisible seulement si la course est à moi et en cours) et `ridePool/{id}`.
+// Un refus de lecture sur l'un des deux est normal (course d'un autre, ou hors service) : l'appelant
+// reçoit `null` pour la source concernée et décide du message.
+export function subscribeBooking(
+  bookingId: string,
+  onData: (ride: ActiveRide | null) => void,
+  onDenied: () => void
+): Unsubscribe {
+  return onSnapshot(
+    doc(getFirebaseDb(), "bookings", bookingId),
+    (snap) => onData(snap.exists() ? hydrateActiveRide(snap.id, snap.data()) : null),
+    () => onDenied()
+  );
+}
+
+export function subscribePoolRide(
+  bookingId: string,
+  onData: (ride: PoolRide | null) => void,
+  onError: (e: unknown) => void
+): Unsubscribe {
+  return onSnapshot(
+    doc(getFirebaseDb(), "ridePool", bookingId),
+    (snap) => onData(snap.exists() ? hydratePoolRide(snap.id, snap.data()) : null),
+    onError
+  );
+}

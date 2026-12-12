@@ -3,8 +3,9 @@ import Constants from "expo-constants";
 import * as Device from "expo-device";
 import * as Notifications from "expo-notifications";
 import { Platform } from "react-native";
-import { apiPost } from "./apiClient";
+import { apiPost, apiPostWithStatus } from "./apiClient";
 import { apiBaseUrlRaw } from "./config";
+import { createVerificationTracker, isPushVerify } from "./pushVerify";
 
 // Notifications (lot M1b) : jeton Expo enregistré via /api/push/register après la connexion
 // et l'écran d'explication ; retiré via /api/push/unregister AVANT la déconnexion.
@@ -24,12 +25,11 @@ export function setNotificationsVisible(visible: boolean): void {
 
 export function configureForegroundNotifications(): void {
   Notifications.setNotificationHandler({
-    handleNotification: async () => ({
-      shouldShowBanner: notificationsVisible,
-      shouldShowList: notificationsVisible,
-      shouldPlaySound: notificationsVisible,
-      shouldSetBadge: false,
-    }),
+    handleNotification: async (notification) => {
+      // La notification de vérification d'appareil (push_verify) n'est jamais affichée au premier plan.
+      const show = notificationsVisible && !isPushVerify(notification.request.content.data);
+      return { shouldShowBanner: show, shouldShowList: show, shouldPlaySound: show, shouldSetBadge: false };
+    },
   });
 }
 
@@ -63,25 +63,51 @@ async function currentExpoToken(): Promise<string | null> {
   return (await Notifications.getExpoPushTokenAsync({ projectId })).data;
 }
 
-// Enregistre l'appareil pour le compte du jeton Firebase. Renvoie false si impossible
-// (simulateur, permission refusée).
-export async function registerForPush(idToken: string, app: PushApp): Promise<boolean> {
-  if ((await getPushPermission()) !== "granted") return false;
+// Vérifications attendues : alimenté UNIQUEMENT par un 202 de /api/push/register reçu par cette appli.
+const verification = createVerificationTracker();
+
+export type PushRegistration = "registered" | "verification" | "skipped";
+
+// Enregistre l'appareil pour le compte du jeton Firebase. "skipped" si impossible (simulateur,
+// permission refusée) ; "verification" si le serveur (202) a envoyé un défi à l'appareil : il
+// sera renvoyé à /api/push/verify à sa réception (`handlePushVerifyNotification`).
+export async function registerForPush(idToken: string, app: PushApp): Promise<PushRegistration> {
+  if ((await getPushPermission()) !== "granted") return "skipped";
   await ensureAndroidChannel();
   const token = await currentExpoToken();
-  if (!token) return false;
-  await apiPost(apiBaseUrlRaw ?? "", "/api/push/register", idToken, {
+  if (!token) return "skipped";
+  const { status } = await apiPostWithStatus(apiBaseUrlRaw ?? "", "/api/push/register", idToken, {
     token,
     platform: Platform.OS === "ios" ? "ios" : "android",
     app,
   });
   await AsyncStorage.setItem(TOKEN_KEY, token).catch(() => undefined);
+  if (status === 202) {
+    verification.expect(token);
+    return "verification";
+  }
+  return "registered";
+}
+
+// Notification `push_verify` reçue (premier plan, ou toucher depuis l'arrière-plan) : renvoie le défi
+// à /api/push/verify SEULEMENT si cette appli vient de recevoir le 202 correspondant. Sans effet sinon.
+export async function handlePushVerifyNotification(idToken: string, data: unknown): Promise<boolean> {
+  const request = verification.consume(data);
+  if (!request) return false;
+  await apiPost(apiBaseUrlRaw ?? "", "/api/push/verify", idToken, request);
   return true;
+}
+
+// Jeton Expo renouvelé par le système : à réenregistrer.
+export function onPushTokenChanged(listener: () => void): () => void {
+  const subscription = Notifications.addPushTokenListener(() => listener());
+  return () => subscription.remove();
 }
 
 // Retire l'appareil du compte. À appeler AVANT la déconnexion (le jeton Firebase est encore
 // valide). Lève une erreur si le serveur n'a pas pu être joint : l'écran propose de réessayer.
 export async function unregisterFromPush(idToken: string): Promise<void> {
+  verification.clear();
   let token = await AsyncStorage.getItem(TOKEN_KEY).catch(() => null);
   if (!token && (await getPushPermission().catch(() => "denied" as PushPermission)) === "granted") {
     token = await currentExpoToken().catch(() => null);

@@ -43,14 +43,15 @@ export type FetchLike = (url: string, init: ApiRequest["init"]) => Promise<{
   json(): Promise<unknown>;
 }>;
 
-// Appelle la route ; le message d'erreur du serveur est repris tel quel.
-export async function apiPost<T = Record<string, unknown>>(
+// Appelle la route et renvoie aussi le code HTTP (ex. 202 de /api/push/register) ; le message
+// d'erreur du serveur est repris tel quel.
+export async function apiPostWithStatus<T = Record<string, unknown>>(
   baseUrl: string,
   path: string,
   idToken: string,
   body?: unknown,
   fetchImpl: FetchLike = fetch as unknown as FetchLike
-): Promise<T> {
+): Promise<{ status: number; data: T }> {
   const { url, init } = buildApiRequest(baseUrl, path, idToken, body);
   const res = await fetchImpl(url, init);
   const data = ((await res.json().catch(() => ({}))) ?? {}) as { error?: unknown; code?: unknown };
@@ -61,5 +62,16 @@ export async function apiPost<T = Record<string, unknown>>(
       typeof data.error === "string" && data.error ? data.error : "La requête n'a pas pu aboutir. Réessayez ou contactez-nous."
     );
   }
-  return data as T;
+  return { status: res.status, data: data as T };
+}
+
+// Appelle la route ; le message d'erreur du serveur est repris tel quel.
+export async function apiPost<T = Record<string, unknown>>(
+  baseUrl: string,
+  path: string,
+  idToken: string,
+  body?: unknown,
+  fetchImpl: FetchLike = fetch as unknown as FetchLike
+): Promise<T> {
+  return (await apiPostWithStatus<T>(baseUrl, path, idToken, body, fetchImpl)).data;
 }
