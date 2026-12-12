@@ -5,7 +5,7 @@ import {
   departureOf,
   EN_ROUTE_MAX_LEAD_MINUTES,
   isTrackingWindowOpen,
-  RIDE_TRACKING_CONFIG,
+  isEnRouteOpeningTracking,
   syncRideTrackingInTx,
   trackingOpensAtFor,
 } from "@/lib/rides/location";
@@ -109,14 +109,13 @@ export async function runRideAction(
         }
         // Appel répété (double appui, réessai réseau) : réponse 200 sans écriture, audit ni notification.
         if (ride[field]) return { status: ride.status as string };
-        if (action === "en_route") {
-          const departure = departureOf(ride.reservationDate);
-          if (departure && departure.getTime() - now.toMillis() > EN_ROUTE_MAX_LEAD_MINUTES * 60_000) {
-            fail(409, "TOO_EARLY", "Trop tôt : la course part dans plus de 3 h.");
-          }
+        // Même limite pour « arrivé » (date de départ illisible : acceptée).
+        const departure = departureOf(ride.reservationDate);
+        if (departure && departure.getTime() - now.toMillis() > EN_ROUTE_MAX_LEAD_MINUTES * 60_000) {
+          fail(409, "TOO_EARLY", "Trop tôt : la course part dans plus de 3 h.");
         }
         changes = { [field]: now, updatedAt: now };
-        if (action === "en_route" && RIDE_TRACKING_CONFIG.enRouteOpensTracking && !isTrackingWindowOpen(ride, now.toMillis())) {
+        if (action === "en_route" && isEnRouteOpeningTracking() && !isTrackingWindowOpen(ride, now.toMillis())) {
           changes.trackingOpensAt = now;
           openedEarly = true;
         }

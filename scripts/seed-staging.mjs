@@ -236,7 +236,7 @@ async function main() {
     devis: ride({ n: 1, depart: "Paris 8e", arrivee: "Aéroport Roissy-CDG", distance: 32, duree: 45, prix: PRICE.parisRoissy, when: at(5, 7, 30), who: C.client, notes: "Devis de démonstration" }),
     pool1: ride({ n: 2, depart: "27 rue Oberkampf, 75011 Paris", arrivee: "Aéroport d'Orly, 94390 Orly", distance: 18, duree: 30, prix: PRICE.parisOrly, when: at(1, 9), who: C.client }),
     pool2: ride({ n: 3, depart: "15 rue Montmartre, 75002 Paris", arrivee: "40 avenue Kléber, 75116 Paris", distance: 7, duree: 20, prix: PRICE.parisParis, when: at(2, 18, 15), who: C.member }),
-    assigned: ride({ n: 4, depart: "8 rue Lecourbe, 75015 Paris", arrivee: "Aéroport Paris-Charles de Gaulle, 95700 Roissy-en-France", distance: 34, duree: 50, prix: PRICE.parisRoissy, when: at(3, 6, 45), who: C.client }),
+    assigned: ride({ n: 4, depart: "8 rue Lecourbe, 75015 Paris", arrivee: "Aéroport Paris-Charles de Gaulle, 95700 Roissy-en-France", distance: 34, duree: 50, prix: PRICE.parisRoissy, when: new Date(now.getTime() + 2 * 3600_000), who: C.client }), // départ dans 2 h : cohérent avec driverEnRouteAt (limite « en route » à 3 h)
     done: ride({ n: 5, depart: "12 rue de Trévise, 75009 Paris", arrivee: "3 rue Mouffetard, 75005 Paris", distance: 6, duree: 18, prix: PRICE.parisParis, when: at(-3, 14), who: C.client }),
     cancelled: ride({ n: 6, depart: "Paris 1er", arrivee: "Aéroport d'Orly", distance: 17, duree: 30, prix: PRICE.parisOrly, when: at(-7, 11), who: C.client }),
     guest: ride({ n: 7, depart: "Paris 10e", arrivee: "Aéroport Roissy-CDG", distance: 28, duree: 40, prix: PRICE.parisRoissy, when: at(6, 8), who: { displayName: "Invité Fictif", email: alias("invite") } }),

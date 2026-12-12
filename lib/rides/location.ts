@@ -26,10 +26,15 @@ export const TRACKING_LEAD_MINUTES = 60;
 export const EN_ROUTE_MAX_LEAD_MINUTES = 180;
 
 // Décision de Fayssal attendue : « En route » avant la fenêtre de 60 min ouvre-t-il le partage
-// de position ? Défaut protecteur : non. Les deux branches sont testées ; `RIDE_TRACKING_CONFIG`
-// permet aux tests de basculer la valeur sans changer le défaut.
+// de position ? Défaut protecteur : non. Les deux branches sont testées ; la valeur n'est
+// modifiable que par l'injecteur ci-dessous, qui refuse de s'exécuter hors des tests.
 export const EN_ROUTE_OPENS_TRACKING = false;
-export const RIDE_TRACKING_CONFIG = { enRouteOpensTracking: EN_ROUTE_OPENS_TRACKING };
+let enRouteOpensTracking = EN_ROUTE_OPENS_TRACKING;
+export const isEnRouteOpeningTracking = (): boolean => enRouteOpensTracking;
+export function setEnRouteOpensTrackingForTests(value: boolean): void {
+  if (process.env.NODE_ENV !== "test") throw new Error("Réservé aux tests.");
+  enRouteOpensTracking = value;
+}
 
 // Heure de départ d'une course, quel que soit le format de `reservationDate` (null si illisible).
 export function departureOf(reservationDate: unknown): Date | null {

@@ -28,8 +28,7 @@ import { rideStep, trackingOpensAtMs } from "@/lib/rides/steps";
 // Lot M3b : « Suivre ma course ». Le client lit sa course puis, tant qu'elle est suivie
 // (assigned / in_progress), la dernière position du chauffeur (`rideLocations/{id}`,
 // lisible par le seul client de la course). La fin du suivi est détectée par le statut
-// de la course ou par un refus de lecture (permission-denied), jamais par un message
-// d'erreur technique. Avant `trackingOpensAt` (60 min avant le départ), la lecture est refusée
+// de la course uniquement ; un refus de lecture (permission-denied) provoque de nouveaux essais. Avant `trackingOpensAt` (60 min avant le départ), la lecture est refusée
 // par les règles : on ne s'abonne qu'à partir de cette heure et on affiche « Le suivi démarrera
 // vers HH:MM » (lot M3d).
 
@@ -54,9 +53,10 @@ interface Position extends Fix {
 const TRACKED = new Set(["assigned", "in_progress"]);
 const ROUTE_RETRY_MS = 60_000;
 const MAPS_WAIT_MS = 15_000;
-// Tolérance d'écart d'horloge entre le navigateur et le serveur à l'ouverture de la fenêtre.
-const OPEN_GRACE_MS = 15_000;
-const OPEN_RETRY_MS = 3_000;
+// Lecture de la position refusée alors que la course est encore suivie (écart d'horloge à
+// l'ouverture de la fenêtre, réseau, jeton) : nouvel essai toutes les 5 s, plafonné à 5 min.
+const READ_RETRY_MS = 5_000;
+const READ_RETRY_MAX = 60;
 const TRACKING_LEAD_MS = 60 * 60_000;
 const PARIS: LatLng = { lat: 48.8566, lng: 2.3522 };
 const COLOR_LIVE = "#0F2730";
@@ -89,7 +89,7 @@ export default function SuiviCoursePage() {
   const [booking, setBooking] = useState<BookingView | null>(null);
   const [bookingState, setBookingState] = useState<"loading" | "ok" | "missing">("loading");
   const [position, setPosition] = useState<Position | null>(null);
-  const [positionEnded, setPositionEnded] = useState(false);
+  const [positionUnavailable, setPositionUnavailable] = useState(false);
   const [now, setNow] = useState(() => Date.now());
   const [routeFromApi, setRouteFromApi] = useState<{ phase: string; polyline: string; distanceMeters: number; durationSeconds: number } | null>(null);
   const [routesUnavailable, setRoutesUnavailable] = useState(false);
@@ -98,7 +98,8 @@ export default function SuiviCoursePage() {
   const [mapsLoaded, setMapsLoaded] = useState(mapsReady);
   const [mapsFailed, setMapsFailed] = useState(false);
   const [follow, setFollow] = useState(true);
-  const [openRetry, setOpenRetry] = useState(0);
+  const [readRetry, setReadRetry] = useState(0);
+  const readFailures = useRef(0);
 
   const status = booking?.status ?? "";
   const tracked = TRACKED.has(status);
@@ -138,21 +139,23 @@ export default function SuiviCoursePage() {
     return unsubscribe;
   }, [user, bookingId]);
 
-  // Position : écoutée seulement tant que la course est suivie ET la fenêtre ouverte. Un refus
-  // = fin du suivi, sauf juste après l'ouverture (écart d'horloge : nouvel essai). Se réabonne
-  // si trackingOpensAt change.
+  // Position : écoutée seulement tant que la course est suivie ET la fenêtre ouverte. La fin du
+  // suivi vient du statut de la course, jamais d'un refus de lecture : un refus déclenche de
+  // nouveaux essais. Se réabonne si trackingOpensAt change.
   useEffect(() => {
     if (!user || !bookingId || !listening) {
       setPosition(null);
-      setPositionEnded(!tracked && bookingState === "ok");
+      setPositionUnavailable(false);
+      readFailures.current = 0;
       return;
     }
-    setPositionEnded(false);
     let first = true;
     let retryTimer: ReturnType<typeof setTimeout> | undefined;
     const unsubscribe = onSnapshot(
       doc(db, "rideLocations", bookingId),
       (snap) => {
+        readFailures.current = 0;
+        setPositionUnavailable(false);
         const d = snap.data();
         if (!snap.exists() || !d) {
           setPosition(null);
@@ -179,18 +182,19 @@ export default function SuiviCoursePage() {
       },
       () => {
         setPosition(null);
-        if (opensAtMs !== null && Date.now() < opensAtMs + OPEN_GRACE_MS) {
-          retryTimer = setTimeout(() => setOpenRetry((n) => n + 1), OPEN_RETRY_MS);
+        readFailures.current += 1;
+        if (readFailures.current > READ_RETRY_MAX) {
+          setPositionUnavailable(true);
           return;
         }
-        setPositionEnded(true);
+        retryTimer = setTimeout(() => setReadRetry((n) => n + 1), READ_RETRY_MS);
       }
     );
     return () => {
       unsubscribe();
       if (retryTimer) clearTimeout(retryTimer);
     };
-  }, [user, bookingId, listening, tracked, bookingState, opensAtMs, openRetry]);
+  }, [user, bookingId, listening, opensAtMs, readRetry]);
 
   // Horloge d'une seconde : âge de la position, heure d'arrivée, rythme des demandes d'itinéraire.
   useEffect(() => {
@@ -438,12 +442,12 @@ export default function SuiviCoursePage() {
     );
   }
 
-  if (!tracked || positionEnded) {
+  if (!tracked) {
     const end = END_MESSAGES[status] ?? { title: "Suivi terminé", text: "Le suivi de cette course est terminé." };
     return (
       <Shell>
-        <h1 className="text-xl font-semibold mb-2">{positionEnded && tracked ? "Suivi terminé" : end.title}</h1>
-        <p className="text-gray-700">{positionEnded && tracked ? "Le suivi de cette course est terminé." : end.text}</p>
+        <h1 className="text-xl font-semibold mb-2">{end.title}</h1>
+        <p className="text-gray-700">{end.text}</p>
       </Shell>
     );
   }
@@ -476,7 +480,9 @@ export default function SuiviCoursePage() {
         ) : !position ? (
           <p className="flex items-center gap-2 text-gray-700">
             <Loader2 className="h-4 w-4 animate-spin" />
-            En attente de la position de votre chauffeur…
+            {positionUnavailable
+              ? "Position momentanément indisponible. Rechargez la page pour réessayer."
+              : "En attente de la position de votre chauffeur…"}
           </p>
         ) : (
           <>

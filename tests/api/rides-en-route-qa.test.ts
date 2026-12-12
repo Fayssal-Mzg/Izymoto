@@ -6,7 +6,7 @@ import { Timestamp } from "firebase-admin/firestore";
 
 import { POST as ridesRoute } from "@/app/api/rides/[action]/route";
 import { getAdminFirestore } from "@/lib/firebase/admin-server";
-import { EN_ROUTE_OPENS_TRACKING, RIDE_TRACKING_CONFIG } from "@/lib/rides/location";
+import { EN_ROUTE_OPENS_TRACKING, setEnRouteOpensTrackingForTests } from "@/lib/rides/location";
 import { refreshRidePool } from "@/lib/rides/pool";
 import { createAuthUser, jsonRequest, resetEmulators, seedUserDoc } from "./helpers";
 
@@ -58,7 +58,7 @@ function parisWall(ms: number): string {
 
 beforeEach(async () => {
   await resetEmulators();
-  RIDE_TRACKING_CONFIG.enRouteOpensTracking = EN_ROUTE_OPENS_TRACKING;
+  setEnRouteOpensTrackingForTests(EN_ROUTE_OPENS_TRACKING);
 });
 
 describe("concurrence", () => {
@@ -261,10 +261,13 @@ describe("reservationDate : formats et bornes de 180 min pour en_route", () => {
     expect((await ride("en_route", d.token, { bookingId: "out" })).status).toBe(409);
   });
 
-  it("arrived reste libre quel que soit l'éloignement ; start sans arrived accepté", async () => {
+  it("arrived soumis à la même limite (TOO_EARLY au-delà de 180 min) ; start sans arrived accepté", async () => {
     const d = await mkDriver("far");
     await seedAssigned("b1", d, { reservationDate: inMin(5000) });
-    expect((await ride("arrived", d.token, { bookingId: "b1" })).status).toBe(200);
+    const res = await ride("arrived", d.token, { bookingId: "b1" });
+    expect(res.status).toBe(409);
+    expect(await code(res)).toBe("TOO_EARLY");
+    expect((await booking("b1")).driverArrivedAt).toBeUndefined();
     await seedAssigned("b2", d, { reservationDate: inMin(5000) });
     expect((await ride("start", d.token, { bookingId: "b2" })).status).toBe(200);
   });
@@ -286,7 +289,7 @@ describe("EN_ROUTE_OPENS_TRACKING : trackingOpensAt", () => {
   });
 
   it("true : min(existant, maintenant) — avancé si futur, jamais reculé si passé", async () => {
-    RIDE_TRACKING_CONFIG.enRouteOpensTracking = true;
+    setEnRouteOpensTrackingForTests(true);
     const d = await mkDriver("t");
     await seedAssigned("fut", d, { reservationDate: inMin(120), trackingOpensAt: inMin(60) });
     const pastOpen = inMin(-45);
@@ -302,7 +305,7 @@ describe("EN_ROUTE_OPENS_TRACKING : trackingOpensAt", () => {
   });
 
   it("true : répétition = pas de réécriture (la valeur ne bouge plus au 2e appel)", async () => {
-    RIDE_TRACKING_CONFIG.enRouteOpensTracking = true;
+    setEnRouteOpensTrackingForTests(true);
     const d = await mkDriver("rep");
     await seedAssigned("b1", d, { reservationDate: inMin(120), trackingOpensAt: inMin(60) });
     await ride("en_route", d.token, { bookingId: "b1" });
@@ -314,7 +317,7 @@ describe("EN_ROUTE_OPENS_TRACKING : trackingOpensAt", () => {
   });
 
   it("true : course sans trackingOpensAt (hérité) avec date Timestamp lointaine : ouverte maintenant", async () => {
-    RIDE_TRACKING_CONFIG.enRouteOpensTracking = true;
+    setEnRouteOpensTrackingForTests(true);
     const d = await mkDriver("leg");
     await seed("b1", { status: "assigned", driverId: d.uid, reservationDate: inMin(150) });
     await ride("en_route", d.token, { bookingId: "b1" });
@@ -323,7 +326,7 @@ describe("EN_ROUTE_OPENS_TRACKING : trackingOpensAt", () => {
   });
 
   it("true : arrived n'écrit jamais trackingOpensAt", async () => {
-    RIDE_TRACKING_CONFIG.enRouteOpensTracking = true;
+    setEnRouteOpensTrackingForTests(true);
     const d = await mkDriver("arr");
     await seedAssigned("b1", d, { reservationDate: inMin(120), trackingOpensAt: inMin(60) });
     const before = ((await booking("b1")).trackingOpensAt as Timestamp).toMillis();

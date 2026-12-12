@@ -1,13 +1,13 @@
 // Lot M3d-1 (SENSIBLE) : étapes « en route » / « arrivé » du chauffeur, par dates serveur
 // (`driverEnRouteAt`, `driverArrivedAt`), sans nouveau statut. POST /api/rides/{en_route|arrived}.
 // Admin SDK + émulateurs Firestore/Auth `demo-izymoto`.
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { Timestamp } from "firebase-admin/firestore";
 
 import { POST as ridesRoute } from "@/app/api/rides/[action]/route";
 import { getAdminFirestore } from "@/lib/firebase/admin-server";
 import { clientMessage } from "@/lib/push/events";
-import { EN_ROUTE_MAX_LEAD_MINUTES, EN_ROUTE_OPENS_TRACKING, RIDE_TRACKING_CONFIG } from "@/lib/rides/location";
+import { EN_ROUTE_MAX_LEAD_MINUTES, EN_ROUTE_OPENS_TRACKING, isEnRouteOpeningTracking, setEnRouteOpensTrackingForTests } from "@/lib/rides/location";
 import { createAuthUser, jsonRequest, resetEmulators, seedUserDoc } from "./helpers";
 
 const db = () => getAdminFirestore();
@@ -51,13 +51,25 @@ const code = async (res: Response) => (await res.json()).code;
 
 beforeEach(async () => {
   await resetEmulators();
-  RIDE_TRACKING_CONFIG.enRouteOpensTracking = EN_ROUTE_OPENS_TRACKING;
+  setEnRouteOpensTrackingForTests(EN_ROUTE_OPENS_TRACKING);
 });
 
 describe("valeurs par défaut", () => {
   it("EN_ROUTE_OPENS_TRACKING = false, fenêtre de 180 min", () => {
     expect(EN_ROUTE_OPENS_TRACKING).toBe(false);
     expect(EN_ROUTE_MAX_LEAD_MINUTES).toBe(180);
+  });
+});
+
+describe("injection d'EN_ROUTE_OPENS_TRACKING", () => {
+  it("l'injecteur refuse de s'exécuter hors des tests (production)", () => {
+    vi.stubEnv("NODE_ENV", "production");
+    try {
+      expect(() => setEnRouteOpensTrackingForTests(true)).toThrow();
+      expect(isEnRouteOpeningTracking()).toBe(false);
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 });
 
@@ -252,10 +264,20 @@ describe("TOO_EARLY : départ à plus de 180 min", () => {
     expect((await ride("en_route", d.token, { bookingId: "b1" })).status).toBe(200);
   });
 
-  it("arrived n'est pas soumis à la fenêtre", async () => {
+  it("arrived soumis à la même limite : 10 jours -> 409 TOO_EARLY, 175 min accepté, date illisible acceptée", async () => {
     const d = await mkDriver("w");
     await seedAssigned("b1", d, 10 * 24 * 60);
-    expect((await ride("arrived", d.token, { bookingId: "b1" })).status).toBe(200);
+    await seedAssigned("b2", d, 175);
+    await seedAssigned("b3", d, 30, { reservationDate: "n'importe quoi" });
+    const res = await ride("arrived", d.token, { bookingId: "b1" });
+    expect(res.status).toBe(409);
+    const body = await res.json();
+    expect(body.code).toBe("TOO_EARLY");
+    expect(body.error).toContain("3 h");
+    expect((await booking("b1")).driverArrivedAt).toBeUndefined();
+    expect(await audits()).toHaveLength(0);
+    expect((await ride("arrived", d.token, { bookingId: "b2" })).status).toBe(200);
+    expect((await ride("arrived", d.token, { bookingId: "b3" })).status).toBe(200);
   });
 });
 
@@ -270,7 +292,7 @@ describe("EN_ROUTE_OPENS_TRACKING", () => {
   });
 
   it("true : en_route ouvre le partage maintenant, journalisé", async () => {
-    RIDE_TRACKING_CONFIG.enRouteOpensTracking = true;
+    setEnRouteOpensTrackingForTests(true);
     const d = await mkDriver("y");
     await seedAssigned("b1", d, 120);
     expect((await ride("en_route", d.token, { bookingId: "b1" })).status).toBe(200);
@@ -280,7 +302,7 @@ describe("EN_ROUTE_OPENS_TRACKING", () => {
   });
 
   it("true : fenêtre déjà ouverte -> inchangée, pas de marqueur ; arrived n'y touche jamais", async () => {
-    RIDE_TRACKING_CONFIG.enRouteOpensTracking = true;
+    setEnRouteOpensTrackingForTests(true);
     const d = await mkDriver("z");
     await seedAssigned("b1", d, 30);
     await seedAssigned("b2", d, 120);
