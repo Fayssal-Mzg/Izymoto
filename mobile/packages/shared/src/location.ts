@@ -75,6 +75,12 @@ export function toLocationDoc(fix: RawFix, uid: string, nowMs: number): Location
   return { driverId: uid, lat: round(fix.latitude, 5), lng: round(fix.longitude, 5), heading, speed, accuracy };
 }
 
+// Relevé récent mais trop imprécis (> 200 m) : position approximative (Android « approximative », iOS sans
+// position exacte) ou signal faible. Sert à prévenir le chauffeur ; un tel relevé n'est jamais envoyé.
+export function isImpreciseFix(fix: RawFix, nowMs: number): boolean {
+  return !!fix && finite(fix.accuracy) && fix.accuracy > MAX_FIX_ACCURACY_M && finite(fix.timestamp) && Math.abs(nowMs - fix.timestamp) <= MAX_FIX_AGE_MS;
+}
+
 // --- Cadence d'envoi ---------------------------------------------------------------------------
 
 export interface SentState {

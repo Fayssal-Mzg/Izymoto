@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { View } from "react-native";
+import { Platform, View } from "react-native";
 import { useRouter } from "expo-router";
 import * as Location from "expo-location";
 import { useLocationShare } from "../src/location/provider";
@@ -36,8 +36,11 @@ export default function PermissionPosition() {
       <Title>Partager votre position pendant les courses</Title>
       <Body>
         Quand vous acceptez une course, votre position est envoyée toutes les quelques secondes au client de cette course uniquement, jusqu'à la fin de
-        la course. Seule la dernière position est conservée ; elle est effacée à la fin. Rien n'est envoyé hors course.
+        la course. Seule la dernière position est conservée ; elle est effacée à la fin de la course (au plus tard sous 24 h). Rien n'est envoyé hors course.
       </Body>
+      {Platform.OS === "android" && Number(Platform.Version) >= 33 ? (
+        <Body muted>Sous Android 13 et plus, autorisez aussi les notifications : la notification de partage (« Course en cours : position partagée ») est obligatoire pendant la course.</Body>
+      ) : null}
       <Body muted>
         Vous pouvez refuser : la course reste possible, mais le client ne verra pas votre arrivée.
       </Body>

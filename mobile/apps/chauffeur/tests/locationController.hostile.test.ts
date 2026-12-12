@@ -146,8 +146,7 @@ describe("RideLocationController hostile", () => {
     expect(h.start).toHaveBeenCalledTimes(1);
   });
 
-  // BUG connu (controller.ts, après getPermission) : `usable` est un instantané périmé, la course libérée est démarrée puis arrêtée.
-  it.fails("course libérée PENDANT l'attente de la permission : aucun démarrage", async () => {
+  it("course libérée PENDANT l'attente de la permission : aucun démarrage", async () => {
     const perm = deferred<PermissionState>();
     const deps = (h.c as unknown as { deps: ControllerDeps }).deps;
     deps.getPermission = () => perm.promise;
@@ -159,7 +158,7 @@ describe("RideLocationController hostile", () => {
     expect(h.start).not.toHaveBeenCalled();
   });
 
-  it.fails("course réattribuée à un autre PENDANT l'attente de la permission : aucun démarrage", async () => {
+  it("course réattribuée à un autre PENDANT l'attente de la permission : aucun démarrage", async () => {
     const perm = deferred<PermissionState>();
     const deps = (h.c as unknown as { deps: ControllerDeps }).deps;
     deps.getPermission = () => perm.promise;

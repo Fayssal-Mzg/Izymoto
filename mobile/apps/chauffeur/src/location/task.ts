@@ -1,14 +1,8 @@
 import * as Location from "expo-location";
 import * as TaskManager from "expo-task-manager";
 import { doc, serverTimestamp, setDoc } from "firebase/firestore";
-import {
-  getFirebaseAuth,
-  getFirebaseDb,
-  isPermissionDenied,
-  shouldSend,
-  toLocationDoc,
-  type SentState,
-} from "@izymoto/shared";
+import { getFirebaseAuth, getFirebaseDb } from "@izymoto/shared";
+import { LocationWriter, isLocationLocked, type Quality } from "./writer";
 
 // Tâche de position (lot M3b, D-023). À importer en TÊTE de app/_layout.tsx : `defineTask` doit être exécuté au
 // niveau du module, avant tout rendu, y compris quand le système relance le JavaScript pour livrer une position.
@@ -37,30 +31,57 @@ const UPDATE_OPTIONS: Location.LocationTaskOptions = {
   },
 };
 
-// Contexte du partage. Absent (JavaScript relancé seul par le système) : la tâche s'arrête, elle ne
-// devine jamais une course : l'appli reprend le partage à la prochaine ouverture.
-let current: { bookingId: string; uid: string } | null = null;
-let lastSent: SentState | null = null;
-let inFlight = false;
-
 export type StopReason = "denied" | "stopped";
 type StopListener = (bookingId: string, reason: StopReason) => void;
 const stopListeners = new Set<StopListener>();
-
-// Le contrôleur est prévenu quand la tâche s'arrête d'elle-même.
+const qualityListeners = new Set<(quality: Quality) => void>();
+// Le contrôleur est prévenu quand la tâche s'arrête d'elle-même, et de la qualité des relevés.
 export function onRideLocationStopped(listener: StopListener): () => void {
   stopListeners.add(listener);
   return () => stopListeners.delete(listener);
 }
+export function onRideLocationQuality(listener: (quality: Quality) => void): () => void {
+  qualityListeners.add(listener);
+  return () => qualityListeners.delete(listener);
+}
+
+// Le contrôleur dit si une course est encore suivie : un refus des règles n'arrête le partage que s'il le confirme.
+let trackedGuard: (bookingId: string) => boolean = () => false;
+export function setTrackedGuard(guard: (bookingId: string) => boolean) {
+  trackedGuard = guard;
+}
+
+function emitStopped(bookingId: string, reason: StopReason) {
+  for (const listener of stopListeners) listener(bookingId, reason);
+}
+
+// Contexte du partage dans l'écrivain. Absent (JavaScript relancé seul par le système) : la tâche s'arrête, elle
+// ne devine jamais une course : l'appli reprend le partage à la prochaine ouverture.
+const writer = new LocationWriter({
+  write: (bookingId, fix) => setDoc(doc(getFirebaseDb(), "rideLocations", bookingId), { ...fix, ts: serverTimestamp() }),
+  now: () => Date.now(),
+  setTimer: (fn, ms) => {
+    const id = setTimeout(fn, ms);
+    return () => clearTimeout(id);
+  },
+  isTracked: (bookingId) => trackedGuard(bookingId),
+  onDenied: async (bookingId) => {
+    await stopRideLocation();
+    emitStopped(bookingId, "denied");
+  },
+  onQuality: (quality) => {
+    for (const listener of qualityListeners) listener(quality);
+  },
+});
 
 export async function startRideLocation(target: { bookingId: string; uid: string }): Promise<void> {
-  current = target;
-  lastSent = null;
-  inFlight = false;
+  // Déconnexion ou suppression du compte en cours : aucun redémarrage.
+  if (isLocationLocked()) throw new Error("Partage de position verrouillé (déconnexion en cours)");
+  writer.setContext(target);
   try {
     await Location.startLocationUpdatesAsync(RIDE_LOCATION_TASK, UPDATE_OPTIONS);
   } catch (error) {
-    current = null;
+    writer.setContext(null);
     throw error;
   }
 }
@@ -68,8 +89,7 @@ export async function startRideLocation(target: { bookingId: string; uid: string
 // Arrête le partage. Le contexte est effacé AVANT l'arrêt natif : si celui-ci échoue, la prochaine position
 // reçue par la tâche la fait s'arrêter (aucune écriture sans contexte).
 export async function stopRideLocation(): Promise<void> {
-  current = null;
-  lastSent = null;
+  writer.setContext(null);
   try {
     if (await Location.hasStartedLocationUpdatesAsync(RIDE_LOCATION_TASK)) {
       await Location.stopLocationUpdatesAsync(RIDE_LOCATION_TASK);
@@ -81,14 +101,10 @@ export async function stopRideLocation(): Promise<void> {
 
 export async function isRideLocationRunning(): Promise<boolean> {
   try {
-    return current !== null && (await Location.hasStartedLocationUpdatesAsync(RIDE_LOCATION_TASK));
+    return writer.context !== null && (await Location.hasStartedLocationUpdatesAsync(RIDE_LOCATION_TASK));
   } catch {
     return false;
   }
-}
-
-function emitStopped(bookingId: string, reason: StopReason) {
-  for (const listener of stopListeners) listener(bookingId, reason);
 }
 
 interface LocationTaskData {
@@ -96,7 +112,7 @@ interface LocationTaskData {
 }
 
 TaskManager.defineTask<LocationTaskData>(RIDE_LOCATION_TASK, async ({ data, error }) => {
-  const ctx = current;
+  const ctx = writer.context;
   if (!ctx) {
     await stopRideLocation();
     return;
@@ -122,39 +138,16 @@ TaskManager.defineTask<LocationTaskData>(RIDE_LOCATION_TASK, async ({ data, erro
     return;
   }
 
-  // Dernier relevé du lot reçu.
+  // Dernier relevé du lot reçu ; cadence, une écriture en vol et refus : voir `LocationWriter`.
   const fixes = data?.locations ?? [];
   const latest = fixes.reduce<Location.LocationObject | null>((a, b) => (a && a.timestamp >= b.timestamp ? a : b), null);
   if (!latest) return;
-  const now = Date.now();
-  const fix = toLocationDoc(
-    {
-      latitude: latest.coords.latitude,
-      longitude: latest.coords.longitude,
-      heading: latest.coords.heading,
-      speed: latest.coords.speed,
-      accuracy: latest.coords.accuracy,
-      timestamp: latest.timestamp,
-    },
-    uid,
-    now
-  );
-  // Une seule écriture en vol ; relevé trop vieux, imprécis ou trop proche du précédent : rien n'est envoyé.
-  if (!fix || inFlight || !shouldSend(lastSent, fix, now)) return;
-
-  inFlight = true;
-  lastSent = { lat: fix.lat, lng: fix.lng, heading: fix.heading, at: now };
-  try {
-    await setDoc(doc(getFirebaseDb(), "rideLocations", ctx.bookingId), { ...fix, ts: serverTimestamp() });
-  } catch (e) {
-    if (isPermissionDenied(e)) {
-      // Course terminée, libérée, annulée, compte suspendu ou fenêtre fermée : arrêt propre.
-      await stopRideLocation();
-      emitStopped(ctx.bookingId, "denied");
-    } else {
-      console.warn("Position : écriture impossible", e);
-    }
-  } finally {
-    inFlight = false;
-  }
+  await writer.handle({
+    latitude: latest.coords.latitude,
+    longitude: latest.coords.longitude,
+    heading: latest.coords.heading,
+    speed: latest.coords.speed,
+    accuracy: latest.coords.accuracy,
+    timestamp: latest.timestamp,
+  });
 });

@@ -120,16 +120,25 @@ export class RideLocationController {
     }
   }
 
+  // Une course dont l'écriture vient d'être refusée est écartée le temps du blocage.
+  private select(now: number): { usable: TrackedBooking[]; target: TrackedBooking | null } {
+    if (this.blocked && now >= this.blocked.until) this.blocked = null;
+    const blocked = this.blocked;
+    const usable = blocked ? this.rides.filter((r) => r.id !== blocked.bookingId) : this.rides;
+    return { usable, target: this.uid ? pickTrackedRide(usable, this.uid, now) : null };
+  }
+
+  // La course est-elle toujours suivie (à moi, assignée / en cours) d'après la dernière lecture ?
+  isTracked(bookingId: string): boolean {
+    return this.uid !== null && this.rides.some((r) => r.id === bookingId && r.driverId === this.uid && (r.status === "assigned" || r.status === "in_progress"));
+  }
+
   private async evaluate(): Promise<void> {
     this.clearTimer();
     const now = this.deps.now();
     const uid = this.uid;
-    if (this.blocked && now >= this.blocked.until) this.blocked = null;
-
-    // Une course dont l'écriture vient d'être refusée est écartée le temps du blocage.
+    const { usable, target } = this.select(now);
     const blocked = this.blocked;
-    const usable = blocked ? this.rides.filter((r) => r.id !== blocked.bookingId) : this.rides;
-    let target = uid ? pickTrackedRide(usable, uid, now) : null;
     if (blocked && uid && !target && this.rides.some((r) => r.id === blocked.bookingId && r.driverId === uid)) {
       this.schedule(blocked.until - now);
       await this.stopRunning();
@@ -172,10 +181,11 @@ export class RideLocationController {
       this.emit({ kind: "needs-permission", bookingId: target.id, canAsk: permission === "undetermined" });
       return; // relancé par `refresh()` quand la permission change (retour au premier plan)
     }
-    // Les données ont pu changer pendant l'attente de la permission.
-    if (this.uid !== uid) return;
-    target = pickTrackedRide(usable, uid, this.deps.now());
-    if (!target) return this.evaluate();
+    // Les courses, le blocage ou le compte ont pu changer pendant l'attente de la permission : on relit
+    // l'état courant (jamais la liste figée avant l'attente) et on repart de zéro si la cible n'est plus la même.
+    if (this.uid !== uid) return; // `setRides` a déjà programmé une nouvelle évaluation
+    const fresh = this.select(this.deps.now()).target;
+    if (!fresh || fresh.id !== target.id) return this.evaluate();
     try {
       await this.deps.start({ bookingId: target.id, uid });
       this.running = { bookingId: target.id, uid };

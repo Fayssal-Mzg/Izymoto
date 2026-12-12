@@ -254,6 +254,16 @@ describe("RideLocationController", () => {
     expect(last(h)).toEqual({ kind: "needs-permission", bookingId: "b1", canAsk: false });
   });
 
+  it("isTracked : seulement mes courses assignées / en cours", async () => {
+    await h.c.setRides("me", [ride("a"), ride("b", { status: "in_progress" }), ride("c", { driverId: "autre" })]);
+    expect(h.c.isTracked("a")).toBe(true);
+    expect(h.c.isTracked("b")).toBe(true);
+    expect(h.c.isTracked("c")).toBe(false);
+    expect(h.c.isTracked("zz")).toBe(false);
+    await h.c.setRides("me", []);
+    expect(h.c.isTracked("a")).toBe(false);
+  });
+
   it("l'état n'est émis qu'en cas de changement", async () => {
     await h.c.setRides("me", [ride("b1")]);
     const n = h.statuses.length;

@@ -5,7 +5,14 @@ import * as Location from "expo-location";
 import { isPermissionDenied, subscribeTrackedBookings } from "@izymoto/shared";
 import { useSession } from "../session";
 import { RideLocationController, type PermissionState, type SharingStatus } from "./controller";
-import { isRideLocationRunning, onRideLocationStopped, startRideLocation, stopRideLocation } from "./task";
+import {
+  isRideLocationRunning,
+  onRideLocationQuality,
+  onRideLocationStopped,
+  setTrackedGuard,
+  startRideLocation,
+  stopRideLocation,
+} from "./task";
 
 // Branche le contrôleur de partage de position (lot M3b) sur la session, les courses du chauffeur (lecture
 // temps réel de `bookings`) et le cycle de vie de l'appli. Le contrôleur décide ; le serveur et les règles
@@ -20,6 +27,8 @@ async function readPermission(): Promise<PermissionState> {
 
 interface LocationShareValue {
   status: SharingStatus;
+  // Relevés reçus mais trop imprécis (position approximative, signal faible) : rien n'est envoyé au client.
+  imprecise: boolean;
   // Demande de permission faite depuis l'écran d'information : relance l'évaluation.
   permissionChanged: () => Promise<void>;
   // « Activer » : écran d'information si la fenêtre système peut s'afficher, sinon réglages du téléphone.
@@ -34,6 +43,7 @@ export function LocationShareProvider({ children }: { children: ReactNode }) {
   const { session } = useSession();
   const [status, setStatus] = useState<SharingStatus>({ kind: "idle" });
   const [promptRequest, setPromptRequest] = useState(0);
+  const [impreciseRaw, setImprecise] = useState(false);
   const statusRef = useRef<SharingStatus>(status);
   statusRef.current = status;
 
@@ -54,6 +64,17 @@ export function LocationShareProvider({ children }: { children: ReactNode }) {
       }),
     []
   );
+
+  // Un refus des règles n'arrête la tâche que si le contrôleur confirme que la course n'est plus suivie ;
+  // la qualité des relevés (précision) sert au bandeau « Position imprécise ».
+  useEffect(() => {
+    setTrackedGuard((bookingId) => controller.isTracked(bookingId));
+    const stop = onRideLocationQuality((quality) => setImprecise(quality === "imprecise"));
+    return () => {
+      setTrackedGuard(() => false);
+      stop();
+    };
+  }, [controller]);
 
   // La tâche s'est arrêtée d'elle-même (refus des règles, permission retirée).
   useEffect(
@@ -97,14 +118,19 @@ export function LocationShareProvider({ children }: { children: ReactNode }) {
   const permissionChanged = useCallback(() => controller.refresh(), [controller]);
   const enable = useCallback(() => {
     const current = statusRef.current;
-    if (current.kind === "needs-permission" && !current.canAsk) {
+    // Refus définitif, ou position approximative : seuls les réglages du téléphone permettent de corriger.
+    if ((current.kind === "needs-permission" && !current.canAsk) || current.kind === "sharing") {
       Linking.openSettings().catch(() => undefined);
       return;
     }
     setPromptRequest((n) => n + 1);
   }, []);
 
-  const value = useMemo(() => ({ status, permissionChanged, enable, promptRequest }), [status, permissionChanged, enable, promptRequest]);
+  const imprecise = impreciseRaw && status.kind === "sharing";
+  const value = useMemo(
+    () => ({ status, imprecise, permissionChanged, enable, promptRequest }),
+    [status, imprecise, permissionChanged, enable, promptRequest]
+  );
   return <LocationShareContext.Provider value={value}>{children}</LocationShareContext.Provider>;
 }
 
