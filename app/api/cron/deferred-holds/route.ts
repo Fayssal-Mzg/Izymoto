@@ -67,5 +67,5 @@ export async function GET(request: Request) {
     return { locations: 0, routes: 0 };
   });
   console.log(`[cron deferred-holds] ${ids.length} réservation(s) :`, counts, `courses annulées nettoyées : ${holdsCleaned}`, "pool :", pool, "positions effacées :", tracking);
-  return NextResponse.json({ processed: ids.length, ...counts, holdsCleaned, pool, tracking });
+  return NextResponse.json({ processed: ids.length, ...counts, holdsCleaned, pool });
 }
