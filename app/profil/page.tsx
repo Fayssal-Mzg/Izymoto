@@ -538,6 +538,17 @@ export default function ProfilPage() {
                           </div>
                         </div>
 
+                        {(booking.status === "assigned" ||
+                          booking.status === "in_progress") && (
+                          <Link
+                            href={`/profil/courses/${booking.id}`}
+                            className="mt-3 inline-flex items-center gap-2 rounded-full bg-black px-4 py-2 text-sm font-semibold text-white hover:bg-gray-800"
+                          >
+                            Suivre ma course
+                            <ArrowRight className="h-4 w-4" />
+                          </Link>
+                        )}
+
                         {/* Footer carte */}
                         <div className="mt-3 pt-3 border-t border-gray-100 flex items-center justify-between gap-3 text-xs text-gray-500">
                           <span className="inline-flex items-center gap-1.5">
