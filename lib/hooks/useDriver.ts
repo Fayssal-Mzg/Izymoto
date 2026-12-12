@@ -90,7 +90,6 @@ export function useDriver(): {
                   k,
                   v
                     ? {
-                        url: v.url,
                         path: v.path,
                         filename: v.filename ?? "",
                         uploadedAt: coerceDate(v.uploadedAt) ?? new Date(),

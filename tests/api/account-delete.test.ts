@@ -641,6 +641,8 @@ describe("chauffeur", () => {
     await bucket.file(`drivers/${u.uid}/iban.pdf`).save("contenu");
     await bucket.file(`drivers/${u.uid}/permis.jpg`).save("contenu");
     await bucket.file("drivers/autre-chauffeur/iban.pdf").save("contenu");
+    await bucket.file(`driverUploads/${u.uid}/depot-temporaire`).save("contenu");
+    await db().collection("auditLogs").add({ actorUid: "admin-x", action: "admin.document.read", targetUid: u.uid, details: { kind: "rib" } });
 
     expect((await self(u.idToken)).status).toBe(200);
     const d = (await get(`drivers/${u.uid}`)).data()!;
@@ -649,6 +651,8 @@ describe("chauffeur", () => {
     expect((await db().collection("driverRides").doc(u.uid).collection("rides").get()).size).toBe(0);
     expect((await bucket.file(`drivers/${u.uid}/iban.pdf`).exists())[0]).toBe(false);
     expect((await bucket.file(`drivers/${u.uid}/permis.jpg`).exists())[0]).toBe(false);
+    expect((await bucket.file(`driverUploads/${u.uid}/depot-temporaire`).exists())[0]).toBe(false);
+    expect((await db().collection("auditLogs").where("action", "==", "admin.document.read").get()).docs[0].data().targetUid).toMatch(ANON_RE);
     expect((await bucket.file("drivers/autre-chauffeur/iban.pdf").exists())[0]).toBe(true);
 
     const b = (await get("bookings/b1")).data()!;

@@ -453,6 +453,7 @@ describe("drivers", () => {
   it("mise à jour du profil autorisée ; status / stats / commission / acceptedAt / uid refusés", async () => {
     const ref = as.driver().firestore().collection("drivers").doc(UID.driver);
     await assertSucceeds(ref.update({ firstName: "Paul", phone: "+33677777777", "moto.brand": "Honda" }));
+    await assertFails(ref.update({ firstName: "Paul", availability: "offline" })); // champ interdit mêlé à un champ permis
     await assertFails(ref.update({ status: "pending" }));
     await assertFails(ref.update({ status: "suspended" }));
     await assertFails(ref.update({ stats: { totalRides: 999, totalEarningsCents: 99999 } }));
@@ -466,34 +467,48 @@ describe("drivers", () => {
     await assertFails(env.authenticatedContext("em2").firestore().collection("drivers").doc("em2").set(fiche("em2"))); // jeton sans email
     await assertSucceeds(ctxDrv("em3").set(fiche("em3")));
   });
-  it("documents : 6 clés connues avec path sous drivers/<uid>/ acceptées (création et mise à jour)", async () => {
-    const d = (uid: string, k: string) => ({ url: "https://x", path: `drivers/${uid}/${k}_1.pdf`, filename: "f.pdf", uploadedAt: new Date() });
-    const kinds = ["identityCard", "drivingLicense", "vehicleRegistration", "insurance", "rib", "motoPhoto"];
-    await assertSucceeds(ctxDrv("dc1").set(fiche("dc1", { documents: Object.fromEntries(kinds.map((k) => [k, d("dc1", k)])) })));
-    await assertSucceeds(ctxDrv("dc2").set(fiche("dc2", { documents: { rib: null } })));
-    const ref = as.driver().firestore().collection("drivers").doc(UID.driver);
-    for (const k of kinds) await assertSucceeds(ref.update({ [`documents.${k}`]: d(UID.driver, k) }));
+  it("documents : création avec documents vide acceptée, non vide refusée (même avec un path valide)", async () => {
+    const d = (uid: string, k: string) => ({ path: `drivers/${uid}/${k}_1.pdf`, filename: "f.pdf", uploadedAt: new Date() });
+    await assertSucceeds(ctxDrv("dc1").set(fiche("dc1", { documents: {} })));
+    await assertSucceeds(ctxDrv("dc2").set(fiche("dc2")));
+    await assertFails(ctxDrv("dc3").set(fiche("dc3", { documents: { rib: d("dc3", "rib") } })));
+    await assertFails(ctxDrv("dc4").set(fiche("dc4", { documents: { rib: null } })));
+    await assertFails(ctxDrv("dc5").set(fiche("dc5", { documents: { licence: d("dc5", "l") } })));
+    await assertFails(ctxDrv("dc6").set(fiche("dc6", { documents: "pas une map" })));
   });
-  it("documents : path sous un autre uid ou clé inconnue refusés (création et mise à jour)", async () => {
-    const d = (path: string) => ({ url: "https://x", path, filename: "f.pdf", uploadedAt: new Date() });
-    await assertFails(ctxDrv("dx1").set(fiche("dx1", { documents: { rib: d("drivers/autreUid/rib.pdf") } })));
-    await assertFails(ctxDrv("dx2").set(fiche("dx2", { documents: { licence: d("drivers/dx2/l.pdf") } })));
-    await assertFails(ctxDrv("dx3").set(fiche("dx3", { documents: { rib: { url: "https://x" } } }))); // pas de path
+  it("documents : toute écriture client refusée (6 clés, chemin d'un autre, clé inconnue, null, map entière)", async () => {
+    const d = (path: string) => ({ path, filename: "f.pdf", uploadedAt: new Date() });
     const ref = as.driver().firestore().collection("drivers").doc(UID.driver);
+    const kinds = ["identityCard", "drivingLicense", "vehicleRegistration", "insurance", "rib", "motoPhoto"];
+    for (const k of kinds) await assertFails(ref.update({ [`documents.${k}`]: d(`drivers/${UID.driver}/${k}_1.pdf`) }));
     await assertFails(ref.update({ "documents.rib": d(`drivers/${UID.driver2}/rib.pdf`) }));
-    await assertFails(ref.update({ "documents.drivingLicense": d("drivers/driverOkEVIL/l.pdf") }));
     await assertFails(ref.update({ "documents.licence": d(`drivers/${UID.driver}/l.pdf`) }));
+    await assertFails(ref.update({ "documents.rib": null }));
+    await assertFails(ref.update({ documents: { rib: d(`drivers/${UID.driver}/rib_1.pdf`) } }));
     await assertFails(ref.update({ documents: "pas une map" }));
+    await assertFails(as.driverPending().firestore().collection("drivers").doc(UID.driverPending).update({ "documents.rib": d(`drivers/${UID.driverPending}/rib_1.pdf`) }));
+  });
+  it("documents et disponibilité : l'admin garde la main (écriture client admin inchangée)", async () => {
+    const ref = as.admin().firestore().collection("drivers").doc(UID.driver);
+    await assertSucceeds(ref.update({ availability: "offline", updatedAt: new Date() }));
+    await assertSucceeds(ref.update({ "documents.rib": null }));
   });
   it("pending : ne s'auto-valide pas (status active)", async () => {
     await assertFails(as.driverPending().firestore().collection("drivers").doc(UID.driverPending).update({ status: "active" }));
   });
-  it("disponibilité online / offline autorisée, autre valeur refusée", async () => {
+  it("disponibilité : toute écriture client refusée (offline, valeur invalide, pending vers online), même avec updatedAt", async () => {
     const ref = as.driver().firestore().collection("drivers").doc(UID.driver);
-    await assertSucceeds(ref.update({ availability: "offline", updatedAt: new Date() }));
-    await assertSucceeds(ref.update({ availability: "online", updatedAt: new Date() }));
+    await assertFails(ref.update({ availability: "offline", updatedAt: new Date() }));
     await assertFails(ref.update({ availability: "busy" }));
     await assertFails(ref.update({ availability: null }));
+    await assertFails(as.driverPending().firestore().collection("drivers").doc(UID.driverPending).update({ availability: "online" }));
+  });
+  it("profil : nom, téléphone, moto et banque restent modifiables avec updatedAt", async () => {
+    const ref = as.driver().firestore().collection("drivers").doc(UID.driver);
+    await assertSucceeds(ref.update({
+      firstName: "Paul", updatedAt: new Date(),
+      "moto.plate": "AB-123-CD", bank: { iban: "FR7600000000000000000000000", bic: "TESTFRPP", accountHolder: "Paul" },
+    }));
   });
   it("lit sa fiche, pas celle d'un autre ; ne liste pas ; ne supprime pas", async () => {
     const db = as.driver().firestore();

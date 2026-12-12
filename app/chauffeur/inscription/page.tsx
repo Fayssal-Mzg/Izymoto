@@ -275,7 +275,7 @@ export default function DriverSignupPage() {
       }
     }
     if (step === "documents") {
-      const missing = REQUIRED_DOCS.filter((k) => !docs[k]?.url);
+      const missing = REQUIRED_DOCS.filter((k) => !docs[k]?.path);
       if (missing.length > 0) {
         setError(
           `Documents manquants : ${missing.map((k) => DOC_LABELS[k]).join(", ")}.`

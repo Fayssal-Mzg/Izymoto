@@ -243,7 +243,7 @@ async function eraseAccountData(p: {
   await forEachDoc(db.collection("paymentClaims").where("userId", "==", uid), (batch, d) => batch.update(d.ref, { userId: anon }));
   await forEachDoc(db.collection("auditLogs").where("actorUid", "==", uid), (batch, d) => batch.update(d.ref, { actorUid: anon }));
   // Changements de propriétaire d'un jeton de notification (lot 2.3) : même pseudonyme.
-  for (const field of ["previousOwner", "newOwner"]) {
+  for (const field of ["previousOwner", "newOwner", "targetUid"]) {
     await forEachDoc(db.collection("auditLogs").where(field, "==", uid), (batch, d) => batch.update(d.ref, { [field]: anon }));
   }
 
@@ -307,7 +307,10 @@ async function eraseAccountData(p: {
   if (driverSnap.exists) {
     await driverRef.set({ status: "deleted", availability: "offline", deletedAt: now });
     await forEachDoc(db.collection("driverRides").doc(uid).collection("rides"), (batch, d) => batch.delete(d.ref));
-    if (bucketName) await getStorage().bucket(bucketName).deleteFiles({ prefix: `drivers/${uid}/` });
+    if (bucketName) {
+      await getStorage().bucket(bucketName).deleteFiles({ prefix: `drivers/${uid}/` });
+      await getStorage().bucket(bucketName).deleteFiles({ prefix: `driverUploads/${uid}/` });
+    }
   }
 
   // 8. Client Stripe et cartes enregistrées.

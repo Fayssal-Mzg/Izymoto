@@ -1,5 +1,5 @@
 // lib/firebase/drivers.ts
-// CRUD profil chauffeur + upload Firebase Storage.
+// CRUD profil chauffeur. Disponibilité et documents passent par les routes serveur (lot M3a).
 // Le doc users/{uid}.role pilote le contrôle d'accès, drivers/{uid} contient
 // la fiche sensible (KYC, RIB, permis). Aucune donnée sensible sur users.
 
@@ -17,44 +17,16 @@ import {
   serverTimestamp,
   Timestamp,
 } from "firebase/firestore";
-import {
-  getStorage,
-  ref as storageRef,
-  uploadBytes,
-  getDownloadURL,
-  deleteObject,
-} from "firebase/storage";
+import { getAuth } from "firebase/auth";
+import { REQUIRED_DOCS, DOC_LABELS, type DocKind } from "@/lib/drivers/documents";
+
+export { REQUIRED_DOCS, DOC_LABELS };
+export type { DocKind };
 
 export type DriverStatus = "pending" | "active" | "suspended" | "rejected";
 export type DriverAvailability = "online" | "offline";
 
-export type DocKind =
-  | "identityCard"
-  | "drivingLicense"
-  | "vehicleRegistration"
-  | "insurance"
-  | "rib"
-  | "motoPhoto";
-
-export const REQUIRED_DOCS: DocKind[] = [
-  "identityCard",
-  "drivingLicense",
-  "vehicleRegistration",
-  "insurance",
-  "rib",
-];
-
-export const DOC_LABELS: Record<DocKind, string> = {
-  identityCard: "Pièce d'identité",
-  drivingLicense: "Permis A / A2 (recto-verso)",
-  vehicleRegistration: "Carte grise de la moto",
-  insurance: "Attestation d'assurance",
-  rib: "RIB",
-  motoPhoto: "Photo de la moto (optionnel)",
-};
-
 export interface DriverDocument {
-  url: string;
   path: string;
   uploadedAt: Date;
   filename: string;
@@ -155,8 +127,8 @@ function hydrateDriver(uid: string, data: any): DriverProfile {
     for (const key of Object.keys(data.documents) as DocKind[]) {
       const d = data.documents[key];
       if (!d) continue;
+      if (typeof d.path !== "string") continue;
       docs[key] = {
-        url: d.url,
         path: d.path,
         filename: d.filename ?? "",
         uploadedAt: coerceDate(d.uploadedAt) ?? new Date(),
@@ -235,78 +207,89 @@ export async function updateDriverProfile(
   });
 }
 
-export async function setDriverAvailability(
-  uid: string,
-  availability: DriverAvailability
-): Promise<void> {
-  await updateDoc(doc(db, "drivers", uid), {
-    availability,
-    updatedAt: serverTimestamp(),
+// Appel d'une route chauffeur : l'identité vient du jeton, jamais d'une valeur envoyée.
+async function driverApi<T>(path: string, init: { method: string; body?: unknown }): Promise<T> {
+  const user = getAuth().currentUser;
+  if (!user) throw new Error("Session expirée : reconnectez-vous.");
+  const res = await fetch(path, {
+    method: init.method,
+    headers: {
+      Authorization: `Bearer ${await user.getIdToken()}`,
+      ...(init.body !== undefined ? { "Content-Type": "application/json" } : {}),
+    },
+    body: init.body !== undefined ? JSON.stringify(init.body) : undefined,
   });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || "Erreur serveur");
+  return data as T;
 }
 
+// Le paramètre uid est conservé pour les appelants : le serveur identifie le chauffeur par son jeton.
+export async function setDriverAvailability(
+  _uid: string,
+  availability: DriverAvailability
+): Promise<void> {
+  await driverApi("/api/driver/availability", { method: "POST", body: { availability } });
+}
+
+const CONTENT_TYPES: Record<string, string> = {
+  pdf: "application/pdf",
+  jpg: "image/jpeg",
+  jpeg: "image/jpeg",
+  png: "image/png",
+  heic: "image/heic",
+  heif: "image/heic",
+};
+
+// Dépôt en deux temps : le serveur délivre une URL signée (type et taille imposés), le fichier
+// part directement vers Storage, puis le serveur contrôle le contenu réel et met la fiche à jour.
 export async function uploadDriverDocument(
-  uid: string,
+  _uid: string,
   kind: DocKind,
   file: File
 ): Promise<DriverDocument> {
-  const storage = getStorage();
-  const ts = Date.now();
-  // storage.rules limite le nom à 200 caractères et n'accepte que ces types.
-  const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, "_").slice(-100);
-  const path = `drivers/${uid}/${kind}_${ts}_${safeName}`;
-  const ref = storageRef(storage, path);
   // file.type est souvent vide (HEIC sous Windows) ou non standard (image/jpg) : on déduit de l'extension.
   const ext = file.name.split(".").pop()?.toLowerCase() ?? "";
-  const contentType =
-    { pdf: "application/pdf", jpg: "image/jpeg", jpeg: "image/jpeg", png: "image/png", heic: "image/heic", heif: "image/heic" }[ext] ??
-    file.type;
-  const snap = await uploadBytes(ref, file, { contentType });
-  const url = await getDownloadURL(snap.ref);
-
-  const docData: DriverDocument = {
-    url,
-    path,
-    filename: file.name,
-    uploadedAt: new Date(),
+  const contentType = CONTENT_TYPES[ext] ?? file.type;
+  const slot = await driverApi<{ uploadId: string; url: string; headers: Record<string, string> }>(
+    "/api/driver/documents/upload-url",
+    { method: "POST", body: { kind, contentType, size: file.size } }
+  );
+  const put = await fetch(slot.url, { method: "PUT", headers: slot.headers, body: file });
+  if (!put.ok) throw new Error("Échec de l'envoi du fichier. Réessayez.");
+  const res = await driverApi<{ document: { path: string; filename: string; uploadedAt: string } }>(
+    "/api/driver/documents/finalize",
+    { method: "POST", body: { uploadId: slot.uploadId, kind, filename: file.name } }
+  );
+  return {
+    path: res.document.path,
+    filename: res.document.filename,
+    uploadedAt: new Date(res.document.uploadedAt),
   };
-
-  await updateDoc(doc(db, "drivers", uid), {
-    [`documents.${kind}`]: {
-      url,
-      path,
-      filename: file.name,
-      uploadedAt: Timestamp.now(),
-    },
-    updatedAt: serverTimestamp(),
-  });
-
-  return docData;
 }
 
-export async function deleteDriverDocument(
-  uid: string,
-  kind: DocKind,
-  path: string
-): Promise<void> {
-  const storage = getStorage();
-  try {
-    await deleteObject(storageRef(storage, path));
-  } catch (err) {
-    console.warn("[drivers] échec suppression Storage:", err);
-  }
-  await updateDoc(doc(db, "drivers", uid), {
-    [`documents.${kind}`]: null,
-    updatedAt: serverTimestamp(),
+export async function deleteDriverDocument(_uid: string, kind: DocKind, _path?: string): Promise<void> {
+  await driverApi("/api/driver/documents", { method: "DELETE", body: { kind } });
+}
+
+// URL de lecture signée (5 minutes) : demandée au clic, jamais stockée.
+export async function getDriverDocumentUrl(kind: DocKind): Promise<string> {
+  return (await driverApi<{ url: string }>(`/api/driver/documents/${kind}`, { method: "GET" })).url;
+}
+
+export async function getDriverDocumentUrlAsAdmin(uid: string, kind: DocKind): Promise<string> {
+  const res = await driverApi<{ url: string }>(`/api/admin/drivers/${encodeURIComponent(uid)}/documents/${kind}`, {
+    method: "GET",
   });
+  return res.url;
 }
 
 export function hasRequiredDocs(driver: DriverProfile): boolean {
-  return REQUIRED_DOCS.every((k) => Boolean(driver.documents[k]?.url));
+  return REQUIRED_DOCS.every((k) => Boolean(driver.documents[k]?.path));
 }
 
 export function missingDocs(driver: DriverProfile): DocKind[] {
-  return REQUIRED_DOCS.filter((k) => !driver.documents[k]?.url);
+  return REQUIRED_DOCS.filter((k) => !driver.documents[k]?.path);
 }
 
 // --- Admin ---

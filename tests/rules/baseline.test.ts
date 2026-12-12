@@ -63,13 +63,13 @@ describe("espace chauffeur (validé) — dispatch.ts, drivers.ts, useDriver.ts",
     await assertSucceeds(db.collection("users").doc(UID.driver).get());
   });
 
-  it("met à jour sa fiche (profil, documents) et sa disponibilité", async () => {
+  it("met à jour son profil ; disponibilité et documents passent par le serveur (lot M3a)", async () => {
     const db = as.driver().firestore();
-    await assertSucceeds(db.collection("drivers").doc(UID.driver).update({ availability: "offline", updatedAt: new Date() }));
     await assertSucceeds(db.collection("drivers").doc(UID.driver).update({ phone: "+33611111111", "moto.brand": "Yamaha" }));
-    await assertSucceeds(
+    await assertFails(db.collection("drivers").doc(UID.driver).update({ availability: "offline", updatedAt: new Date() }));
+    await assertFails(
       db.collection("drivers").doc(UID.driver).update({
-        "documents.drivingLicense": { url: "https://x", path: "drivers/driverOk/licence_1.pdf", filename: "l.pdf", uploadedAt: new Date() },
+        "documents.drivingLicense": { path: "drivers/driverOk/licence_1.pdf", filename: "l.pdf", uploadedAt: new Date() },
       })
     );
   });
