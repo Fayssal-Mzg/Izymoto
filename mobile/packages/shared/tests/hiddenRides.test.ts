@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { filterHidden, HIDDEN_MAX_ENTRIES, hideRide, parseHidden, purgeHidden } from "../src/hiddenRides";
+import { filterHidden, HIDDEN_MAX_ENTRIES, HIDDEN_PARSE_MAX, hideRide, parseHidden, purgeHidden } from "../src/hiddenRides";
 
 describe("offres masquées (local)", () => {
   it("masquer puis filtrer", () => {
@@ -32,5 +32,19 @@ describe("offres masquées (local)", () => {
     expect(Object.keys(hidden)).toHaveLength(HIDDEN_MAX_ENTRIES);
     expect(hidden).toHaveProperty(`id${HIDDEN_MAX_ENTRIES + 9}`);
     expect(hidden).not.toHaveProperty("id0");
+  });
+});
+
+describe("durcissement du stockage", () => {
+  it("lecture plafonnée à 500 entrées, les plus récentes", () => {
+    const big: Record<string, number> = {};
+    for (let i = 0; i < 2000; i += 1) big[`id${i}`] = i;
+    const out = parseHidden(JSON.stringify(big));
+    expect(Object.keys(out)).toHaveLength(HIDDEN_PARSE_MAX);
+    expect(out).toHaveProperty("id1999");
+    expect(out).not.toHaveProperty("id1499");
+  });
+  it("noms hérités du prototype : jamais masqués", () => {
+    expect(filterHidden([{ id: "constructor" }, { id: "toString" }, { id: "__proto__" }], {})).toHaveLength(3);
   });
 });

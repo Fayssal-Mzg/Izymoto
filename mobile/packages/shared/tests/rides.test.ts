@@ -10,6 +10,7 @@ import {
   hydrateActiveRide,
   hydrateHistoryRide,
   hydratePoolRide,
+  isMyActiveRide,
   listenErrorMessage,
   mergeDriverRides,
   rideStatusLabel,
@@ -161,5 +162,27 @@ describe("affichage", () => {
     expect(telUrl("06.49.50.25.25")).toBe("tel:0649502525");
     expect(telUrl("")).toBeNull();
     expect(telUrl("javascript:alert(1)")).toBeNull();
+  });
+});
+
+describe("ma course en cours (détail)", () => {
+  const mine = (over: Record<string, unknown> = {}) => hydrateActiveRide("abc", { driverId: "u1", status: "assigned", ...over });
+  it("seule une course attribuée à moi, assigned ou in_progress, est la mienne", () => {
+    expect(isMyActiveRide(mine(), "u1")).toBe(true);
+    expect(isMyActiveRide(mine({ status: "in_progress" }), "u1")).toBe(true);
+  });
+  it("autre chauffeur, statut terminé ou absent, uid vide : non disponible", () => {
+    expect(isMyActiveRide(mine({ driverId: "u2" }), "u1")).toBe(false);
+    expect(isMyActiveRide(mine({ driverId: "" }), "")).toBe(false);
+    expect(isMyActiveRide(mine({ status: "completed" }), "u1")).toBe(false);
+    expect(isMyActiveRide(mine({ status: "awaiting_driver" }), "u1")).toBe(false);
+    expect(isMyActiveRide(null, "u1")).toBe(false);
+  });
+});
+
+describe("dates invalides", () => {
+  it("seconds non fini ou hors plage : null, jamais Invalid Date", () => {
+    for (const seconds of [NaN, Infinity, -Infinity, 1e20]) expect(toDate({ seconds })).toBeNull();
+    expect(formatRideDate(new Date("x"))).toBe("Date à confirmer");
   });
 });

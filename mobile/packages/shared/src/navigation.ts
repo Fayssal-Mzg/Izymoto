@@ -5,10 +5,28 @@
 const ADDRESS_MAX = 300;
 
 // Adresse nettoyée (caractères de contrôle retirés, espaces réduits) ; null si vide ou trop longue.
+// Retire les demi-substituts UTF-16 isolés (encodeURIComponent lèverait une URIError).
+function stripLoneSurrogates(text: string): string {
+  let out = "";
+  for (let i = 0; i < text.length; i += 1) {
+    const code = text.charCodeAt(i);
+    if (code >= 0xd800 && code <= 0xdbff) {
+      const next = text.charCodeAt(i + 1);
+      if (next >= 0xdc00 && next <= 0xdfff) {
+        out += text[i]! + text[i + 1]!;
+        i += 1;
+      }
+    } else if (code < 0xdc00 || code > 0xdfff) {
+      out += text[i]!;
+    }
+  }
+  return out;
+}
+
 export function cleanAddress(raw: unknown): string | null {
   if (typeof raw !== "string") return null;
   // eslint-disable-next-line no-control-regex
-  const value = raw.replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim();
+  const value = stripLoneSurrogates(raw).replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim();
   return value.length > 0 && value.length <= ADDRESS_MAX ? value : null;
 }
 

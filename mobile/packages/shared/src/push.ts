@@ -5,6 +5,7 @@ import * as Notifications from "expo-notifications";
 import { Platform } from "react-native";
 import { apiPost, apiPostWithStatus } from "./apiClient";
 import { apiBaseUrlRaw } from "./config";
+import { getFirebaseAuth } from "./firebase";
 import { createVerificationTracker, isPushVerify } from "./pushVerify";
 
 // Notifications (lot M1b) : jeton Expo enregistré via /api/push/register après la connexion
@@ -83,7 +84,7 @@ export async function registerForPush(idToken: string, app: PushApp): Promise<Pu
   });
   await AsyncStorage.setItem(TOKEN_KEY, token).catch(() => undefined);
   if (status === 202) {
-    verification.expect(token);
+    verification.expect(token, getFirebaseAuth().currentUser?.uid ?? "");
     return "verification";
   }
   return "registered";
@@ -92,10 +93,15 @@ export async function registerForPush(idToken: string, app: PushApp): Promise<Pu
 // Notification `push_verify` reçue (premier plan, ou toucher depuis l'arrière-plan) : renvoie le défi
 // à /api/push/verify SEULEMENT si cette appli vient de recevoir le 202 correspondant. Sans effet sinon.
 export async function handlePushVerifyNotification(idToken: string, data: unknown): Promise<boolean> {
-  const request = verification.consume(data);
+  const request = verification.consume(data, getFirebaseAuth().currentUser?.uid ?? "");
   if (!request) return false;
   await apiPost(apiBaseUrlRaw ?? "", "/api/push/verify", idToken, request);
   return true;
+}
+
+// Oublie toute vérification attendue : changement d'utilisateur, déconnexion, suppression du compte.
+export function clearPushVerification(): void {
+  verification.clear();
 }
 
 // Jeton Expo renouvelé par le système : à réenregistrer.

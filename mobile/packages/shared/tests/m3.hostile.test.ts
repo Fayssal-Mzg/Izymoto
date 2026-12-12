@@ -1,7 +1,5 @@
-// QA du lot M3 : tests hostiles sur les fonctions pures. Les `it.fails` documentent des BUGS
-// constatés dans le code applicatif (non corrigé par la QA) : le test décrit le comportement
-// attendu et « passe » tant que le bug existe ; il devient rouge quand le bug est corrigé
-// (retirer alors `.fails`).
+// QA du lot M3 : tests hostiles sur les fonctions pures. Les cas marqués « corrigé »
+// étaient des `it.fails` (bugs constatés) : les correctifs sont dans le tour de corrections n°1.
 import { describe, expect, it } from "vitest";
 import {
   availableOptions,
@@ -63,10 +61,10 @@ describe("actions proposées : statuts inattendus", () => {
     const h = hydrateHistoryRide("id1", { phone: "+33600000000", depart: "1 rue X", name: "Jean", status: "completed", departZone: "Paris 8e" });
     expect(JSON.stringify(h)).not.toMatch(/3360|rue X|Jean/);
   });
-  it.fails("BUG : { seconds: NaN } donne une date invalide (« Invalid Date · Invalid Date » affiché)", () => {
+  it("corrigé : { seconds: NaN } donne une date invalide (« Invalid Date · Invalid Date » affiché)", () => {
     expect(toDate({ seconds: NaN })).toBeNull();
   });
-  it.fails("BUG : formatRideDate d'une date invalide ne doit pas afficher « Invalid Date »", () => {
+  it("corrigé : formatRideDate d'une date invalide ne doit pas afficher « Invalid Date »", () => {
     expect(formatRideDate(toDate({ seconds: NaN }))).not.toContain("Invalid");
   });
 });
@@ -113,7 +111,7 @@ describe("masquage local : stockage corrompu", () => {
     expect(filterHidden(l, {})).toEqual(l);
     expect(filterHidden(l, { a: 1 })).toEqual([{ id: "c" }, { id: "b" }]);
   });
-  it.fails("BUG : une offre dont l'id est « constructor » / « toString » est masquée à tort (opérateur `in` sur le prototype)", () => {
+  it("corrigé : une offre dont l'id est « constructor » / « toString » est masquée à tort (opérateur `in` sur le prototype)", () => {
     expect(filterHidden([{ id: "constructor" }, { id: "toString" }], {})).toHaveLength(2);
   });
 });
@@ -122,61 +120,64 @@ describe("push_verify : cas hostiles", () => {
   const T = 1_000_000;
   it("notification push_verify sans 202 préalable : rien à envoyer", () => {
     const t = createVerificationTracker(() => T);
-    expect(t.consume({ type: "push_verify", challenge: CH })).toBeNull();
+    expect(t.consume({ type: "push_verify", challenge: CH }, "u1")).toBeNull();
     expect(t.isWaiting()).toBe(false);
   });
   it("202 expiré : refusé et attente effacée ; limite exacte acceptée", () => {
     let now = T;
     const t = createVerificationTracker(() => now);
-    t.expect("tok");
+    t.expect("tok", "u1");
     now = T + VERIFY_WINDOW_MS; // limite incluse
-    expect(t.consume({ type: "push_verify", challenge: CH })).toEqual({ token: "tok", challenge: CH });
-    t.expect("tok");
+    expect(t.consume({ type: "push_verify", challenge: CH }, "u1")).toEqual({ token: "tok", challenge: CH });
+    t.expect("tok", "u1");
     now = T + 2 * VERIFY_WINDOW_MS + 1;
-    expect(t.consume({ type: "push_verify", challenge: CH })).toBeNull();
+    expect(t.consume({ type: "push_verify", challenge: CH }, "u1")).toBeNull();
     expect(t.isWaiting()).toBe(false);
-    expect(t.consume({ type: "push_verify", challenge: CH })).toBeNull();
+    expect(t.consume({ type: "push_verify", challenge: CH }, "u1")).toBeNull();
   });
   it("défi mal formé : 42 / 44 caractères, caractères interdits, retour ligne final, non-chaîne", () => {
     const bad = ["A".repeat(42), "A".repeat(44), `${"A".repeat(42)}\n`, `${"A".repeat(42)}=`, `${"A".repeat(41)}é`, `${"A".repeat(42)} `, "", 5, null, ["A".repeat(43)], { toString: () => CH }];
     for (const challenge of bad) expect(readChallenge({ type: "push_verify", challenge }), String(challenge)).toBeNull();
     const t = createVerificationTracker(() => T);
-    t.expect("tok");
-    for (const challenge of bad) expect(t.consume({ type: "push_verify", challenge })).toBeNull();
+    t.expect("tok", "u1");
+    for (const challenge of bad) expect(t.consume({ type: "push_verify", challenge }, "u1")).toBeNull();
     expect(t.isWaiting()).toBe(true); // un défi invalide ne consomme pas l'attente
   });
   it("plusieurs 202 : le dernier jeton et la dernière fenêtre comptent, un seul envoi", () => {
     let now = T;
     const t = createVerificationTracker(() => now);
-    t.expect("tok1");
+    t.expect("tok1", "u1");
     now += 5 * 60_000;
-    t.expect("tok2");
+    t.expect("tok2", "u1");
     now += 5 * 60_000; // 10 min après le 1er, 5 après le 2e
-    expect(t.consume({ type: "push_verify", challenge: CH })).toEqual({ token: "tok2", challenge: CH });
-    expect(t.consume({ type: "push_verify", challenge: CH2 })).toBeNull();
+    expect(t.consume({ type: "push_verify", challenge: CH }, "u1")).toEqual({ token: "tok2", challenge: CH });
+    expect(t.consume({ type: "push_verify", challenge: CH2 }, "u1")).toBeNull();
   });
   it("même défi rejoué : un seul envoi", () => {
     const t = createVerificationTracker(() => T);
-    t.expect("tok");
-    expect(t.consume({ type: "push_verify", challenge: CH })).not.toBeNull();
-    expect(t.consume({ type: "push_verify", challenge: CH })).toBeNull();
+    t.expect("tok", "u1");
+    expect(t.consume({ type: "push_verify", challenge: CH }, "u1")).not.toBeNull();
+    expect(t.consume({ type: "push_verify", challenge: CH }, "u1")).toBeNull();
   });
-  it("changement de compte entre le 202 et la notification : l'attente survit si on ne la vide pas (clear à la déconnexion obligatoire)", () => {
+  it("changement de compte entre le 202 et la notification : l'attente n'est pas héritée", () => {
     const t = createVerificationTracker(() => T);
-    t.expect("tokA"); // 202 obtenu avec le compte A
-    // Déconnexion normale : unregisterFromPush appelle clear().
-    t.clear();
-    expect(t.consume({ type: "push_verify", challenge: CH })).toBeNull();
-    // Sans clear (déconnexion forcée) : le suivi n'est pas lié au compte ; il renverrait le défi de A
-    // avec le jeton Firebase de B. Le serveur refuse (défi lié au compte), mais c'est du ressort du serveur.
-    t.expect("tokA");
-    expect(t.consume({ type: "push_verify", challenge: CH })).toEqual({ token: "tokA", challenge: CH });
+    t.expect("tokA", "uidA"); // 202 obtenu avec le compte A
+    expect(t.consume({ type: "push_verify", challenge: CH }, "uidB")).toBeNull();
+    // L'attente est effacée : même A ne peut plus s'en servir.
+    expect(t.consume({ type: "push_verify", challenge: CH }, "uidA")).toBeNull();
+    t.expect("tokA", "uidA");
+    expect(t.consume({ type: "push_verify", challenge: CH }, "")).toBeNull();
+    t.expect("tokA", "uidA");
+    t.clear(); // déconnexion
+    expect(t.consume({ type: "push_verify", challenge: CH }, "uidA")).toBeNull();
+    t.expect("tokA", "uidA");
+    expect(t.consume({ type: "push_verify", challenge: CH }, "uidA")).toEqual({ token: "tokA", challenge: CH });
   });
   it("types inconnus et données hostiles : jamais de défi", () => {
     const t = createVerificationTracker(() => T);
-    t.expect("tok");
+    t.expect("tok", "u1");
     for (const d of [null, undefined, "push_verify", 1, [], { type: ["push_verify"], challenge: CH }, { type: "PUSH_VERIFY", challenge: CH }, { type: " push_verify", challenge: CH }, { challenge: CH }, { type: { toString: () => "push_verify" }, challenge: CH }]) {
-      expect(t.consume(d)).toBeNull();
+      expect(t.consume(d, "u1")).toBeNull();
     }
     expect(t.isWaiting()).toBe(true);
   });
@@ -257,7 +258,7 @@ describe("URLs d'itinéraire : adresses hostiles", () => {
     expect(navigationTarget({ status: "in_progress", depart: "A", arrivee: "" })).toBeNull();
     expect(navigationTarget({ status: "assigned", depart: undefined as unknown as string, arrivee: "B" })).toBeNull();
   });
-  it.fails("BUG : un demi-substitut isolé (UTF-16 invalide) dans l'adresse lève URIError au lieu de renvoyer null / une URL", () => {
+  it("corrigé : un demi-substitut isolé (UTF-16 invalide) dans l'adresse lève URIError au lieu de renvoyer null / une URL", () => {
     expect(() => wazeUrl("12 rue \uD800 Paris")).not.toThrow();
     expect(() => googleMapsUrl("12 rue \uDC00 Paris")).not.toThrow();
   });
@@ -308,15 +309,15 @@ describe("garde de configuration : variantes", () => {
     }
     for (const id of ["izymoto", "IZYMOTO", " izymoto ", "izymoto\n"]) expect(proj(id), id).toHaveLength(1);
   });
-  it("staging, projets voisins et sous-domaines : acceptés (pas de faux positif)", () => {
-    for (const u of [stg, "https://izymoto-staging.vercel.app/", "https://staging.izymoto.com", "https://izymoto.com.evil.app"]) expect(prod(u), u).toEqual([]);
+  it("staging, projets voisins et domaines proches : acceptés (pas de faux positif)", () => {
+    for (const u of [stg, "https://izymoto-staging.vercel.app/", "https://izymoto.com.evil.app", "https://notizymoto.com"]) expect(prod(u), u).toEqual([]);
     for (const id of ["izymoto-staging-1dec9", "izymoto-prod", "demo-izymoto", ""]) expect(proj(id), id).toEqual([]);
   });
   it("valeurs absentes (undefined / null) : pas d'exception", () => {
     expect(() => nonProductionConfigProblems({ profile: "preview", firebaseProjectId: undefined, apiBaseUrl: undefined })).not.toThrow();
     expect(() => nonProductionConfigProblems({ profile: "preview", firebaseProjectId: null, apiBaseUrl: null } as never)).not.toThrow();
   });
-  it.fails("BUG : variantes de la production non détectées (http://, port :443, point final, chemin, requête)", () => {
+  it("corrigé : variantes de la production non détectées (http://, port :443, point final, chemin, requête)", () => {
     for (const u of ["http://izymoto.com", "https://izymoto.com:443", "https://izymoto.com.", "https://izymoto.com/api", "https://izymoto.com?x=1", "izymoto.com"]) {
       expect(prod(u), u).toHaveLength(1);
     }

@@ -1,6 +1,8 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import AsyncStorage from "@react-native-async-storage/async-storage";
 import { onAuthStateChanged, type User } from "firebase/auth";
 import {
+  clearPushVerification,
   getFirebaseAuth,
   loadDriverGate,
   resolveDriverGate,
@@ -10,6 +12,14 @@ import {
   unregisterFromPush,
   type DriverGate,
 } from "@izymoto/shared";
+import { HIDDEN_RIDES_KEY, PUSH_INTRO_KEY } from "./constants";
+
+// Données locales d'un compte (offres masquées, écran d'explication des notifications) : effacées à la
+// déconnexion et à la suppression du compte, pour qu'elles ne survivent pas sur un téléphone partagé.
+async function clearLocalUserData(uid: string | undefined): Promise<void> {
+  if (!uid) return;
+  await AsyncStorage.multiRemove([HIDDEN_RIDES_KEY + uid, PUSH_INTRO_KEY + uid]).catch(() => undefined);
+}
 
 // Session de l'appli : utilisateur Firebase + situation chauffeur (lue, jamais écrite).
 
@@ -35,9 +45,13 @@ const SessionContext = createContext<SessionContextValue | null>(null);
 export function SessionProvider({ children }: { children: ReactNode }) {
   const [session, setSession] = useState<Session>({ status: "loading" });
   const generation = useRef(0);
+  const lastUid = useRef<string | null>(null);
 
   const resolve = useCallback(async (user: User | null) => {
     const current = ++generation.current;
+    // Changement d'utilisateur (ou déconnexion) : plus aucune vérification d'appareil n'est attendue.
+    if ((user?.uid ?? null) !== lastUid.current) clearPushVerification();
+    lastUid.current = user?.uid ?? null;
     setNotificationsVisible(user !== null);
     if (!user) {
       setSession({ status: "signedOut" });
@@ -94,16 +108,22 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         return "push-failed";
       }
     }
+    const uid = user?.uid;
+    clearPushVerification();
     await signOutEverywhere();
+    await clearLocalUserData(uid);
     return "ok";
   }, []);
 
   const closeLocalSession = useCallback(async () => {
+    const uid = getFirebaseAuth().currentUser?.uid;
+    clearPushVerification();
     try {
       await signOutEverywhere();
     } catch {
       // Le compte n'existe plus côté serveur : la session locale est de toute façon invalide.
     }
+    await clearLocalUserData(uid);
   }, []);
 
   const value = useMemo(() => ({ session, refresh, signOut, closeLocalSession }), [session, refresh, signOut, closeLocalSession]);

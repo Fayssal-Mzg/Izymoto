@@ -4,6 +4,7 @@
 export type HiddenRides = Record<string, number>; // bookingId -> date du masquage (ms)
 
 export const HIDDEN_MAX_ENTRIES = 200;
+export const HIDDEN_PARSE_MAX = 500;
 const ID_RE = /^[A-Za-z0-9_-]{1,200}$/;
 
 // Lecture tolérante du stockage : tout ce qui n'est pas un objet { id: nombre } est ignoré.
@@ -12,11 +13,13 @@ export function parseHidden(raw: string | null | undefined): HiddenRides {
   try {
     const value: unknown = JSON.parse(raw);
     if (typeof value !== "object" || value === null || Array.isArray(value)) return {};
-    const out: HiddenRides = {};
+    const entries: [string, number][] = [];
     for (const [id, at] of Object.entries(value)) {
-      if (ID_RE.test(id) && typeof at === "number" && Number.isFinite(at)) out[id] = at;
+      if (ID_RE.test(id) && typeof at === "number" && Number.isFinite(at)) entries.push([id, at]);
     }
-    return out;
+    // Plafond de lecture : un stockage corrompu ou gonflé ne coûte jamais plus que les plus récentes.
+    entries.sort((a, b) => b[1] - a[1]);
+    return Object.fromEntries(entries.slice(0, HIDDEN_PARSE_MAX));
   } catch {
     return {};
   }
@@ -33,7 +36,7 @@ export function hideRide(hidden: HiddenRides, bookingId: string, now = Date.now(
 }
 
 export function filterHidden<T extends { id: string }>(rides: T[], hidden: HiddenRides): T[] {
-  return rides.filter((r) => !(r.id in hidden));
+  return rides.filter((r) => !Object.hasOwn(hidden, r.id));
 }
 
 // Purge simple : une entrée dont la course n'est plus dans le pool n'a plus d'utilité.

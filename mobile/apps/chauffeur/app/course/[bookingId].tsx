@@ -51,7 +51,7 @@ const ACTION_COPY: Record<RideAction, { title: string; message: string; confirm:
 
 function Detail({ bookingId, uid }: { bookingId: string; uid: string }) {
   const router = useRouter();
-  const { state, reload } = useRideDetail(bookingId);
+  const { state, reload } = useRideDetail(bookingId, uid);
   const hiddenRides = useHiddenRides(uid);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -153,7 +153,7 @@ function Detail({ bookingId, uid }: { bookingId: string; uid: string }) {
             <Button
               label="Masquer cette course"
               variant="secondary"
-              disabled={busy}
+              disabled={busy || !hiddenRides.loaded}
               onPress={() => {
                 hiddenRides.hide(ride.id);
                 leave("/");

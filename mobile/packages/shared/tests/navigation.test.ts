@@ -50,3 +50,14 @@ describe("destination selon l'avancement", () => {
     expect(navigationTarget({ depart: "", arrivee: "x", status: "assigned" })).toBeNull();
   });
 });
+
+describe("demi-substituts UTF-16 isolés", () => {
+  it("retirés : ni exception, ni caractère invalide ; les paires valides (emoji) restent", () => {
+    expect(cleanAddress("12 rue \uD800 Paris")).toBe("12 rue Paris");
+    expect(cleanAddress("12 rue \uDC00 Paris")).toBe("12 rue Paris");
+    expect(cleanAddress("\uD83C\uDFCD Paris")).toBe("\uD83C\uDFCD Paris");
+    expect(() => wazeUrl("x\uD800")).not.toThrow();
+    expect(wazeUrl("\uD800")).toBeNull();
+    expect(googleMapsUrl("a\uDC00b")).toContain("destination=ab");
+  });
+});

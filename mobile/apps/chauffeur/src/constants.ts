@@ -1,6 +1,9 @@
 // Clé locale : l'utilisateur a repoussé l'écran d'explication des notifications (par compte).
 export const PUSH_INTRO_KEY = "izymoto.push.intro.dismissed.";
 
+// Offres masquées sur cet appareil (par compte).
+export const HIDDEN_RIDES_KEY = "izymoto.rides.hidden.";
+
 // Réenregistrement de l'appareil au retour au premier plan : au plus une fois par intervalle.
 export const PUSH_RESYNC_MIN_GAP_MS = 30_000;
 

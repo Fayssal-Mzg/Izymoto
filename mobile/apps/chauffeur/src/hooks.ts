@@ -4,6 +4,7 @@ import type { Unsubscribe } from "firebase/firestore";
 import {
   filterHidden,
   hideRide,
+  isMyActiveRide,
   listenErrorMessage,
   mergeDriverRides,
   parseHidden,
@@ -19,8 +20,8 @@ import {
   type PoolRide,
   type RideLookup,
 } from "@izymoto/shared";
+import { HIDDEN_RIDES_KEY } from "./constants";
 
-const HIDDEN_KEY = "izymoto.rides.hidden.";
 
 export interface ListState<T> {
   items: T[];
@@ -65,7 +66,7 @@ export function usePool(enabled: boolean) {
 export function useHiddenRides(uid: string) {
   const [hidden, setHidden] = useState<HiddenRides>({});
   const [loaded, setLoaded] = useState(false);
-  const key = HIDDEN_KEY + uid;
+  const key = HIDDEN_RIDES_KEY + uid;
 
   useEffect(() => {
     let cancelled = false;
@@ -89,7 +90,10 @@ export function useHiddenRides(uid: string) {
     [key]
   );
 
-  const hide = useCallback((bookingId: string) => save(hideRide(hidden, bookingId)), [hidden, save]);
+  // Sans lecture préalable du stockage, masquer écraserait les masquages déjà enregistrés : ignoré.
+  const hide = useCallback((bookingId: string) => {
+    if (loaded) save(hideRide(hidden, bookingId));
+  }, [hidden, loaded, save]);
 
   // À appeler avec la liste complète du pool (jamais pendant un chargement ni après une erreur).
   const purge = useCallback(
@@ -149,7 +153,7 @@ export type DetailState = { status: "loading" } | ({ status: "ready" } & RideLoo
 // Détail d'une course : `bookings/{id}` si elle est à moi et en cours, sinon `ridePool/{id}`, sinon
 // « plus disponible ». `reload` relance les deux lectures (après une action : les droits de lecture
 // changent, et Firestore ferme une écoute refusée).
-export function useRideDetail(bookingId: string) {
+export function useRideDetail(bookingId: string, uid: string) {
   const [booking, setBooking] = useState<{ done: boolean; ride: ActiveRide | null }>({ done: false, ride: null });
   const [pool, setPool] = useState<{ done: boolean; ride: PoolRide | null; denied: boolean }>({ done: false, ride: null, denied: false });
   const [version, setVersion] = useState(0);
@@ -159,7 +163,8 @@ export function useRideDetail(bookingId: string) {
     setPool({ done: false, ride: null, denied: false });
     const stopBooking = subscribeBooking(
       bookingId,
-      (ride) => setBooking({ done: true, ride }),
+      // Seule ma course en cours (driverId = moi, assigned / in_progress) ouvre le mode « course en cours ».
+      (ride) => setBooking({ done: true, ride: isMyActiveRide(ride, uid) ? ride : null }),
       // Course d'un autre ou terminée : pas lisible dans `bookings`, c'est normal.
       () => setBooking({ done: true, ride: null })
     );
@@ -172,7 +177,7 @@ export function useRideDetail(bookingId: string) {
       stopBooking();
       stopPool();
     };
-  }, [bookingId, version]);
+  }, [bookingId, uid, version]);
 
   const reload = useCallback(() => setVersion((v) => v + 1), []);
 

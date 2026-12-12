@@ -36,40 +36,40 @@ describe("vérification d'appareil (202)", () => {
   it("sans 202 reçu : aucun envoi, même avec un défi valide", () => {
     const tracker = createVerificationTracker();
     expect(tracker.isWaiting()).toBe(false);
-    expect(tracker.consume(data())).toBeNull();
+    expect(tracker.consume(data(), "u1")).toBeNull();
   });
 
   it("après un 202 : défi renvoyé avec le jeton de l'appareil, une seule fois", () => {
     const tracker = createVerificationTracker();
-    tracker.expect(TOKEN);
+    tracker.expect(TOKEN, "u1");
     expect(tracker.isWaiting()).toBe(true);
-    expect(tracker.consume(data())).toEqual({ token: TOKEN, challenge: CHALLENGE });
-    expect(tracker.consume(data())).toBeNull(); // usage unique
+    expect(tracker.consume(data(), "u1")).toEqual({ token: TOKEN, challenge: CHALLENGE });
+    expect(tracker.consume(data(), "u1")).toBeNull(); // usage unique
     expect(tracker.isWaiting()).toBe(false);
   });
 
   it("défi invalide ou autre type : l'attente est conservée", () => {
     const tracker = createVerificationTracker();
-    tracker.expect(TOKEN);
-    expect(tracker.consume(data("court"))).toBeNull();
-    expect(tracker.consume({ type: "ride_available", bookingId: "abc" })).toBeNull();
+    tracker.expect(TOKEN, "u1");
+    expect(tracker.consume(data("court"), "u1")).toBeNull();
+    expect(tracker.consume({ type: "ride_available", bookingId: "abc" }, "u1")).toBeNull();
     expect(tracker.isWaiting()).toBe(true);
   });
 
   it("202 trop ancien : ignoré", () => {
     let now = 1_000_000;
     const tracker = createVerificationTracker(() => now);
-    tracker.expect(TOKEN);
+    tracker.expect(TOKEN, "u1");
     now += VERIFY_WINDOW_MS + 1;
     expect(tracker.isWaiting()).toBe(false);
-    expect(tracker.consume(data())).toBeNull();
+    expect(tracker.consume(data(), "u1")).toBeNull();
   });
 
   it("déconnexion : l'attente est effacée", () => {
     const tracker = createVerificationTracker();
-    tracker.expect(TOKEN);
+    tracker.expect(TOKEN, "u1");
     tracker.clear();
-    expect(tracker.consume(data())).toBeNull();
+    expect(tracker.consume(data(), "u1")).toBeNull();
   });
 });
 

@@ -3,6 +3,7 @@ import { AppState } from "react-native";
 import { Stack, useRouter } from "expo-router";
 import * as Notifications from "expo-notifications";
 import Constants from "expo-constants";
+import * as Updates from "expo-updates";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import {
   apiBaseUrlRaw,
@@ -176,6 +177,8 @@ export default function RootLayout() {
   const buildProfile = (Constants.expoConfig?.extra as { buildProfile?: string | null } | undefined)?.buildProfile ?? undefined;
   const forbidden = nonProductionConfigProblems({
     profile: buildProfile,
+    // Canal figé dans la compilation native : un binaire preview / development ne peut pas se faire passer pour la production.
+    channel: Updates.channel,
     firebaseProjectId: firebaseConfig.projectId,
     apiBaseUrl: apiBaseUrlRaw,
   });

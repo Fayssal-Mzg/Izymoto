@@ -28,22 +28,27 @@ export function readChallenge(data: unknown): string | null {
 
 // Suivi des vérifications attendues : un jeton à la fois (celui de cet appareil).
 export function createVerificationTracker(now: () => number = Date.now) {
-  let pending: { token: string; at: number } | null = null;
+  let pending: { token: string; uid: string; at: number } | null = null;
   return {
-    // L'appli vient de recevoir un 202 pour ce jeton.
-    expect(token: string): void {
-      pending = { token, at: now() };
+    // L'appli vient de recevoir un 202 pour ce jeton, avec le compte `uid`.
+    expect(token: string, uid: string): void {
+      pending = { token, uid, at: now() };
     },
     // Une vérification récente est-elle attendue ?
     isWaiting(): boolean {
       return pending !== null && now() - pending.at <= VERIFY_WINDOW_MS;
     },
     // Notification reçue : renvoie { token, challenge } à envoyer à /api/push/verify, ou null.
-    // L'attente est consommée : un même 202 ne sert qu'une fois.
-    consume(data: unknown): { token: string; challenge: string } | null {
+    // L'attente est liée au compte qui a reçu le 202 : un autre compte (`uid` courant) n'en hérite pas.
+    // Elle est consommée : un même 202 ne sert qu'une fois.
+    consume(data: unknown, uid: string): { token: string; challenge: string } | null {
       const challenge = readChallenge(data);
       const current = pending;
       if (!challenge || !current) return null;
+      if (!uid || current.uid !== uid) {
+        pending = null;
+        return null;
+      }
       if (now() - current.at > VERIFY_WINDOW_MS) {
         pending = null;
         return null;

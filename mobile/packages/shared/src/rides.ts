@@ -23,6 +23,7 @@ export interface ActiveRide {
   id: string;
   reservationId: string;
   status: string;
+  driverId: string;
   depart: string;
   arrivee: string;
   name: string;
@@ -68,7 +69,10 @@ export function toDate(value: unknown): Date | null {
       const d = (toDateFn as () => unknown).call(value);
       return d instanceof Date && !Number.isNaN(d.getTime()) ? d : null;
     }
-    if (typeof value.seconds === "number") return new Date(value.seconds * 1000);
+    if (typeof value.seconds === "number" && Number.isFinite(value.seconds)) {
+      const d = new Date(value.seconds * 1000);
+      return Number.isNaN(d.getTime()) ? null : d;
+    }
   }
   return null;
 }
@@ -97,6 +101,7 @@ export function hydrateActiveRide(id: string, data: unknown): ActiveRide {
     id,
     reservationId: str(d.reservationId, id.slice(0, 8)),
     status: str(d.status),
+    driverId: str(d.driverId),
     depart: str(d.depart),
     arrivee: str(d.arrivee),
     name: str(d.name),
@@ -125,6 +130,12 @@ export function hydrateHistoryRide(id: string, data: unknown): HistoryRide {
     reservationDate: toDate(d.reservationDate),
     createdAt: toDate(d.createdAt),
   };
+}
+
+// Une réservation n'est « ma course en cours » que si elle m'est attribuée et en cours : sinon elle est
+// traitée comme non disponible (jamais d'actions ni d'adresse affichées pour une autre course).
+export function isMyActiveRide(ride: ActiveRide | null, uid: string): ride is ActiveRide {
+  return ride !== null && uid !== "" && ride.driverId === uid && (ride.status === "assigned" || ride.status === "in_progress");
 }
 
 // Même fusion que `subscribeDriverRides` du site : les courses en cours viennent de `bookings`,
@@ -246,7 +257,7 @@ export function formatDuration(minutes: number | null): string {
 
 // « 14 déc. 2026 · 09:30 », heure de Paris.
 export function formatRideDate(date: Date | null): string {
-  if (!date) return "Date à confirmer";
+  if (!date || Number.isNaN(date.getTime())) return "Date à confirmer";
   try {
     const day = date.toLocaleDateString("fr-FR", { day: "2-digit", month: "short", year: "numeric", timeZone: "Europe/Paris" });
     const time = date.toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit", timeZone: "Europe/Paris" });
