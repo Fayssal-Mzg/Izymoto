@@ -134,6 +134,18 @@ describe("état de la course", () => {
     expect((await (await call(c.token, { bookingId: "b2" })).json()).code).toBe("NO_POSITION");
     expect(googleCalls).toHaveLength(0);
   });
+  it("fenêtre de partage fermée (trackingOpensAt dans 2 h) -> 409 TRACKING_NOT_OPEN, aucun appel Google ; ouverte ou in_progress -> 200", async () => {
+    const c = await mkUser("c");
+    await seedRide("closed", c.uid, { trackingOpensAt: Timestamp.fromMillis(Date.now() + 2 * 3600_000) });
+    const res = await call(c.token, { bookingId: "closed" });
+    expect(res.status).toBe(409);
+    expect((await res.json()).code).toBe("TRACKING_NOT_OPEN");
+    expect(googleCalls).toHaveLength(0);
+    await seedRide("open", c.uid, { trackingOpensAt: Timestamp.fromMillis(Date.now() - 60_000) });
+    expect((await call(c.token, { bookingId: "open" })).status).toBe(200);
+    await seedRide("rolling", c.uid, { status: "in_progress", trackingOpensAt: Timestamp.fromMillis(Date.now() + 2 * 3600_000) });
+    expect((await call(c.token, { bookingId: "rolling" })).status).toBe(200);
+  });
   it("position de plus de 2 min -> 409 NO_POSITION, aucun appel Google ; témoin : 1 min -> 200", async () => {
     const c = await mkUser("c");
     await seedRide("old", c.uid, {}, { ts: Timestamp.fromMillis(Date.now() - 121_000) });

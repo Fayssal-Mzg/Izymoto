@@ -209,9 +209,8 @@ service cloud.firestore {
     //          serveur, une écriture toutes les 2 s au plus (course et chauffeur
     //          revérifiés par get() à chaque écriture).
     //          Fenêtre : pas de partage plus de 60 min avant le départ (TRACKING_LEAD_MINUTES),
-    //          sauf course déjà démarrée. Imposée quand `reservationDate` est un Timestamp
-    //          (courses carte) ; les dates en texte ISO (courses portefeuille) ne sont pas
-    //          évaluables par les règles.
+    //          sauf course déjà démarrée. Imposée via `bookings.trackingOpensAt`, posé par le
+    //          serveur à l'acceptation (fonctionne pour une date Timestamp comme en texte ISO).
     // read   : le client de la course PENDANT le suivi, et seulement la position du chauffeur
     //          ACTUELLEMENT assigné ; ou l'admin. Jamais le chauffeur (il ne relit pas sa
     //          position), jamais en liste.
@@ -227,10 +226,16 @@ service cloud.firestore {
           && rideBooking().get('status', '') in ['assigned', 'in_progress'];
       }
       // Fenêtre de partage : 60 min avant le départ (course démarrée : toujours ouverte).
+      // `trackingOpensAt` (départ − 60 min) est écrit par le SERVEUR à l'acceptation, quel que
+      // soit le format de la date de la course. Courses assignées avant ce champ : repli sur
+      // `reservationDate` s'il s'agit d'un Timestamp, sinon ouvert.
       function leadOk() {
         return rideBooking().get('status', '') == 'in_progress'
-          || !(rideBooking().get('reservationDate', null) is timestamp)
-          || request.time >= rideBooking().reservationDate - duration.value(60, 'm');
+          || (rideBooking().get('trackingOpensAt', null) is timestamp
+              && request.time >= rideBooking().trackingOpensAt)
+          || (!(rideBooking().get('trackingOpensAt', null) is timestamp)
+              && (!(rideBooking().get('reservationDate', null) is timestamp)
+                  || request.time >= rideBooking().reservationDate - duration.value(60, 'm')));
       }
       function optNum(k, lo, hi) {
         return request.resource.data.get(k, null) == null

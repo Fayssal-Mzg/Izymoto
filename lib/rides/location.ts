@@ -1,5 +1,6 @@
 import { FieldValue, Timestamp, type DocumentData, type Transaction } from "firebase-admin/firestore";
 import { getAdminFirestore } from "@/lib/firebase/admin-server";
+import { parseReservationDate } from "@/lib/pricing/time";
 
 // Position du chauffeur pendant la course (lot M3b, D-023).
 // `rideLocations/{bookingId}` est écrite par l'appli du chauffeur assigné (règles
@@ -16,7 +17,32 @@ export const TRACKED_STATUSES = new Set(["assigned", "in_progress"]);
 export const STALE_LOCATION_MS = 60 * 60 * 1000;
 
 // Champs de la course qui servent au suivi : supprimés avec la position.
-export const TRACKING_BOOKING_FIELDS = ["trackingRoute", "trackingRouteLock"] as const;
+export const TRACKING_BOOKING_FIELDS = ["trackingRoute", "trackingRouteLock", "trackingOpensAt"] as const;
+
+// Le partage de position s'ouvre 60 min avant le départ d'une course réservée à l'avance.
+export const TRACKING_LEAD_MINUTES = 60;
+
+// `trackingOpensAt` = départ − 60 min, écrit par le SERVEUR dans la transaction d'acceptation,
+// quel que soit le format de `reservationDate` (Timestamp, Date, ISO ou heure murale de Paris).
+// Date absente ou illisible : ouvert tout de suite (`fallback`, à journaliser).
+// Si l'admin modifie ensuite la date d'une course déjà assignée (hors de ce chemin), la valeur
+// reste celle de l'acceptation : acceptable.
+export function trackingOpensAtFor(reservationDate: unknown, nowMs: number = Date.now()): { opensAt: Timestamp; fallback: boolean } {
+  const departure =
+    reservationDate instanceof Timestamp ? reservationDate.toDate() : parseReservationDate(reservationDate);
+  if (!departure || Number.isNaN(departure.getTime())) return { opensAt: Timestamp.fromMillis(nowMs), fallback: true };
+  return { opensAt: Timestamp.fromMillis(departure.getTime() - TRACKING_LEAD_MINUTES * 60_000), fallback: false };
+}
+
+// Fenêtre de partage ouverte ? Même logique que la règle Firestore `leadOk()` :
+// course démarrée -> oui ; `trackingOpensAt` -> comparaison ; sinon (courses assignées avant
+// ce lot) ancienne logique sur `reservationDate` Timestamp, sinon ouvert.
+export function isTrackingWindowOpen(b: DocumentData, nowMs: number = Date.now()): boolean {
+  if (b.status === "in_progress") return true;
+  if (b.trackingOpensAt instanceof Timestamp) return nowMs >= b.trackingOpensAt.toMillis();
+  if (b.reservationDate instanceof Timestamp) return nowMs >= b.reservationDate.toMillis() - TRACKING_LEAD_MINUTES * 60_000;
+  return true;
+}
 
 export function isTrackedBooking(b: DocumentData | undefined): boolean {
   return !!b && typeof b.status === "string" && TRACKED_STATUSES.has(b.status) && typeof b.driverId === "string" && b.driverId !== "";
@@ -27,9 +53,18 @@ export function isTrackedBooking(b: DocumentData | undefined): boolean {
 // - `trackingRouteLock` (plafond de calculs, valable pour TOUTE la course) : conservé tant que
 //   la course peut encore être suivie (y compris repassée en attente d'un chauffeur) ;
 //   effacé quand elle est terminée, annulée ou supprimée.
-export function trackingFieldsToClear(after: DocumentData, driverChanged: boolean): Record<string, FieldValue> | null {
+// - `trackingOpensAt` (fenêtre de partage, posée à l'acceptation) : effacé quand la course n'est
+//   plus suivie, ou quand le chauffeur change SANS que la valeur ait été réécrite (valeur héritée).
+export function trackingFieldsToClear(
+  after: DocumentData,
+  driverChanged: boolean,
+  before?: DocumentData
+): Record<string, FieldValue> | null {
   const out: Record<string, FieldValue> = {};
   if (after.trackingRoute !== undefined && (!isTrackedBooking(after) || driverChanged)) out.trackingRoute = FieldValue.delete();
+  const opens = after.trackingOpensAt;
+  const inherited = opens instanceof Timestamp && before?.trackingOpensAt instanceof Timestamp && opens.isEqual(before.trackingOpensAt);
+  if (opens !== undefined && (!isTrackedBooking(after) || (driverChanged && inherited))) out.trackingOpensAt = FieldValue.delete();
   const reusable = isTrackedBooking(after) || after.status === "awaiting_driver";
   if (after.trackingRouteLock !== undefined && !reusable) out.trackingRouteLock = FieldValue.delete();
   return Object.keys(out).length > 0 ? out : null;
@@ -51,7 +86,7 @@ export function syncRideTrackingInTx(
     before !== undefined && after !== undefined && (before.driverId ?? null) !== (after.driverId ?? null);
   if (isTrackedBooking(after) && !driverChanged) return;
   tx.delete(db.collection(RIDE_LOCATIONS).doc(bookingId));
-  const clear = after ? trackingFieldsToClear(after, driverChanged) : null;
+  const clear = after ? trackingFieldsToClear(after, driverChanged, before) : null;
   if (clear) tx.update(db.collection("bookings").doc(bookingId), clear);
 }
 

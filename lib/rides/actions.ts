@@ -1,7 +1,7 @@
 import { FieldValue, Timestamp, type DocumentData } from "firebase-admin/firestore";
 import { getAdminFirestore } from "@/lib/firebase/admin-server";
 import { COMMISSION_RATE, phoneKey, sharesFor, syncDriverHistoryInTx, syncRidePoolInTx } from "@/lib/rides/pool";
-import { syncRideTrackingInTx } from "@/lib/rides/location";
+import { syncRideTrackingInTx, trackingOpensAtFor } from "@/lib/rides/location";
 import { notifyRideAvailable, notifyRideStatus } from "@/lib/push/events";
 
 // Actions du chauffeur sur une course (lot 2.1) : exécutées par le serveur, en
@@ -56,6 +56,7 @@ export async function runRideAction(
     }
     const now = Timestamp.now();
     let changes: DocumentData;
+    let opensAtFallback = false;
 
     if (action === "accept") {
       if (driver.availability !== "online") {
@@ -72,9 +73,15 @@ export async function runRideAction(
       if (ride.userId === driverUid || (ridePhone !== null && ridePhone === phoneKey(driver.phone))) {
         fail(403, "OWN_RIDE", "Vous ne pouvez pas accepter votre propre course.");
       }
+      // Fenêtre de partage de position (lot M3b) : départ − 60 min, calculée ici par le serveur
+      // quel que soit le format de `reservationDate`. Une date admin modifiée ensuite hors de ce
+      // chemin ne la met pas à jour : acceptable.
+      const opens = trackingOpensAtFor(ride.reservationDate, now.toMillis());
+      opensAtFallback = opens.fallback;
       changes = {
         driverId: driverUid,
         driverAcceptedAt: now,
+        trackingOpensAt: opens.opensAt,
         status: "assigned",
         commissionRate: COMMISSION_RATE,
         ...sharesFor(ride.prix),
@@ -125,6 +132,8 @@ export async function runRideAction(
       action: `ride.${action}`,
       bookingId: id,
       ...(action === "release" ? { details: { reason: String(reason).trim().slice(0, 500) } } : {}),
+      // Date de départ absente ou illisible : partage ouvert tout de suite, journalisé.
+      ...(action === "accept" && opensAtFallback ? { details: { trackingOpensAtFallback: true } } : {}),
     });
     committed = { ride: finalRide, at: now };
     return { status: finalRide.status as string };

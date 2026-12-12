@@ -242,8 +242,52 @@ describe("rideLocations — fenêtre de 60 minutes avant le départ", () => {
     await assertSucceeds(locRef(as.client(), "bkSoon").get());
     await assertSucceeds(locRef(as.admin(), "bkLate").get());
   });
-  it("date en texte ISO (courses portefeuille) : non évaluable, fenêtre non imposée par les règles", async () => {
+  it("course assignée avant `trackingOpensAt`, date en texte ISO : repli ouvert (comportement historique)", async () => {
     await seedRide("bkIso", new Date(Date.now() + 3 * 3600_000).toISOString());
     await assertSucceeds(locRef(as.driver(), "bkIso").set(fix()));
+  });
+});
+
+// `trackingOpensAt` : posé par le serveur à l'acceptation, quel que soit le format de reservationDate.
+describe("rideLocations — fenêtre via trackingOpensAt (date en texte ISO)", () => {
+  const inMs = (ms: number) => new Date(Date.now() + ms);
+  async function seedRide(id: string, opensAt: unknown, status = "assigned", reservationDate: unknown = inMs(5 * 3600_000).toISOString()) {
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await ctx.firestore().collection("bookings").doc(id).set({
+        userId: UID.client, driverId: UID.driver, status, depart: "Paris", arrivee: "Orly", prix: 80, createdAt: now,
+        reservationDate, ...(opensAt === undefined ? {} : { trackingOpensAt: opensAt }),
+      });
+    });
+  }
+  it("ISO dans 3 h (ouverture dans 2 h) : écriture et lecture refusées ; dans 30 min (ouverte) : acceptées", async () => {
+    await seedRide("bkLate", inMs(2 * 3600_000));
+    await seedRide("bkSoon", inMs(-30 * 60_000));
+    await seedLocation("bkLate", 10_000);
+    await seedLocation("bkSoon", 10_000);
+    await assertFails(locRef(as.driver(), "bkLate").set(fix()));
+    await assertFails(locRef(as.client(), "bkLate").get());
+    await assertSucceeds(locRef(as.driver(), "bkSoon").set(fix()));
+    await assertSucceeds(locRef(as.client(), "bkSoon").get());
+    await assertSucceeds(locRef(as.admin(), "bkLate").get());
+  });
+  it("in_progress : toujours ouvert, même avec une ouverture dans le futur", async () => {
+    await seedRide("bkRolling", inMs(48 * 3600_000), "in_progress");
+    await assertSucceeds(locRef(as.driver(), "bkRolling").set(fix()));
+  });
+  it("trackingOpensAt prime sur reservationDate (Timestamp lointain mais ouverture passée -> ouvert)", async () => {
+    await seedRide("bkPrime", inMs(-60_000), "assigned", inMs(5 * 3600_000));
+    await assertSucceeds(locRef(as.driver(), "bkPrime").set(fix()));
+  });
+  it("trackingOpensAt absent et reservationDate absente ou nulle : ouvert", async () => {
+    await seedRide("bkNoDate", undefined, "assigned", null);
+    await assertSucceeds(locRef(as.driver(), "bkNoDate").set(fix()));
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await ctx.firestore().collection("bookings").doc("bkNoField").set({ userId: UID.client, driverId: UID.driver, status: "assigned", prix: 80, createdAt: now });
+    });
+    await assertSucceeds(locRef(as.driver(), "bkNoField").set(fix()));
+  });
+  it("trackingOpensAt d'un mauvais type (texte) : traité comme absent, repli ouvert, jamais d'erreur", async () => {
+    await seedRide("bkBad", "demain", "assigned", null);
+    await assertSucceeds(locRef(as.driver(), "bkBad").set(fix()));
   });
 });

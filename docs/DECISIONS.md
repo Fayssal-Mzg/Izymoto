@@ -220,6 +220,7 @@ Expo / React Native (TypeScript) ; appli **Chauffeur d'abord**, Client ensuite ;
 - Librairies autorisées : `expo-location`, `expo-task-manager`, `expo-image-picker`, `expo-image-manipulator`, `expo-document-picker`. Aucune autre sans accord.
 - Tests sur **staging** uniquement ; le compte de test de production n'est jamais mis en ligne.
 - M3b : écriture directe de `rideLocations/{bookingId}` par l'appli du chauffeur assigné (seul écart à D-020, règles strictes) ; partage maintenu si le chauffeur passe hors service pendant une course ; webhook Stripe non modifié (purge quotidienne).
+- M3b : fenêtre de partage imposée par le serveur et les règles via `trackingOpensAt` (60 min avant le départ, écrit à l'acceptation).
 - **Mode autonome** (2026-12-12) : branches de lot empilées sur une branche d'intégration locale (`integration/M3-base` = main + #11 + #13 + #14), commits locaux autorisés, règles Firestore/Storage modifiables sur ces branches sous condition (relecture `securite-reviewer`, tests émulateur verts, signalement dans le rapport) ; ni push, ni déploiement, ni fusion. Journal : `docs/rapports/journal-autonome.md`.
 
 ---

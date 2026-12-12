@@ -117,6 +117,80 @@ describe("effacement dans la transaction de changement de statut", () => {
     expect((await bk("b1")).trackingRouteLock).toBeUndefined();
   });
 
+  describe("accepter écrit trackingOpensAt (départ − 60 min), quel que soit le format de la date", () => {
+    const seedWaiting = (id: string, reservationDate: unknown) =>
+      db().collection("bookings").doc(id).set({
+        userId: "passager-1", status: "awaiting_driver", paymentStatus: "authorized", prix: 80, reservationId: `CMD-${id}`,
+        depart: "10 Rue de Rivoli, 75001 Paris", arrivee: "Orly", createdAt: Timestamp.now(),
+        ...(reservationDate === undefined ? {} : { reservationDate }),
+      });
+    const DEPART = Date.now() + 5 * 3600_000;
+    const expectOpens = async (id: string, ms: number) => {
+      const t = (await bk(id)).trackingOpensAt as Timestamp;
+      expect(t).toBeInstanceOf(Timestamp);
+      expect(Math.abs(t.toMillis() - ms)).toBeLessThan(1000);
+    };
+
+    it("date Timestamp", async () => {
+      const d = await mkDriver("ts");
+      await seedWaiting("b1", Timestamp.fromMillis(DEPART));
+      expect((await ride("accept", d.token, { bookingId: "b1" })).status).toBe(200);
+      await expectOpens("b1", DEPART - 3600_000);
+    });
+    it("date en texte ISO (courses portefeuille et hybride)", async () => {
+      const d = await mkDriver("iso");
+      await seedWaiting("b1", new Date(DEPART).toISOString());
+      expect((await ride("accept", d.token, { bookingId: "b1" })).status).toBe(200);
+      await expectOpens("b1", DEPART - 3600_000);
+    });
+    it("date absente, illisible ou nulle : ouvert tout de suite, journalisé", async () => {
+      for (const [id, value] of [["b1", undefined], ["b2", "bientôt"], ["b3", null]] as const) {
+        const d = await mkDriver(`nd-${id}`);
+        await seedWaiting(id, value);
+        const before = Date.now();
+        expect((await ride("accept", d.token, { bookingId: id })).status).toBe(200);
+        const t = ((await bk(id)).trackingOpensAt as Timestamp).toMillis();
+        expect(t).toBeGreaterThanOrEqual(before - 1000);
+        expect(t).toBeLessThanOrEqual(Date.now() + 1000);
+        const logs = await db().collection("auditLogs").where("bookingId", "==", id).where("action", "==", "ride.accept").get();
+        expect(logs.docs[0].data().details).toEqual({ trackingOpensAtFallback: true });
+      }
+    });
+    it("libérer efface trackingOpensAt (la course repasse en attente de chauffeur) ; la réacceptation le recalcule", async () => {
+      const d = await mkDriver("rel");
+      const d2 = await mkDriver("rel2");
+      await seedWaiting("b1", new Date(DEPART).toISOString());
+      await ride("accept", d.token, { bookingId: "b1" });
+      expect((await bk("b1")).trackingOpensAt).toBeTruthy();
+      expect((await ride("release", d.token, { bookingId: "b1", reason: "Panne" })).status).toBe(200);
+      const released = await bk("b1");
+      expect(released.status).toBe("awaiting_driver");
+      expect(released.driverId).toBeNull();
+      expect(released.trackingOpensAt).toBeUndefined();
+      expect((await ride("accept", d2.token, { bookingId: "b1" })).status).toBe(200);
+      await expectOpens("b1", DEPART - 3600_000);
+    });
+    it("terminer l'efface ; démarrer le conserve", async () => {
+      const d = await mkDriver("fin");
+      await seedWaiting("b1", new Date(DEPART).toISOString());
+      await ride("accept", d.token, { bookingId: "b1" });
+      await ride("start", d.token, { bookingId: "b1" });
+      expect((await bk("b1")).trackingOpensAt).toBeTruthy();
+      await ride("complete", d.token, { bookingId: "b1" });
+      expect((await bk("b1")).trackingOpensAt).toBeUndefined();
+    });
+    it("trackingOpensAt n'est pas conservé à la pseudonymisation du compte client", async () => {
+      const u = await createAuthUser(uniqueEmail("pseudo"));
+      await seedUserDoc(u.uid, { email: u.email, isAdmin: false });
+      await db().collection("bookings").doc("b1").set({
+        userId: u.uid, status: "completed", paymentStatus: "captured", prix: 80, depart: "10 Rue de Rivoli, 75001 Paris",
+        arrivee: "Orly, 94390", trackingOpensAt: Timestamp.now(),
+      });
+      expect((await deleteSelf(jsonRequest("/api/account/delete", { token: u.idToken }))).status).toBe(200);
+      expect((await bk("b1")).trackingOpensAt).toBeUndefined();
+    });
+  });
+
   it("accepter (nouveau chauffeur) : aucune position héritée", async () => {
     const d = await mkDriver("acc");
     await db().collection("bookings").doc("b1").set({

@@ -1,6 +1,6 @@
 import { Timestamp, type DocumentData } from "firebase-admin/firestore";
 import { getAdminFirestore } from "@/lib/firebase/admin-server";
-import { isTrackedBooking, RIDE_LOCATIONS } from "@/lib/rides/location";
+import { isTrackedBooking, isTrackingWindowOpen, RIDE_LOCATIONS } from "@/lib/rides/location";
 import { decodePolyline, distanceToPolyline, OFF_ROUTE_M } from "@/lib/rides/tracking";
 
 // Itinéraire du suivi de course (lot M3b). Calculé par le SERVEUR (clé Google Routes
@@ -139,6 +139,9 @@ export async function getOrComputeTrackingRoute(
     const isAdmin = callerSnap.data()?.isAdmin === true;
     if (b.userId !== callerUid && !isAdmin) return fail(403, "NOT_YOUR_RIDE", "Cette course n'est pas la vôtre.");
     if (!isTrackedBooking(b)) return fail(409, "NOT_TRACKED", "Cette course n'est pas en cours de suivi.");
+    if (!isTrackingWindowOpen(b)) {
+      return fail(409, "TRACKING_NOT_OPEN", "Le suivi s'ouvrira environ une heure avant le départ.");
+    }
     const loc = locSnap.data();
     const locAgeMs = loc?.ts instanceof Timestamp ? Date.now() - loc.ts.toMillis() : Infinity;
     if (
