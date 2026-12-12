@@ -13,6 +13,7 @@ import {
   type DriverGate,
 } from "@izymoto/shared";
 import { HIDDEN_RIDES_KEY, PUSH_INTRO_KEY } from "./constants";
+import { stopRideLocation } from "./location/task";
 
 // Données locales d'un compte (offres masquées, écran d'explication des notifications) : effacées à la
 // déconnexion et à la suppression du compte, pour qu'elles ne survivent pas sur un téléphone partagé.
@@ -110,6 +111,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     }
     const uid = user?.uid;
     clearPushVerification();
+    // Plus aucune position n'est partagée une fois déconnecté : arrêt AVANT la fin de la session.
+    await stopRideLocation();
     await signOutEverywhere();
     await clearLocalUserData(uid);
     return "ok";
@@ -118,6 +121,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const closeLocalSession = useCallback(async () => {
     const uid = getFirebaseAuth().currentUser?.uid;
     clearPushVerification();
+    await stopRideLocation();
     try {
       await signOutEverywhere();
     } catch {

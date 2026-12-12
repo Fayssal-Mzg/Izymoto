@@ -16,6 +16,7 @@ import {
   type HistoryRide,
   type PoolRide,
 } from "./rides";
+import { hydrateTrackedBooking, type TrackedBooking } from "./location";
 
 // Écoutes temps réel (lot M3), en LECTURE SEULE ; les règles Firestore décident de ce qui est
 // lisible. Chaque fonction renvoie la fonction d'arrêt de l'écoute. Les erreurs sont transmises
@@ -63,6 +64,21 @@ export function subscribeActiveRides(uid: string, onData: (rides: ActiveRide[]) 
       orderBy("createdAt", "desc")
     ),
     (snap) => onData(snap.docs.map((d) => hydrateActiveRide(d.id, d.data()))),
+    onError
+  );
+}
+
+// Courses à suivre pour le partage de position (lot M3b) : même requête que `subscribeActiveRides`, mais
+// seuls statut, chauffeur, `trackingOpensAt` et `reservationDate` sont lus. LECTURE SEULE.
+export function subscribeTrackedBookings(uid: string, onData: (rides: TrackedBooking[]) => void, onError: (e: unknown) => void): Unsubscribe {
+  return onSnapshot(
+    query(
+      collection(getFirebaseDb(), "bookings"),
+      where("driverId", "==", uid),
+      where("status", "in", ["assigned", "in_progress"]),
+      orderBy("createdAt", "desc")
+    ),
+    (snap) => onData(snap.docs.map((d) => hydrateTrackedBooking(d.id, d.data()))),
     onError
   );
 }

@@ -16,3 +16,4 @@ export * from "./liveData";
 export * from "./navigation";
 export * from "./pushVerify";
 export * from "./rides";
+export * from "./location";

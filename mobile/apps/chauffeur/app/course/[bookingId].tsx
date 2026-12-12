@@ -24,6 +24,7 @@ import {
 } from "@izymoto/shared";
 import { useHiddenRides, useRideDetail } from "../../src/hooks";
 import { useSession } from "../../src/session";
+import { LocationBanner } from "../../src/location/LocationBanner";
 import { Body, Button, Card, Chip, ErrorText, Field, Heading, Loading, Screen, Title } from "../../src/ui";
 
 // Détail d'une course. Le `bookingId` vient d'un lien, d'une notification ou de la liste : il est
@@ -172,6 +173,7 @@ function Detail({ bookingId, uid }: { bookingId: string; uid: string }) {
   return (
     <Screen>
       <Title>Course</Title>
+      <LocationBanner />
       <Card>
         <Chip label={rideStatusLabel(ride.status)} tone={ride.status === "in_progress" ? "success" : "warning"} />
         <Body muted>Départ</Body>

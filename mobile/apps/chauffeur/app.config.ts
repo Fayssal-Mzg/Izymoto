@@ -93,6 +93,13 @@ export default ({ config }: ConfigContext): ExpoConfig => {
             NSPrivacyCollectedDataTypeTracking: false,
             NSPrivacyCollectedDataTypePurposes: ["NSPrivacyCollectedDataTypePurposeAppFunctionality"],
           },
+          {
+            // Position précise du chauffeur, partagée avec le client pendant la course seulement (lot M3b).
+            NSPrivacyCollectedDataType: "NSPrivacyCollectedDataTypePreciseLocation",
+            NSPrivacyCollectedDataTypeLinked: true,
+            NSPrivacyCollectedDataTypeTracking: false,
+            NSPrivacyCollectedDataTypePurposes: ["NSPrivacyCollectedDataTypePurposeAppFunctionality"],
+          },
         ],
         // API « à justification » utilisées par React Native, Expo et le stockage local.
         NSPrivacyAccessedAPITypes: [
@@ -107,6 +114,10 @@ export default ({ config }: ConfigContext): ExpoConfig => {
       package: "com.izymoto.chauffeur",
       // La session Firebase (AsyncStorage) ne doit pas partir dans la sauvegarde Google.
       allowBackup: false,
+      // Position : jamais « en arrière-plan » (ACCESS_BACKGROUND_LOCATION) ; le partage passe par un service de
+      // premier plan avec notification, démarré appli ouverte (lot M3b). Garde-fou contre une dépendance qui
+      // réintroduirait la permission.
+      blockedPermissions: ["android.permission.ACCESS_BACKGROUND_LOCATION"],
       // Fichier google-services.json (notifications Android, FCM) : fourni par EAS en variable
       // de type fichier, jamais dans le dépôt.
       ...(process.env.GOOGLE_SERVICES_JSON ? { googleServicesFile: process.env.GOOGLE_SERVICES_JSON } : {}),
@@ -130,6 +141,24 @@ export default ({ config }: ConfigContext): ExpoConfig => {
       "expo-router",
       "expo-apple-authentication",
       "expo-notifications",
+      // Position du chauffeur pendant la course (lot M3b, D-023). iOS : « Lorsque l'app est active » + mode
+      // d'arrière-plan `location` (suffisant pour expo-location, pas de « Toujours » : textes « Toujours » et
+      // mouvement retirés). Android : service de premier plan, sans ACCESS_BACKGROUND_LOCATION.
+      [
+        "expo-location",
+        {
+          locationWhenInUsePermission:
+            "Pendant une course que vous avez acceptée, Izymoto transmet votre position au client de cette course pour qu'il suive votre arrivée. Le partage s'arrête automatiquement à la fin de la course.",
+          locationAlwaysAndWhenInUsePermission: false,
+          locationAlwaysPermission: false,
+          motionUsagePermission: false,
+          locationFullAccuracyPermission: false,
+          isIosBackgroundLocationEnabled: true,
+          isAndroidBackgroundLocationEnabled: false,
+          isAndroidForegroundServiceEnabled: true,
+        },
+      ],
+      "expo-task-manager",
       // Sans identifiant client iOS (ex. CI), le plugin Google est omis : la configuration reste valide.
       ...(googleIosUrlScheme
         ? ([["@react-native-google-signin/google-signin", { iosUrlScheme: googleIosUrlScheme }]] as [string, object][])

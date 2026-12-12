@@ -1,3 +1,4 @@
+import "../src/location/task";
 import { useCallback, useEffect, useRef } from "react";
 import { AppState } from "react-native";
 import { Stack, useRouter } from "expo-router";
@@ -20,6 +21,7 @@ import {
 } from "@izymoto/shared";
 import { nonProductionConfigProblems } from "../config-guard";
 import { SessionProvider, useSession } from "../src/session";
+import { LocationPrompter, LocationShareProvider } from "../src/location/provider";
 import { takePendingPath } from "../src/pending";
 import { PUSH_INTRO_KEY, PUSH_RESYNC_MIN_GAP_MS } from "../src/constants";
 import { Body, Screen, Title, colors } from "../src/ui";
@@ -155,6 +157,7 @@ function RootStack() {
           <Stack.Screen name="mes-courses" options={{ title: "Mes courses" }} />
           <Stack.Screen name="aide" options={{ title: "Aide" }} />
           <Stack.Screen name="notifications" options={{ title: "Notifications", presentation: "modal" }} />
+          <Stack.Screen name="permission-position" options={{ title: "Position", presentation: "modal" }} />
         </Stack.Protected>
         <Stack.Protected guard={kind === "not-driver"}>
           <Stack.Screen name="non-chauffeur" options={{ title: "Compte", headerBackVisible: false }} />
@@ -167,6 +170,7 @@ function RootStack() {
         </Stack.Protected>
       </Stack>
       <Bootstrap />
+      <LocationPrompter />
     </>
   );
 }
@@ -202,7 +206,9 @@ export default function RootLayout() {
   }
   return (
     <SessionProvider>
-      <RootStack />
+      <LocationShareProvider>
+        <RootStack />
+      </LocationShareProvider>
     </SessionProvider>
   );
 }
