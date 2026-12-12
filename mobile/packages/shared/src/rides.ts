@@ -35,6 +35,9 @@ export interface ActiveRide {
   driverShareCents: number | null;
   reservationDate: Date | null;
   createdAt: Date | null;
+  // Étapes écrites par le serveur (statut inchangé), null tant qu'elles n'ont pas eu lieu.
+  enRouteAt: Date | null;
+  arrivedAt: Date | null;
 }
 
 // Historique (`driverRides/{uid}/rides`) : zones, date, statut, part chauffeur. Aucune coordonnée.
@@ -113,6 +116,8 @@ export function hydrateActiveRide(id: string, data: unknown): ActiveRide {
     driverShareCents: num(d.driverShareCents),
     reservationDate: toDate(d.reservationDate),
     createdAt: toDate(d.createdAt),
+    enRouteAt: toDate(d.driverEnRouteAt),
+    arrivedAt: toDate(d.driverArrivedAt),
   };
 }
 
@@ -156,15 +161,45 @@ export function mergeDriverRides(active: ActiveRide[], history: HistoryRide[]): 
 
 // --- Actions proposées -----------------------------------------------------------------------
 
-export type RideAction = "accept" | "start" | "complete" | "release";
+export type RideAction = "accept" | "start" | "complete" | "release" | "en_route" | "arrived";
 export type RideOption = RideAction | "navigate" | "hide";
 
-// Boutons selon la source et le statut (mêmes règles que le web : Démarrer / Libérer si
-// « assigned », Terminer si « in_progress »). Le serveur revérifie chaque action.
-export function availableOptions(source: RideSource, status: string | null): RideOption[] {
+export type RideStep = "accepted" | "en_route" | "arrived" | "in_progress";
+
+// Même déduction que `lib/rides/steps.ts` du site : le statut reste « assigned » pendant « en route »
+// et « arrivé », seules les dates écrites par le serveur changent. null : ni assignée ni en cours.
+export function rideStep(ride: { status: string; enRouteAt: Date | null; arrivedAt: Date | null } | null): RideStep | null {
+  if (!ride) return null;
+  if (ride.status === "in_progress") return "in_progress";
+  if (ride.status !== "assigned") return null;
+  if (ride.arrivedAt) return "arrived";
+  if (ride.enRouteAt) return "en_route";
+  return "accepted";
+}
+
+const STEP_LABELS: Record<RideStep, string> = {
+  accepted: "Acceptée",
+  en_route: "En route",
+  arrived: "Arrivé",
+  in_progress: "En course",
+};
+
+export function rideStepLabel(ride: { status: string; enRouteAt: Date | null; arrivedAt: Date | null } | null): string | null {
+  const step = rideStep(ride);
+  return step ? STEP_LABELS[step] : null;
+}
+
+// Boutons selon la source et l'étape (mêmes règles que le web : Libérer reste possible avant « Démarrer »,
+// Démarrer reste possible sans « Arrivé » côté serveur mais n'est proposé qu'une fois arrivé).
+// Le serveur revérifie chaque action.
+export function availableOptions(source: RideSource, status: string | null, step?: RideStep | null): RideOption[] {
   if (source === "pool") return ["accept", "hide"];
-  if (status === "assigned") return ["navigate", "start", "release"];
   if (status === "in_progress") return ["navigate", "complete"];
+  if (status === "assigned") {
+    if (step === "en_route") return ["navigate", "arrived", "release"];
+    if (step === "arrived") return ["navigate", "start", "release"];
+    return ["navigate", "en_route", "release"];
+  }
   return [];
 }
 
@@ -173,6 +208,8 @@ export const RIDE_ACTION_PATH: Record<RideAction, string> = {
   start: "/api/rides/start",
   complete: "/api/rides/complete",
   release: "/api/rides/release",
+  en_route: "/api/rides/en_route",
+  arrived: "/api/rides/arrived",
 };
 
 export const RELEASE_REASON_MAX = 500;
@@ -209,6 +246,7 @@ const CODE_MESSAGES: Record<string, string> = {
   NOT_FOUND: "Cette course n'existe plus.",
   NOT_YOUR_RIDE: "Cette course ne vous est pas attribuée.",
   BAD_STATE: "La course n'est pas dans le bon état.",
+  TOO_EARLY: "Trop tôt : la course part dans plus de 3 h.",
   REASON_REQUIRED: "Indiquez le motif de la libération.",
   DRIVER_NOT_ACTIVE: "Votre compte chauffeur n'est pas validé.",
   INVALID_BOOKING: "Course invalide.",

@@ -6,6 +6,7 @@ import {
   formatEuros,
   formatRideDate,
   rideStatusLabel,
+  rideStepLabel,
   telUrl,
   type ActiveRide,
   type HistoryRide,
@@ -67,7 +68,7 @@ export function ActiveCard({ ride, onOpen }: { ride: ActiveRide; onOpen: () => v
     <Card>
       <View style={{ flexDirection: "row", justifyContent: "space-between", gap: 12 }}>
         <View style={{ flex: 1, gap: 6 }}>
-          <Chip label={rideStatusLabel(ride.status)} tone={ride.status === "in_progress" ? "success" : "warning"} />
+          <Chip label={rideStepLabel(ride) ?? rideStatusLabel(ride.status)} tone={ride.status === "in_progress" ? "success" : "warning"} />
           <Route from={ride.depart} to={ride.arrivee} />
         </View>
         <Share cents={ride.driverShareCents} />

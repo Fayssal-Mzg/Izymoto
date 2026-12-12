@@ -13,7 +13,10 @@ import {
   isMyActiveRide,
   listenErrorMessage,
   mergeDriverRides,
+  RIDE_ACTION_PATH,
   rideStatusLabel,
+  rideStep,
+  rideStepLabel,
   telUrl,
   toDate,
   validateReleaseReason,
@@ -24,15 +27,32 @@ describe("actions proposées selon le statut", () => {
   it("offre du pool : accepter ou masquer, jamais démarrer", () => {
     expect(availableOptions("pool", null)).toEqual(["accept", "hide"]);
   });
-  it("assigned : itinéraire, démarrer, libérer (pas terminer)", () => {
-    expect(availableOptions("active", "assigned")).toEqual(["navigate", "start", "release"]);
+  it("assigned acceptée : itinéraire, en route, libérer", () => {
+    expect(availableOptions("active", "assigned")).toEqual(["navigate", "en_route", "release"]);
+    expect(availableOptions("active", "assigned", "accepted")).toEqual(["navigate", "en_route", "release"]);
+  });
+  it("assigned en route : itinéraire, arrivé, libérer", () => {
+    expect(availableOptions("active", "assigned", "en_route")).toEqual(["navigate", "arrived", "release"]);
+  });
+  it("assigned arrivé : itinéraire, démarrer, libérer", () => {
+    expect(availableOptions("active", "assigned", "arrived")).toEqual(["navigate", "start", "release"]);
+  });
+  it("in_progress ignore l'étape", () => {
+    for (const st of [null, "accepted", "en_route", "arrived", "in_progress"] as const) {
+      expect(availableOptions("active", "in_progress", st)).toEqual(["navigate", "complete"]);
+    }
+  });
+  it("pool ignore l'étape", () => {
+    expect(availableOptions("pool", null, "arrived")).toEqual(["accept", "hide"]);
   });
   it("in_progress : itinéraire, terminer seulement", () => {
     expect(availableOptions("active", "in_progress")).toEqual(["navigate", "complete"]);
   });
   it("autres statuts : aucune action", () => {
     for (const s of ["completed_by_driver", "completed", "cancelled", "awaiting_driver", "", null]) {
-      expect(availableOptions("active", s)).toEqual([]);
+      for (const st of [undefined, null, "accepted", "en_route", "arrived"] as const) {
+        expect(availableOptions("active", s, st)).toEqual([]);
+      }
     }
   });
 });
@@ -184,5 +204,44 @@ describe("dates invalides", () => {
   it("seconds non fini ou hors plage : null, jamais Invalid Date", () => {
     for (const seconds of [NaN, Infinity, -Infinity, 1e20]) expect(toDate({ seconds })).toBeNull();
     expect(formatRideDate(new Date("x"))).toBe("Date à confirmer");
+  });
+});
+
+describe("étapes en route / arrivé (M3d)", () => {
+  const at = new Date("2026-12-12T10:00:00Z");
+  const r = (status: string, enRouteAt: Date | null, arrivedAt: Date | null) => ({ status, enRouteAt, arrivedAt });
+  it("rideStep suit les dates et le statut", () => {
+    expect(rideStep(null)).toBeNull();
+    expect(rideStep(r("assigned", null, null))).toBe("accepted");
+    expect(rideStep(r("assigned", at, null))).toBe("en_route");
+    expect(rideStep(r("assigned", at, at))).toBe("arrived");
+    expect(rideStep(r("assigned", null, at))).toBe("arrived");
+    expect(rideStep(r("in_progress", at, at))).toBe("in_progress");
+    expect(rideStep(r("completed", at, at))).toBeNull();
+    expect(rideStep(r("awaiting_driver", null, null))).toBeNull();
+  });
+  it("rideStepLabel", () => {
+    expect(rideStepLabel(r("assigned", null, null))).toBe("Acceptée");
+    expect(rideStepLabel(r("assigned", at, null))).toBe("En route");
+    expect(rideStepLabel(r("assigned", at, at))).toBe("Arrivé");
+    expect(rideStepLabel(r("in_progress", null, null))).toBe("En course");
+    expect(rideStepLabel(r("cancelled", null, null))).toBeNull();
+  });
+  it("hydrateActiveRide lit driverEnRouteAt / driverArrivedAt, tolère les valeurs invalides", () => {
+    const ok = hydrateActiveRide("b1", { status: "assigned", driverEnRouteAt: { seconds: 1765533600 }, driverArrivedAt: { toDate: () => at } });
+    expect(ok.enRouteAt?.getTime()).toBe(1765533600000);
+    expect(ok.arrivedAt?.getTime()).toBe(at.getTime());
+    for (const bad of ["x", 12, true, {}, { seconds: "a" }, { seconds: NaN }, { toDate: () => "no" }, new Date("nope"), [], null, undefined]) {
+      const h = hydrateActiveRide("b1", { status: "assigned", driverEnRouteAt: bad, driverArrivedAt: bad });
+      expect(h.enRouteAt).toBeNull();
+      expect(h.arrivedAt).toBeNull();
+    }
+    expect(hydrateActiveRide("b1", null).enRouteAt).toBeNull();
+  });
+  it("chemins d'action et message TOO_EARLY", () => {
+    expect(RIDE_ACTION_PATH.en_route).toBe("/api/rides/en_route");
+    expect(RIDE_ACTION_PATH.arrived).toBe("/api/rides/arrived");
+    expect(apiErrorMessage({ status: 409, code: "TOO_EARLY", message: "x" })).toBe("Trop tôt : la course part dans plus de 3 h.");
+    expect(apiErrorMessage({ status: 409, code: "BAD_STATE" })).toBe("La course n'est pas dans le bon état.");
   });
 });

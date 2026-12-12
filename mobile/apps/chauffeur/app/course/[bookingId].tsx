@@ -14,6 +14,8 @@ import {
   isValidBookingId,
   navigationTarget,
   rideStatusLabel,
+  rideStep,
+  rideStepLabel,
   runRideAction,
   telUrl,
   validateReleaseReason,
@@ -47,6 +49,8 @@ const ACTION_COPY: Record<RideAction, { title: string; message: string; confirm:
   },
   start: { title: "Démarrer la course ?", message: "Le client sera prévenu que la course démarre.", confirm: "Démarrer", done: "Course démarrée." },
   complete: { title: "Terminer la course ?", message: "Confirmez que le client est arrivé à destination.", confirm: "Terminer", done: "Course terminée." },
+  en_route: { title: "Partir vers le client ?", message: "Le client sera prévenu que vous êtes en route.", confirm: "Partir", done: "En route." },
+  arrived: { title: "Signaler votre arrivée ?", message: "Le client sera prévenu que vous l'attendez.", confirm: "Signaler", done: "Arrivée signalée." },
   release: { title: "Libérer la course ?", message: "Elle sera remise à disposition des autres chauffeurs.", confirm: "Libérer", done: "Course libérée." },
 };
 
@@ -167,7 +171,7 @@ function Detail({ bookingId, uid }: { bookingId: string; uid: string }) {
   }
 
   const ride: ActiveRide = state.ride;
-  const options = availableOptions("active", ride.status);
+  const options = availableOptions("active", ride.status, rideStep(ride));
   const target = navigationTarget(ride);
   const phone = telUrl(ride.phone);
   return (
@@ -175,7 +179,7 @@ function Detail({ bookingId, uid }: { bookingId: string; uid: string }) {
       <Title>Course</Title>
       <LocationBanner />
       <Card>
-        <Chip label={rideStatusLabel(ride.status)} tone={ride.status === "in_progress" ? "success" : "warning"} />
+        <Chip label={rideStepLabel(ride) ?? rideStatusLabel(ride.status)} tone={ride.status === "in_progress" ? "success" : "warning"} />
         <Body muted>Départ</Body>
         <Heading>{ride.depart || "Adresse non précisée"}</Heading>
         <Body muted>Arrivée</Body>
@@ -200,6 +204,8 @@ function Detail({ bookingId, uid }: { bookingId: string; uid: string }) {
       ) : null}
       <ErrorText>{error}</ErrorText>
       <View style={{ gap: 12 }}>
+        {options.includes("en_route") ? <Button label="Partir vers le client" onPress={() => confirmAndRun("en_route")} loading={busy} /> : null}
+        {options.includes("arrived") ? <Button label="Je suis arrivé" onPress={() => confirmAndRun("arrived")} loading={busy} /> : null}
         {options.includes("start") ? <Button label="Démarrer la course" onPress={() => confirmAndRun("start")} loading={busy} /> : null}
         {options.includes("complete") ? <Button label="Terminer la course" onPress={() => confirmAndRun("complete")} loading={busy} /> : null}
         {options.includes("release") ? (
