@@ -103,6 +103,18 @@ describe("effacement dans la transaction de changement de statut", () => {
     expect(b.status).toBe("awaiting_driver");
     expect(await hasLoc("b1")).toBe(false);
     expect(b.trackingRoute).toBeUndefined();
+    // Le plafond de calculs vaut pour toute la course : le compteur survit à la libération.
+    expect(b.trackingRouteLock?.count).toBe(1);
+  });
+
+  it("changement de chauffeur : itinéraire effacé, compteur conservé ; course annulée ensuite : compteur effacé", async () => {
+    const d = await mkDriver("swap");
+    const admin = await mkAdmin();
+    await seedTracked("b1", d.uid, "assigned", { paymentStatus: "released" });
+    expect((await ride("release", d.token, { bookingId: "b1", reason: "Panne" })).status).toBe(200);
+    expect((await bk("b1")).trackingRouteLock?.count).toBe(1);
+    expect((await adminBooking(admin.token, { bookingId: "b1", status: "cancelled" })).status).toBe(200);
+    expect((await bk("b1")).trackingRouteLock).toBeUndefined();
   });
 
   it("accepter (nouveau chauffeur) : aucune position héritée", async () => {

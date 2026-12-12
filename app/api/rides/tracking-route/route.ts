@@ -20,7 +20,8 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Erreur d'authentification" }, { status: 500 });
   }
   try {
-    const body = (await request.json().catch(() => ({}))) as { bookingId?: unknown; reroute?: unknown };
+    const raw: unknown = await request.json().catch(() => null);
+    const body = (raw !== null && typeof raw === "object" ? raw : {}) as { bookingId?: unknown; reroute?: unknown };
     const { route, cached } = await getOrComputeTrackingRoute(auth.uid, body.bookingId, body.reroute === true);
     return NextResponse.json({ route, cached });
   } catch (err) {

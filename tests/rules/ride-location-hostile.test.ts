@@ -90,11 +90,10 @@ describe("cadence : contournements", () => {
     await assertFails(locRef(as.driver(), BOOKING.assigned).set(fix()));
   });
   // La cadence repose sur `resource == null || ...` : delete puis create immédiat contourne la limite
-  // (le chauffeur peut effacer son document, § 3). it.fails : le test décrit le comportement ATTENDU
-  // (critère « cadence imposée ») et échoue aujourd'hui -> bug signalé au rapport.
-  it.fails("delete puis create immédiat : devrait être refusé (contournement de la cadence)", async () => {
+  // (autrefois : le chauffeur effaçait son document). Le delete est désormais réservé à l admin : refusé.
+  it("le chauffeur ne peut pas effacer son document : delete refusé, donc pas de contournement de la cadence", async () => {
     await assertSucceeds(locRef(as.driver(), BOOKING.assigned).set(fix()));
-    await assertSucceeds(locRef(as.driver(), BOOKING.assigned).delete());
+    await assertFails(locRef(as.driver(), BOOKING.assigned).delete());
     await assertFails(locRef(as.driver(), BOOKING.assigned).set(fix()));
   });
   it("update ne peut pas modifier driverId vers un autre uid ni ajouter un champ", async () => {

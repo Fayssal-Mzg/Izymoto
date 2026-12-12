@@ -22,13 +22,24 @@ export function isTrackedBooking(b: DocumentData | undefined): boolean {
   return !!b && typeof b.status === "string" && TRACKED_STATUSES.has(b.status) && typeof b.driverId === "string" && b.driverId !== "";
 }
 
-const clearTrackingFields = () =>
-  Object.fromEntries(TRACKING_BOOKING_FIELDS.map((f) => [f, FieldValue.delete()])) as Record<string, FieldValue>;
+// Champs de suivi à effacer sur la course (null : rien à faire).
+// - `trackingRoute` : dès que la course n'est plus suivie ou change de chauffeur ;
+// - `trackingRouteLock` (plafond de calculs, valable pour TOUTE la course) : conservé tant que
+//   la course peut encore être suivie (y compris repassée en attente d'un chauffeur) ;
+//   effacé quand elle est terminée, annulée ou supprimée.
+export function trackingFieldsToClear(after: DocumentData, driverChanged: boolean): Record<string, FieldValue> | null {
+  const out: Record<string, FieldValue> = {};
+  if (after.trackingRoute !== undefined && (!isTrackedBooking(after) || driverChanged)) out.trackingRoute = FieldValue.delete();
+  const reusable = isTrackedBooking(after) || after.status === "awaiting_driver";
+  if (after.trackingRouteLock !== undefined && !reusable) out.trackingRouteLock = FieldValue.delete();
+  return Object.keys(out).length > 0 ? out : null;
+}
 
 // À appeler dans la transaction qui modifie la course, avec son état FINAL (`after`,
 // undefined si la course est supprimée). `before` est l'état précédent quand on le
 // connaît (undefined pour une resynchronisation à partir de l'état courant).
-// Efface la position et l'itinéraire si la course n'est plus suivie ou change de chauffeur.
+// Efface la position si la course n'est plus suivie ou change de chauffeur, et les champs
+// de suivi selon trackingFieldsToClear.
 export function syncRideTrackingInTx(
   tx: Transaction,
   bookingId: string,
@@ -40,10 +51,8 @@ export function syncRideTrackingInTx(
     before !== undefined && after !== undefined && (before.driverId ?? null) !== (after.driverId ?? null);
   if (isTrackedBooking(after) && !driverChanged) return;
   tx.delete(db.collection(RIDE_LOCATIONS).doc(bookingId));
-  const hadTracking = TRACKING_BOOKING_FIELDS.some((f) => (after ?? {})[f] !== undefined || (before ?? {})[f] !== undefined);
-  if (after !== undefined && hadTracking) {
-    tx.update(db.collection("bookings").doc(bookingId), clearTrackingFields());
-  }
+  const clear = after ? trackingFieldsToClear(after, driverChanged) : null;
+  if (clear) tx.update(db.collection("bookings").doc(bookingId), clear);
 }
 
 // Filet quotidien : efface les positions dont la course n'est plus suivie (transition
@@ -67,22 +76,24 @@ export async function purgeStaleRideLocations(now: Date = new Date()): Promise<{
       const mismatch = !isTrackedBooking(b) || b!.driverId !== locSnap.data()!.driverId;
       if (!mismatch && !stale) return;
       tx.delete(doc.ref);
-      if (b && !isTrackedBooking(b) && TRACKING_BOOKING_FIELDS.some((f) => b[f] !== undefined)) {
-        tx.update(bookingSnap.ref, clearTrackingFields());
+      const clear = b ? trackingFieldsToClear(b, false) : null;
+      if (clear) {
+        tx.update(bookingSnap.ref, clear);
         routes += 1;
       }
       locations += 1;
     });
   }
 
-  // Itinéraires orphelins (position déjà effacée par le chauffeur, course terminée entre-temps).
-  const withRoute = await db.collection("bookings").where("trackingRoute.phase", "in", ["pickup", "dropoff"]).get();
-  for (const d of withRoute.docs) {
+  // Itinéraires et verrous orphelins (position absente, course terminée entre-temps).
+  // Le verrou accompagne toujours un itinéraire calculé : il sert de point d'entrée de la requête.
+  const withLock = await db.collection("bookings").where("trackingRouteLock.count", ">=", 1).get();
+  for (const d of withLock.docs) {
     await db.runTransaction(async (tx) => {
-      const fresh = await tx.get(d.ref);
-      const b = fresh.data();
-      if (!b || isTrackedBooking(b)) return;
-      tx.update(d.ref, clearTrackingFields());
+      const b = (await tx.get(d.ref)).data();
+      const clear = b ? trackingFieldsToClear(b, false) : null;
+      if (!clear) return;
+      tx.update(d.ref, clear);
       routes += 1;
     });
   }

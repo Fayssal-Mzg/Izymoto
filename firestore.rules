@@ -208,10 +208,16 @@ service cloud.firestore {
     //          `in_progress`, liste blanche de champs, types et bornes, `ts` posé par le
     //          serveur, une écriture toutes les 2 s au plus (course et chauffeur
     //          revérifiés par get() à chaque écriture).
-    // read   : le client de la course PENDANT le suivi, ou l'admin. Jamais le chauffeur
-    //          (il ne relit pas sa position), jamais en liste.
-    // delete : le chauffeur concerné ou l'admin (le serveur efface aussi, dans la
-    //          transaction qui change le statut de la course).
+    //          Fenêtre : pas de partage plus de 60 min avant le départ (TRACKING_LEAD_MINUTES),
+    //          sauf course déjà démarrée. Imposée quand `reservationDate` est un Timestamp
+    //          (courses carte) ; les dates en texte ISO (courses portefeuille) ne sont pas
+    //          évaluables par les règles.
+    // read   : le client de la course PENDANT le suivi, et seulement la position du chauffeur
+    //          ACTUELLEMENT assigné ; ou l'admin. Jamais le chauffeur (il ne relit pas sa
+    //          position), jamais en liste.
+    // delete : l'admin seulement. Le serveur efface, dans la transaction qui change le statut
+    //          de la course ; le chauffeur ne supprime pas (sinon delete + create contournerait
+    //          la cadence minimale).
     match /rideLocations/{bookingId} {
       function rideBooking() {
         return get(/databases/$(database)/documents/bookings/$(bookingId)).data;
@@ -220,6 +226,12 @@ service cloud.firestore {
         return exists(/databases/$(database)/documents/bookings/$(bookingId))
           && rideBooking().get('status', '') in ['assigned', 'in_progress'];
       }
+      // Fenêtre de partage : 60 min avant le départ (course démarrée : toujours ouverte).
+      function leadOk() {
+        return rideBooking().get('status', '') == 'in_progress'
+          || !(rideBooking().get('reservationDate', null) is timestamp)
+          || request.time >= rideBooking().reservationDate - duration.value(60, 'm');
+      }
       function optNum(k, lo, hi) {
         return request.resource.data.get(k, null) == null
           || (request.resource.data[k] is number
@@ -227,8 +239,9 @@ service cloud.firestore {
               && request.resource.data[k] <= hi);
       }
 
-      allow get: if (isSignedIn() && rideTracked()
-                     && rideBooking().get('userId', '') == request.auth.uid)
+      allow get: if (isSignedIn() && rideTracked() && leadOk()
+                     && rideBooking().get('userId', '') == request.auth.uid
+                     && resource.data.driverId == rideBooking().get('driverId', ''))
                  || isAdmin();
 
       allow create, update: if isSignedIn()
@@ -245,11 +258,11 @@ service cloud.firestore {
         && request.resource.data.ts == request.time
         && (resource == null || request.time > resource.data.ts + duration.value(2, 's'))
         && rideTracked()
+        && leadOk()
         && rideBooking().get('driverId', '') == request.auth.uid
         && isValidatedDriver();
 
-      allow delete: if (isSignedIn() && resource.data.get('driverId', '') == request.auth.uid)
-                    || isAdmin();
+      allow delete: if isAdmin();
     }
 
     // --- wallets : lecture de son solde ; écriture serveur uniquement ---

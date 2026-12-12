@@ -38,7 +38,10 @@ Itinéraire en cache sur la course : `bookings/{id}.trackingRoute` = `{ phase: "
 - Webhook Stripe : **non modifié** (tunnel de paiement, accord de Fayssal requis — CLAUDE.md §10). Les transitions décidées par le webhook (`completed`, `cancelled`) sont couvertes par la purge quotidienne ; entre-temps le document est illisible (la règle de lecture exige une course suivie) et la tâche de l'appli s'arrête sur le changement de statut.
 - Filet quotidien : `purgeStaleRideLocations()` avec `reconcileRidePool` (tâche `deferred-holds`) : efface tout document dont la course n'est plus suivie ou dont `ts` > 1 h.
 - Suppression de compte : effacer les `rideLocations` où `driverId == uid`.
-- Le chauffeur peut aussi effacer son document (confort ; le serveur reste garant).
+- Le chauffeur n'efface PAS son document (`delete` réservé à l'admin : sinon delete + create contournerait la cadence) ; le serveur est seul garant de l'effacement.
+- Lecture client limitée au chauffeur actuellement assigné (`resource.data.driverId == booking.driverId`). Fenêtre `TRACKING_LEAD_MINUTES = 60` imposée aussi dans les règles (écriture et lecture) quand `reservationDate` est un Timestamp (courses carte) ; les courses portefeuille/hybride stockent une chaîne ISO, non évaluable par les règles : la fenêtre n'y est portée que par l'appli (écart signalé).
+- Changement de chauffeur : `trackingRoute` effacé, `trackingRouteLock` (plafond de calculs) conservé pour toute la course ; effacé seulement quand la course est terminée, annulée ou supprimée.
+- La route d'itinéraire refuse une position de plus de 2 min (NO_POSITION).
 
 ## 3. Règles Firestore (avant le bloc par défaut)
 ```

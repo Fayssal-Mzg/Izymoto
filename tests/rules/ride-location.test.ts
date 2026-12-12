@@ -122,7 +122,7 @@ describe("rideLocations — écriture par le chauffeur assigné", () => {
     await assertFails(locRef(as.driver(), BOOKING.assigned).set(fix(over)));
   });
   it("refusée : ts choisi par le client", async () => {
-    await assertFails(locRef(as.driver(), BOOKING.assigned).set(fix({ ts: new Date() })));
+    await assertFails(locRef(as.driver(), BOOKING.assigned).set(fix({ ts: new Date(Date.now() - 60_000) })));
     await assertFails(locRef(as.driver(), BOOKING.assigned).set(fix({ ts: new Date("2030-01-01T00:00:00Z") })));
   });
   it("refusée : ts absent", async () => {
@@ -191,8 +191,8 @@ describe("rideLocations — suppression", () => {
   beforeEach(async () => {
     await seedLocation(BOOKING.assigned, 1000);
   });
-  it("le chauffeur du document peut effacer", async () => {
-    await assertSucceeds(locRef(as.driver(), BOOKING.assigned).delete());
+  it("le chauffeur du document ne peut PAS effacer (le serveur efface ; ferme delete + create)", async () => {
+    await assertFails(locRef(as.driver(), BOOKING.assigned).delete());
   });
   it("l'admin peut effacer", async () => {
     await assertSucceeds(locRef(as.admin(), BOOKING.assigned).delete());
@@ -201,5 +201,49 @@ describe("rideLocations — suppression", () => {
     await assertFails(locRef(as.client(), BOOKING.assigned).delete());
     await assertFails(locRef(as.driver2(), BOOKING.assigned).delete());
     await assertFails(locRef(as.anonymous(), BOOKING.assigned).delete());
+  });
+});
+
+describe("rideLocations — chauffeur actuellement assigné (lecture)", () => {
+  it("le client ne lit pas la position d'un ancien chauffeur resté dans le document", async () => {
+    await seedLocation(BOOKING.assigned, 1000, UID.driver2); // course assignée à driverOk
+    await assertFails(locRef(as.client(), BOOKING.assigned).get());
+    await seedLocation(BOOKING.inProgress, 1000); // témoin : chauffeur actuel
+    await assertSucceeds(locRef(as.client(), BOOKING.inProgress).get());
+  });
+});
+
+// Fenêtre de partage : 60 min avant le départ, imposée quand reservationDate est un Timestamp.
+describe("rideLocations — fenêtre de 60 minutes avant le départ", () => {
+  const inMs = (ms: number) => new Date(Date.now() + ms);
+  async function seedRide(id: string, reservationDate: unknown, status = "assigned") {
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await ctx.firestore().collection("bookings").doc(id).set({
+        userId: UID.client, driverId: UID.driver, status, depart: "Paris", arrivee: "Orly", prix: 80, createdAt: now, reservationDate,
+      });
+    });
+  }
+  it("course dans 3 h : écriture refusée ; dans 30 min : acceptée", async () => {
+    await seedRide("bkLate", inMs(3 * 3600_000));
+    await seedRide("bkSoon", inMs(30 * 60_000));
+    await assertFails(locRef(as.driver(), "bkLate").set(fix()));
+    await assertSucceeds(locRef(as.driver(), "bkSoon").set(fix()));
+  });
+  it("course déjà démarrée (in_progress) : acceptée quelle que soit la date", async () => {
+    await seedRide("bkRolling", inMs(5 * 24 * 3600_000), "in_progress");
+    await assertSucceeds(locRef(as.driver(), "bkRolling").set(fix()));
+  });
+  it("lecture : refusée au client avant la fenêtre, acceptée dedans ; l'admin lit toujours", async () => {
+    await seedRide("bkLate", inMs(3 * 3600_000));
+    await seedRide("bkSoon", inMs(30 * 60_000));
+    await seedLocation("bkLate", 1000);
+    await seedLocation("bkSoon", 1000);
+    await assertFails(locRef(as.client(), "bkLate").get());
+    await assertSucceeds(locRef(as.client(), "bkSoon").get());
+    await assertSucceeds(locRef(as.admin(), "bkLate").get());
+  });
+  it("date en texte ISO (courses portefeuille) : non évaluable, fenêtre non imposée par les règles", async () => {
+    await seedRide("bkIso", new Date(Date.now() + 3 * 3600_000).toISOString());
+    await assertSucceeds(locRef(as.driver(), "bkIso").set(fix()));
   });
 });

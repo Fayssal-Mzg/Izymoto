@@ -66,7 +66,7 @@ describe("libération puis réacceptation", () => {
     const doc = await bk("b1");
     expect(doc.driverId).toBe(b.uid);
     expect(doc.trackingRoute).toBeUndefined();
-    expect(doc.trackingRouteLock).toBeUndefined();
+    expect(doc.trackingRouteLock?.count).toBe(1); // le plafond de calculs vaut pour toute la course (décision 4)
     expect(await hasLoc("b1")).toBe(false);
   });
   it("position tardive écrite par A après release (règles contournées ici) : l'acceptation par B l'efface", async () => {
@@ -124,7 +124,7 @@ describe("suppression de compte", () => {
   });
   // it.fails : défaut connu, voir rapport QA. La suppression du compte chauffeur efface la position mais laisse
   // `trackingRoute` (dont le premier point est la position du chauffeur) sur la course restée in_progress.
-  it.fails("chauffeur supprimé avec course assignée ET encaissée : position effacée ; vérifie l'état de la course restante", async () => {
+  it("chauffeur supprimé avec course assignée ET encaissée : position effacée ; vérifie l'état de la course restante", async () => {
     const d = await mkDriver("d");
     await seedTracked("b1", d.uid, "in_progress", { paymentStatus: "captured" });
     const res = await deleteSelf(jsonRequest("/api/account/delete", { token: d.token }));

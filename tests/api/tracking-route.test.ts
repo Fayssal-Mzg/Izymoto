@@ -134,6 +134,16 @@ describe("état de la course", () => {
     expect((await (await call(c.token, { bookingId: "b2" })).json()).code).toBe("NO_POSITION");
     expect(googleCalls).toHaveLength(0);
   });
+  it("position de plus de 2 min -> 409 NO_POSITION, aucun appel Google ; témoin : 1 min -> 200", async () => {
+    const c = await mkUser("c");
+    await seedRide("old", c.uid, {}, { ts: Timestamp.fromMillis(Date.now() - 121_000) });
+    const res = await call(c.token, { bookingId: "old" });
+    expect(res.status).toBe(409);
+    expect((await res.json()).code).toBe("NO_POSITION");
+    expect(googleCalls).toHaveLength(0);
+    await seedRide("fresh", c.uid, {}, { ts: Timestamp.fromMillis(Date.now() - 60_000) });
+    expect((await call(c.token, { bookingId: "fresh" })).status).toBe(200);
+  });
 });
 
 describe("clé serveur", () => {

@@ -175,7 +175,7 @@ describe("autorisations hostiles", () => {
     }
   });
   // it.fails : `await request.json()` renvoie null pour le corps « null » puis `body.bookingId` lève -> 500 (défaut mineur, authentifié).
-  it.fails("corps JSON « null » : doit répondre 4xx, pas 500", async () => {
+  it("corps JSON « null » : doit répondre 4xx, pas 500", async () => {
     const c = await mkUser("c");
     const r = await trackingRoute(new Request("http://localhost/api/rides/tracking-route", { method: "POST", headers: { authorization: `Bearer ${c.token}`, "content-type": "application/json" }, body: "null" }));
     expect(r.status).toBeLessThan(500);

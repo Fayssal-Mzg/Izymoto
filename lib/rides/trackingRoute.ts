@@ -22,6 +22,7 @@ const fail = (status: number, code: string, message: string): never => {
 const BOOKING_ID_RE = /^[A-Za-z0-9_-]{1,200}$/;
 export const MIN_INTERVAL_MS = 60_000; // 1 calcul par minute et par course
 export const MAX_COMPUTATIONS = 20; // par course
+export const MAX_POSITION_AGE_MS = 2 * 60_000; // position plus ancienne : pas de calcul
 const MAX_POLYLINE_CHARS = 100_000;
 const MAX_ADDRESS_CHARS = 500;
 const ROUTES_URL = "https://routes.googleapis.com/directions/v2:computeRoutes";
@@ -139,7 +140,14 @@ export async function getOrComputeTrackingRoute(
     if (b.userId !== callerUid && !isAdmin) return fail(403, "NOT_YOUR_RIDE", "Cette course n'est pas la vôtre.");
     if (!isTrackedBooking(b)) return fail(409, "NOT_TRACKED", "Cette course n'est pas en cours de suivi.");
     const loc = locSnap.data();
-    if (!loc || loc.driverId !== b.driverId || typeof loc.lat !== "number" || typeof loc.lng !== "number") {
+    const locAgeMs = loc?.ts instanceof Timestamp ? Date.now() - loc.ts.toMillis() : Infinity;
+    if (
+      !loc ||
+      loc.driverId !== b.driverId ||
+      typeof loc.lat !== "number" ||
+      typeof loc.lng !== "number" ||
+      locAgeMs > MAX_POSITION_AGE_MS
+    ) {
       return fail(409, "NO_POSITION", "La position du chauffeur n'est pas encore disponible.");
     }
     const phase: TrackingPhase = b.status === "assigned" ? "pickup" : "dropoff";

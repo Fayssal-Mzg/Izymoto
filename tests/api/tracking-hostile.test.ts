@@ -49,7 +49,7 @@ describe("antiméridien et pôles", () => {
     expect(shouldJump({ lat: 0, lng: 179.999 }, { lat: 0, lng: -179.999 }, 0, 4000)).toBe(false);
   });
   // it.fails : défaut connu (faible, hors Île-de-France), voir rapport QA.
-  it.fails("lerpPoint à travers l'antiméridien : reste proche des deux points (BUG si milieu ~ 0°)", () => {
+  it("lerpPoint à travers l'antiméridien : reste proche des deux points (BUG si milieu ~ 0°)", () => {
     const m = lerpPoint({ lat: 0, lng: 179.999 }, { lat: 0, lng: -179.999 }, 0.5);
     expect(Math.abs(m.lng)).toBeGreaterThan(179);
   });
@@ -87,7 +87,7 @@ describe("lerpAngle", () => {
 
 describe("valeurs hostiles dans l'ETA et le cap", () => {
   // it.fails : défaut connu (inatteignable : les règles bornent speed à 70), voir rapport QA.
-  it.fails("smoothSpeed ignore NaN, Infinity (BUG si Infinity accepté), négatif et texte", () => {
+  it("smoothSpeed ignore NaN, Infinity (BUG si Infinity accepté), négatif et texte", () => {
     const prev = { value: 5, samples: 5 };
     expect(smoothSpeed(prev, NaN)).toBe(prev);
     expect(smoothSpeed(prev, -3)).toBe(prev);
@@ -100,7 +100,7 @@ describe("valeurs hostiles dans l'ETA et le cap", () => {
     expect(displayHeading(null, { ...P }, null)).toBeNull();
   });
   // it.fails : défaut connu (inatteignable : les règles refusent NaN), voir rapport QA.
-  it.fails("computeEta : position NaN ou vitesse Infinity ne produit pas d'heure invalide (null ou finie)", () => {
+  it("computeEta : position NaN ou vitesse Infinity ne produit pas d'heure invalide (null ou finie)", () => {
     const eta = computeEta({ position: P, destination: { lat: 48.9, lng: 2.4 }, smoothedSpeed: { value: Infinity, samples: 9 }, nowMs: 1_000_000 });
     expect(eta === null || Number.isFinite(eta.arrivalMs)).toBe(true);
     const eta2 = computeEta({ position: { lat: NaN, lng: NaN }, destination: { lat: 48.9, lng: 2.4 }, smoothedSpeed: { value: null, samples: 0 }, nowMs: 1_000_000 });

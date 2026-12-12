@@ -233,7 +233,13 @@ async function eraseAccountData(p: {
   // Courses réalisées comme chauffeur : elles appartiennent à d'autres clients, on ne
   // remplace que l'identifiant du chauffeur.
   bookings += await forEachDoc(db.collection("bookings").where("driverId", "==", uid), (batch, d) =>
-    batch.update(d.ref, { driverId: anon, driverPseudonymizedAt: now })
+    batch.update(d.ref, {
+      driverId: anon,
+      driverPseudonymizedAt: now,
+      // L'itinéraire en cache part de la position du chauffeur : effacé avec son compte.
+      trackingRoute: FieldValue.delete(),
+      trackingRouteLock: FieldValue.delete(),
+    })
   );
 
   // 4. Mouvements de portefeuille, verrous de paiement, journal d'audit.

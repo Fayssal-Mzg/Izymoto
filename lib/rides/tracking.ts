@@ -145,10 +145,15 @@ export function shouldJump(previous: LatLng, next: LatLng, previousTsMs: number,
   return nextTsMs - previousTsMs > JUMP_AFTER_MS || haversine(previous, next) > JUMP_DISTANCE_M;
 }
 
-export const lerpPoint = (a: LatLng, b: LatLng, t: number): LatLng => ({
-  lat: a.lat + (b.lat - a.lat) * t,
-  lng: a.lng + (b.lng - a.lng) * t,
-});
+// Interpolation de position ; la longitude suit le plus court chemin (antiméridien).
+export const lerpPoint = (a: LatLng, b: LatLng, t: number): LatLng => {
+  const dLng = ((((b.lng - a.lng) % 360) + 540) % 360) - 180;
+  const lng = a.lng + dLng * t;
+  return {
+    lat: a.lat + (b.lat - a.lat) * t,
+    lng: lng > 180 ? lng - 360 : lng < -180 ? lng + 360 : lng,
+  };
+};
 
 export interface Fix extends LatLng {
   heading?: number | null;
@@ -167,7 +172,7 @@ export function displayHeading(previous: Fix | null, next: Fix, lastHeading: num
 
 // Moyenne exponentielle des vitesses de déplacement (> 1 m/s).
 export function smoothSpeed(previous: { value: number | null; samples: number }, speed: number | null | undefined) {
-  if (typeof speed !== "number" || !(speed > MIN_SPEED_FOR_HEADING)) return previous;
+  if (typeof speed !== "number" || !Number.isFinite(speed) || !(speed > MIN_SPEED_FOR_HEADING)) return previous;
   return {
     value: previous.value === null ? speed : previous.value + SPEED_ALPHA * (speed - previous.value),
     samples: previous.samples + 1,
@@ -203,15 +208,19 @@ const clampSpeed = (v: number) => Math.max(MIN_ETA_SPEED, Math.min(MAX_ETA_SPEED
 const roundToMinute = (ms: number) => Math.round(ms / 60_000) * 60_000;
 
 export function computeEta({ position, route, destination, smoothedSpeed, nowMs }: EtaInput): Eta | null {
-  const observed = smoothedSpeed.samples >= MIN_SPEED_SAMPLES ? smoothedSpeed.value : null;
-  if (route && route.points.length >= 2 && route.durationSeconds > 0 && route.distanceMeters > 0) {
+  if (!Number.isFinite(position.lat) || !Number.isFinite(position.lng) || !Number.isFinite(nowMs)) return null;
+  const observed =
+    smoothedSpeed.samples >= MIN_SPEED_SAMPLES && Number.isFinite(smoothedSpeed.value) ? smoothedSpeed.value : null;
+  if (route &&
+    Number.isFinite(route.distanceMeters) &&
+    Number.isFinite(route.durationSeconds) && route.points.length >= 2 && route.durationSeconds > 0 && route.distanceMeters > 0) {
     const remainingMeters = remainingAlong(position, route.points);
     const routeSpeed = route.distanceMeters / route.durationSeconds;
     const speed = clampSpeed(observed !== null ? 0.5 * routeSpeed + 0.5 * observed : routeSpeed);
     return { arrivalMs: roundToMinute(nowMs + (remainingMeters / speed) * 1000), remainingMeters, approximate: false };
   }
   const target = destination ?? null;
-  if (!target) return null;
+  if (!target || !Number.isFinite(target.lat) || !Number.isFinite(target.lng)) return null;
   const remainingMeters = haversine(position, target) * CIRCUITY;
   const speed = clampSpeed(observed ?? DEFAULT_URBAN_SPEED);
   return { arrivalMs: roundToMinute(nowMs + (remainingMeters / speed) * 1000), remainingMeters, approximate: true };
