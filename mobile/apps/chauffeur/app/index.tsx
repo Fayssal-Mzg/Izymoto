@@ -5,6 +5,7 @@ import { apiErrorMessage, coursePath, setAvailability } from "@izymoto/shared";
 import { PoolCard } from "../src/RideCards";
 import { useHiddenRides, usePool } from "../src/hooks";
 import { useSession } from "../src/session";
+import { LocationBanner } from "../src/location/LocationBanner";
 import { Body, Button, Card, Chip, ErrorText, Heading, Loading, Screen, Title, colors } from "../src/ui";
 
 // Accueil : interrupteur en service / hors service (route serveur, jamais d'écriture directe) et
@@ -52,6 +53,7 @@ function HomeContent({ uid, online }: { uid: string; online: boolean }) {
   return (
     <Screen>
       <Title>Bonjour</Title>
+      <LocationBanner />
       <Card>
         <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 12 }}>
           <View style={{ flex: 1, gap: 6 }}>

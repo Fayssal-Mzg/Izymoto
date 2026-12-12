@@ -13,6 +13,8 @@ import {
   type DriverGate,
 } from "@izymoto/shared";
 import { HIDDEN_RIDES_KEY, PUSH_INTRO_KEY } from "./constants";
+import { stopRideLocation } from "./location/task";
+import { setLocationLocked } from "./location/writer";
 
 // Données locales d'un compte (offres masquées, écran d'explication des notifications) : effacées à la
 // déconnexion et à la suppression du compte, pour qu'elles ne survivent pas sur un téléphone partagé.
@@ -52,6 +54,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     // Changement d'utilisateur (ou déconnexion) : plus aucune vérification d'appareil n'est attendue.
     if ((user?.uid ?? null) !== lastUid.current) clearPushVerification();
     lastUid.current = user?.uid ?? null;
+    // Nouvelle session : le verrou posé à la déconnexion est levé.
+    if (user) setLocationLocked(false);
     setNotificationsVisible(user !== null);
     if (!user) {
       setSession({ status: "signedOut" });
@@ -110,7 +114,16 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     }
     const uid = user?.uid;
     clearPushVerification();
-    await signOutEverywhere();
+    // Plus aucune position n'est partagée une fois déconnecté : verrou (aucun redémarrage pendant la
+    // déconnexion), puis arrêt, AVANT la fin de la session.
+    setLocationLocked(true);
+    try {
+      await stopRideLocation();
+      await signOutEverywhere();
+    } catch (error) {
+      setLocationLocked(false); // toujours connecté : le partage peut reprendre
+      throw error;
+    }
     await clearLocalUserData(uid);
     return "ok";
   }, []);
@@ -118,6 +131,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const closeLocalSession = useCallback(async () => {
     const uid = getFirebaseAuth().currentUser?.uid;
     clearPushVerification();
+    setLocationLocked(true);
+    await stopRideLocation();
     try {
       await signOutEverywhere();
     } catch {
