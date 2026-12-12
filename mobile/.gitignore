@@ -1,0 +1,20 @@
+node_modules/
+.expo/
+dist/
+web-build/
+ios/
+android/
+expo-env.d.ts
+*.log
+*.tsbuildinfo
+
+# Secrets et identifiants : jamais dans le dépôt
+.env*
+!.env.example
+*.p8
+*.p12
+*.jks
+*.keystore
+*.mobileprovision
+google-services.json
+GoogleService-Info.plist

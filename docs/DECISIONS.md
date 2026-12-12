@@ -163,7 +163,7 @@ Expo / React Native (TypeScript) ; appli **Chauffeur d'abord**, Client ensuite ;
 - Deux sous-lots : **M1a** (Apple sur le web + serveur) puis **M1b** (socle `mobile/` + appli Chauffeur minimale), chacun sur sa branche.
 - `mobile/` autonome : espaces de travail `apps/chauffeur` (M1), `apps/client` (M4), `packages/shared` ; un seul code iOS/Android par appli.
 - SDK JavaScript Firebase dans l'appli ; Google via `@react-native-google-signin/google-signin` ; Apple sur iPhone et web uniquement, pas sur Android.
-- Révocation des jetons Apple à la suppression côté appareil (`revokeAccessToken`), sans nouveau secret serveur ; un échec ne bloque pas la suppression et est journalisé.
+- Révocation des jetons Apple à la suppression côté appareil, sans nouveau secret serveur ; un échec ne bloque pas la suppression et est journalisé. Web : `revokeAccessToken`. Appli iPhone (option A, décision de Fayssal du 2026-12-08) : appel direct de l'API Firebase `accounts:revokeToken` avec le code d'autorisation Apple, le SDK JS ne sachant révoquer qu'un jeton d'accès. Le résultat journalisé (`appleRevocation`) est déclaré par l'appareil, non vérifié par le serveur : ce n'est pas une preuve de révocation.
 - L'appli Chauffeur ne crée aucun profil : compte sans rôle `driver` → information, lien vers l'inscription web, suppression possible.
 - Compilations `production` / TestFlight sur le projet Firebase de production ; `development` / `preview` sur staging.
 - `expo-updates` activé dès M1, un canal par profil.
