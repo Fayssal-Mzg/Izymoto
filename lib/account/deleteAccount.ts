@@ -38,7 +38,7 @@ const BOOKING_KEPT_FIELDS = [
   "reservationId", "reservationDate", "createdAt", "updatedAt", "paymentUpdatedAt",
   "distance", "duree", "prioriteReservation", "accountType", "companyId", "paidBy",
   "driverId", "commissionRate", "platformShareCents", "driverShareCents",
-  "driverAcceptedAt", "driverStartedAt", "driverCompletedAt",
+  "driverAcceptedAt", "driverEnRouteAt", "driverArrivedAt", "driverStartedAt", "driverCompletedAt",
   "deferredHold", "holdScheduledFor", "captureBefore", "serverFinalized",
 ];
 

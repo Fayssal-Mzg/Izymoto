@@ -275,6 +275,15 @@ describe("chauffeur : plus aucune écriture dans bookings (accept / start / comp
         .update({ status: "completed_by_driver", driverCompletedAt: ts(), updatedAt: ts() })
     );
   });
+  it("M3d : écrire « en route » / « arrivé » / la fenêtre de position sur sa course : refusé", async () => {
+    const ref = as.driver().firestore().collection("bookings").doc(BOOKING.assigned);
+    await assertFails(ref.update({ driverEnRouteAt: ts(), updatedAt: ts() }));
+    await assertFails(ref.update({ driverArrivedAt: ts(), updatedAt: ts() }));
+    await assertFails(ref.update({ trackingOpensAt: ts() }));
+    await assertFails(ref.update({ driverEnRouteAt: null, driverArrivedAt: null }));
+    // Course d'un autre chauffeur : idem.
+    await assertFails(as.driver().firestore().collection("bookings").doc(BOOKING.otherDriver).update({ driverArrivedAt: ts() }));
+  });
   it("libérer sa course assignée : refusé (même suspendu, même motif trop long)", async () => {
     const ref = as.driver().firestore().collection("bookings").doc(BOOKING.assigned);
     const release = (reason: string) => ({
@@ -324,6 +333,12 @@ describe("client : bookings", () => {
     await assertFails(db.collection("bookings").doc(BOOKING.clientOwn).update({ status: "awaiting_driver" }));
     await assertFails(db.collection("bookings").doc(BOOKING.pool).update({ status: "cancelled" }));
     await assertFails(db.collection("bookings").doc(BOOKING.clientOwn).delete());
+  });
+  it("M3d : ne peut écrire ni « en route » / « arrivé » ni la fenêtre de position, même sur sa course", async () => {
+    const ref = as.client().firestore().collection("bookings").doc(BOOKING.clientOwn);
+    await assertFails(ref.update({ driverEnRouteAt: ts() }));
+    await assertFails(ref.update({ driverArrivedAt: ts() }));
+    await assertFails(ref.update({ trackingOpensAt: ts() }));
   });
   it("crée un devis valide (autorisé)", async () => {
     await assertSucceeds(as.client().firestore().collection("bookings").add(devis(UID.client)));

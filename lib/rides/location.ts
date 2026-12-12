@@ -22,15 +22,29 @@ export const TRACKING_BOOKING_FIELDS = ["trackingRoute", "trackingRouteLock", "t
 // Le partage de position s'ouvre 60 min avant le départ d'une course réservée à l'avance.
 export const TRACKING_LEAD_MINUTES = 60;
 
+// Lot M3d : « En route » n'est accepté que dans les 3 h précédant le départ.
+export const EN_ROUTE_MAX_LEAD_MINUTES = 180;
+
+// Décision de Fayssal attendue : « En route » avant la fenêtre de 60 min ouvre-t-il le partage
+// de position ? Défaut protecteur : non. Les deux branches sont testées ; `RIDE_TRACKING_CONFIG`
+// permet aux tests de basculer la valeur sans changer le défaut.
+export const EN_ROUTE_OPENS_TRACKING = false;
+export const RIDE_TRACKING_CONFIG = { enRouteOpensTracking: EN_ROUTE_OPENS_TRACKING };
+
+// Heure de départ d'une course, quel que soit le format de `reservationDate` (null si illisible).
+export function departureOf(reservationDate: unknown): Date | null {
+  const d = reservationDate instanceof Timestamp ? reservationDate.toDate() : parseReservationDate(reservationDate);
+  return d && !Number.isNaN(d.getTime()) ? d : null;
+}
+
 // `trackingOpensAt` = départ − 60 min, écrit par le SERVEUR dans la transaction d'acceptation,
 // quel que soit le format de `reservationDate` (Timestamp, Date, ISO ou heure murale de Paris).
 // Date absente ou illisible : ouvert tout de suite (`fallback`, à journaliser).
 // Si l'admin modifie ensuite la date d'une course déjà assignée (hors de ce chemin), la valeur
 // reste celle de l'acceptation : acceptable.
 export function trackingOpensAtFor(reservationDate: unknown, nowMs: number = Date.now()): { opensAt: Timestamp; fallback: boolean } {
-  const departure =
-    reservationDate instanceof Timestamp ? reservationDate.toDate() : parseReservationDate(reservationDate);
-  if (!departure || Number.isNaN(departure.getTime())) return { opensAt: Timestamp.fromMillis(nowMs), fallback: true };
+  const departure = departureOf(reservationDate);
+  if (!departure) return { opensAt: Timestamp.fromMillis(nowMs), fallback: true };
   return { opensAt: Timestamp.fromMillis(departure.getTime() - TRACKING_LEAD_MINUTES * 60_000), fallback: false };
 }
 

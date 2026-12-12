@@ -10,7 +10,7 @@ import { PUSH_EVENTS } from "@/lib/push/tokens";
 // partir des zones, de la date, de la part chauffeur et de libellés fixes — jamais un
 // nom, un téléphone, un e-mail, une adresse exacte ni une note.
 
-export type ClientEventType = "ride_accepted" | "ride_started" | "ride_completed" | "payment_action_required";
+export type ClientEventType = "ride_accepted" | "ride_en_route" | "ride_arrived" | "ride_started" | "ride_completed" | "payment_action_required";
 
 const PARIS = "Europe/Paris";
 
@@ -48,6 +48,8 @@ export function clientMessage(type: ClientEventType, bookingId: string, booking:
   const of = date ? ` du ${shortDate(date)}` : "";
   const texts: Record<ClientEventType, { title: string; body: string }> = {
     ride_accepted: { title: "Course acceptée", body: `Votre course${of} est acceptée : votre chauffeur se prépare.` },
+    ride_en_route: { title: "Chauffeur en route", body: "Votre chauffeur est en route vers le point de départ." },
+    ride_arrived: { title: "Chauffeur arrivé", body: "Votre chauffeur vous attend au point de départ." },
     ride_started: { title: "Course démarrée", body: "Votre course a démarré." },
     ride_completed: { title: "Course terminée", body: "Course terminée. Merci d'avoir choisi Izymoto." },
     payment_action_required: { title: "Paiement à confirmer", body: `Action requise : confirmez le paiement de votre course${of}.`.replace(/\.\.$/, ".") },

@@ -2,10 +2,10 @@ import { NextResponse } from "next/server";
 import { requireAuth, AdminAuthError } from "@/lib/firebase/admin-server";
 import { RideActionError, runRideAction, type RideAction } from "@/lib/rides/actions";
 
-// lot 2.1 : POST /api/rides/{accept|start|complete|release} { bookingId, reason? }.
+// lot 2.1 : POST /api/rides/{accept|en_route|arrived|start|complete|release} { bookingId, reason? }.
 // Le chauffeur est identifié par son jeton ; toute la logique est dans lib/rides/actions.
 
-const ACTIONS = new Set<RideAction>(["accept", "start", "complete", "release"]);
+const ACTIONS = new Set<RideAction>(["accept", "en_route", "arrived", "start", "complete", "release"]);
 
 export async function POST(request: Request, { params }: { params: { action: string } }) {
   if (!ACTIONS.has(params.action as RideAction)) {

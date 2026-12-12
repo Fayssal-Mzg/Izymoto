@@ -1,14 +1,21 @@
 import { FieldValue, Timestamp, type DocumentData } from "firebase-admin/firestore";
 import { getAdminFirestore } from "@/lib/firebase/admin-server";
 import { COMMISSION_RATE, phoneKey, sharesFor, syncDriverHistoryInTx, syncRidePoolInTx } from "@/lib/rides/pool";
-import { syncRideTrackingInTx, trackingOpensAtFor } from "@/lib/rides/location";
+import {
+  departureOf,
+  EN_ROUTE_MAX_LEAD_MINUTES,
+  isTrackingWindowOpen,
+  RIDE_TRACKING_CONFIG,
+  syncRideTrackingInTx,
+  trackingOpensAtFor,
+} from "@/lib/rides/location";
 import { notifyRideAvailable, notifyRideStatus } from "@/lib/push/events";
 
 // Actions du chauffeur sur une course (lot 2.1) : exécutées par le serveur, en
 // transaction, le chauffeur étant identifié par son jeton. Mêmes règles métier que
 // l'ancien lib/firebase/dispatch.ts, désormais hors de portée du navigateur.
 
-export type RideAction = "accept" | "start" | "complete" | "release";
+export type RideAction = "accept" | "en_route" | "arrived" | "start" | "complete" | "release";
 
 export class RideActionError extends Error {
   constructor(public status: number, public code: string, message: string) {
@@ -47,6 +54,9 @@ export async function runRideAction(
 
   let committed: { ride: DocumentData; at: Timestamp } | null = null;
   const result = await db.runTransaction(async (tx) => {
+    // Nouvelle tentative après contention : le résultat d'une tentative abandonnée ne doit pas
+    // déclencher de notification si la tentative suivante ne modifie rien (appel répété).
+    committed = null;
     const [rideSnap, driverSnap] = await Promise.all([tx.get(rideRef), tx.get(driverRef)]);
     const ride = rideSnap.data();
     const driver = driverSnap.data();
@@ -57,6 +67,7 @@ export async function runRideAction(
     const now = Timestamp.now();
     let changes: DocumentData;
     let opensAtFallback = false;
+    let openedEarly = false;
 
     if (action === "accept") {
       if (driver.availability !== "online") {
@@ -89,7 +100,27 @@ export async function runRideAction(
       };
     } else {
       if (ride.driverId !== driverUid) fail(403, "NOT_YOUR_RIDE", "Cette course ne vous est pas attribuée.");
-      if (action === "start") {
+      if (action === "en_route" || action === "arrived") {
+        // Étapes horodatées, sans nouveau statut (lot M3d) : la course reste `assigned`.
+        if (ride.status !== "assigned") fail(409, "BAD_STATE", "La course n'est pas dans le bon état.");
+        const field = action === "en_route" ? "driverEnRouteAt" : "driverArrivedAt";
+        if (action === "en_route" && ride.driverArrivedAt) {
+          fail(409, "BAD_STATE", "Vous avez déjà signalé votre arrivée.");
+        }
+        // Appel répété (double appui, réessai réseau) : réponse 200 sans écriture, audit ni notification.
+        if (ride[field]) return { status: ride.status as string };
+        if (action === "en_route") {
+          const departure = departureOf(ride.reservationDate);
+          if (departure && departure.getTime() - now.toMillis() > EN_ROUTE_MAX_LEAD_MINUTES * 60_000) {
+            fail(409, "TOO_EARLY", "Trop tôt : la course part dans plus de 3 h.");
+          }
+        }
+        changes = { [field]: now, updatedAt: now };
+        if (action === "en_route" && RIDE_TRACKING_CONFIG.enRouteOpensTracking && !isTrackingWindowOpen(ride, now.toMillis())) {
+          changes.trackingOpensAt = now;
+          openedEarly = true;
+        }
+      } else if (action === "start") {
         if (ride.status !== "assigned") fail(409, "BAD_STATE", "La course n'est pas dans le bon état.");
         changes = { status: "in_progress", driverStartedAt: now, updatedAt: now };
       } else if (action === "complete") {
@@ -107,6 +138,8 @@ export async function runRideAction(
         changes = {
           driverId: null,
           driverAcceptedAt: null,
+          driverEnRouteAt: null,
+          driverArrivedAt: null,
           status: "awaiting_driver",
           driverReleaseReason: FieldValue.delete(),
           commissionRate: FieldValue.delete(),
@@ -134,6 +167,8 @@ export async function runRideAction(
       ...(action === "release" ? { details: { reason: String(reason).trim().slice(0, 500) } } : {}),
       // Date de départ absente ou illisible : partage ouvert tout de suite, journalisé.
       ...(action === "accept" && opensAtFallback ? { details: { trackingOpensAtFallback: true } } : {}),
+      // « En route » a avancé l'ouverture du partage de position (EN_ROUTE_OPENS_TRACKING).
+      ...(openedEarly ? { details: { trackingOpenedEarly: true } } : {}),
     });
     committed = { ride: finalRide, at: now };
     return { status: finalRide.status as string };
@@ -143,6 +178,8 @@ export async function runRideAction(
   if (committed) {
     const { ride, at } = committed as { ride: DocumentData; at: Timestamp };
     if (action === "accept") await notifyRideStatus("ride_accepted", id, ride, at);
+    else if (action === "en_route") await notifyRideStatus("ride_en_route", id, ride, at);
+    else if (action === "arrived") await notifyRideStatus("ride_arrived", id, ride, at);
     else if (action === "start") await notifyRideStatus("ride_started", id, ride, at);
     else if (action === "complete") await notifyRideStatus("ride_completed", id, ride, at);
     else await notifyRideAvailable(id, { excludeUids: [driverUid] });

@@ -98,6 +98,8 @@ const PERSONAL_BOOKING = {
   driverId: "chauffeur-externe",
   reservationDate: Timestamp.fromMillis(Date.UTC(2026, 9, 5, 12, 0)),
   createdAt: Timestamp.fromMillis(Date.UTC(2026, 9, 1, 12, 0)),
+  driverEnRouteAt: Timestamp.fromMillis(Date.UTC(2026, 9, 5, 11, 30)),
+  driverArrivedAt: Timestamp.fromMillis(Date.UTC(2026, 9, 5, 11, 55)),
 };
 const KEPT_SCALARS = [
   "prix", "status", "paymentStatus", "paymentId", "amountCaptured", "walletAmountCents", "cardAmountCents",
@@ -364,10 +366,13 @@ describe("suppression complète d'un client", () => {
     }
     expect(b1).toMatchObject({ prix: 76, status: "completed", paymentStatus: "captured" });
     expect(b1.actorUid).toBe(anon);
+    // M3d : dates d'étape (en route / arrivé) conservées, sans donnée personnelle.
+    expect(b1.driverEnRouteAt).toEqual(PERSONAL_BOOKING.driverEnRouteAt);
+    expect(b1.driverArrivedAt).toEqual(PERSONAL_BOOKING.driverArrivedAt);
     const b2 = (await get("bookings/b2")).data()!;
     expect(b2).toMatchObject({ prix: 50, status: "cancelled", paymentStatus: "refunded" });
     // Aucune clé hors liste blanche + champs ajoutés.
-    const allowed = new Set([...KEPT_SCALARS, "reservationDate", "createdAt", "userId", "actorUid", "depart", "arrivee", "pseudonymizedAt"]);
+    const allowed = new Set([...KEPT_SCALARS, "reservationDate", "createdAt", "userId", "actorUid", "depart", "arrivee", "pseudonymizedAt", "driverEnRouteAt", "driverArrivedAt"]);
     for (const k of Object.keys(b2)) expect(allowed.has(k as never), `clé inattendue ${k}`).toBe(true);
 
     // Devis invité de son e-mail : pseudonymisé ; celui d'un autre : intact.
