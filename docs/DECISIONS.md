@@ -208,6 +208,7 @@ Expo / React Native (TypeScript) ; appli **Chauffeur d'abord**, Client ensuite ;
 - Pas d'alerte admin : le journal d'audit suffit.
 - Expo injoignable : réponse normale (202), réessai au prochain retour au premier plan, aucune réattribution.
 - Branche `lot/2.5-jetons-push` depuis `main`, en parallèle de M3a.
+- Suppression de compte : les défis du compte sont **pseudonymisés** (uid retiré, jeton effacé) au lieu d'être supprimés, pour qu'ils continuent de compter dans les plafonds par jeton jusqu'à leur purge (24 h) ; ils ne sont plus vérifiables. Écart au critère « aucun `pushChallenges` du compte » du cadrage, accepté par Fayssal le 2026-12-11.
 
 ---
 

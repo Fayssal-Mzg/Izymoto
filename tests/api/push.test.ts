@@ -23,6 +23,7 @@ vi.mock("resend", () => ({
 
 import { POST as registerRoute } from "@/app/api/push/register/route";
 import { POST as unregisterRoute } from "@/app/api/push/unregister/route";
+import { POST as verifyRoute } from "@/app/api/push/verify/route";
 import { POST as ridesRoute } from "@/app/api/rides/[action]/route";
 import { POST as finalizeCard } from "@/app/api/finalize-card-booking/route";
 import { POST as finalizeDeferred } from "@/app/api/finalize-deferred-booking/route";
@@ -38,7 +39,7 @@ import { refreshRidePool } from "@/lib/rides/pool";
 import { notifyRidesAvailable } from "@/lib/push/events";
 import { processPushReceipts } from "@/lib/push/receipts";
 import { sendPush } from "@/lib/push/send";
-import { registerDevice, tokenHash } from "@/lib/push/tokens";
+import { PushRegistrationError, createChallenge, registerDevice, tokenHash } from "@/lib/push/tokens";
 import {
   createAuthUser,
   jsonRequest,
@@ -123,6 +124,18 @@ interface Actor {
 
 const reg = (token: string | undefined, body: unknown) => registerRoute(jsonRequest("/api/push/register", { token, body }));
 const unreg = (token: string | undefined, body: unknown) => unregisterRoute(jsonRequest("/api/push/unregister", { token, body }));
+const verify = (token: string | undefined, body: unknown) => verifyRoute(jsonRequest("/api/push/verify", { token, body }));
+
+// Défi reçu par le téléphone : lu dans le dernier message de défi envoyé à Expo (simulé).
+const challengeMessages = () => sentMessages().filter((m) => m.data?.type === "push_verify");
+const lastChallenge = (): string => challengeMessages().slice(-1)[0].data.challenge as string;
+
+// Prise de possession complète d'un jeton détenu par un autre compte : défi (202) puis preuve (200).
+async function takeOver(u: { idToken: string }, body: Record<string, unknown>) {
+  expect((await reg(u.idToken, body)).status).toBe(202);
+  const res = await verify(u.idToken, { token: body.token, challenge: lastChallenge() });
+  expect(res.status).toBe(200);
+}
 
 async function addDevice(u: Actor, app: "chauffeur" | "client", pushToken = newPushToken()): Promise<string> {
   const res = await reg(u.idToken, { token: pushToken, platform: "android", app });
@@ -271,19 +284,22 @@ describe("/api/push/register et /unregister", () => {
     expect(await count("pushTokens")).toBe(1);
   });
 
-  it("un même jeton enregistré par un second compte disparaît du premier", async () => {
+  it("un même jeton enregistré par un second compte reste au premier tant que la preuve n'est pas faite (202)", async () => {
     const a = await createAuthUser(uniqueEmail("a"));
     const b = await createAuthUser(uniqueEmail("b"));
     const body = good();
     await reg(a.idToken, body);
-    await reg(b.idToken, body);
+    const res = await reg(b.idToken, body);
+    expect(res.status).toBe(202);
+    expect(await res.json()).toEqual({ registered: false, verification: "sent" });
     const hash = tokenHash(body.token);
-    expect(await exists(`pushDevices/${a.uid}/devices/${hash}`)).toBe(false);
-    expect(await exists(`pushDevices/${b.uid}/devices/${hash}`)).toBe(true);
-    expect((await db().doc(`pushTokens/${hash}`).get()).data()?.uid).toBe(b.uid);
-    // L'ancien compte ne reçoit plus rien sur ce téléphone.
+    expect(await exists(`pushDevices/${a.uid}/devices/${hash}`)).toBe(true);
+    expect(await exists(`pushDevices/${b.uid}/devices/${hash}`)).toBe(false);
+    expect((await db().doc(`pushTokens/${hash}`).get()).data()?.uid).toBe(a.uid);
+    // L'ancien compte continue de recevoir ses notifications sur ce téléphone.
+    expoCalls = [];
     await sendPush([a.uid], "client", { title: "t", body: "b", data: { type: "ride_started", bookingId: "x" } });
-    expect(sendCalls()).toHaveLength(0);
+    expect(sentTokens()).toEqual([body.token]);
   });
 
   it("unregister : retire l'appareil du compte appelant, jamais celui d'un autre compte", async () => {
@@ -969,10 +985,12 @@ describe("jeton qui change de compte : journal d'audit", () => {
     await reg(a.idToken, body);
     await reg(a.idToken, body);
     expect(await logs()).toHaveLength(0);
-    await reg(b.idToken, body);
+    expect((await reg(b.idToken, body)).status).toBe(202);
+    expect(await logs()).toHaveLength(0);
+    await takeOver(b, body);
     const entries = await logs();
     expect(entries).toHaveLength(1);
-    expect(entries[0]).toMatchObject({ previousOwner: a.uid, newOwner: b.uid, actorUid: b.uid, tokenHash: tokenHash(token) });
+    expect(entries[0]).toMatchObject({ previousOwner: a.uid, newOwner: b.uid, actorUid: b.uid, tokenHash: tokenHash(token), verified: true });
     expect(JSON.stringify(entries[0])).not.toContain(token);
     await reg(b.idToken, body);
     expect(await logs()).toHaveLength(1);
@@ -986,8 +1004,8 @@ describe("suppression de compte : journal d'audit des jetons réattribués", () 
     const token = newPushToken();
     const body = { token, platform: "ios", app: "client" };
     await reg(a.idToken, body);
-    await reg(b.idToken, body); // a -> b
-    await reg(a.idToken, body); // b -> a
+    await takeOver(b, body); // a -> b
+    await takeOver(a, body); // b -> a
     const logs = async () => (await db().collection("auditLogs").where("action", "==", "push.token_reassigned").get()).docs.map((d) => d.data());
     expect(await logs()).toHaveLength(2);
 
@@ -1064,5 +1082,372 @@ describe("dernière passe : clés, bail, suppression en cours", () => {
     expect((await reg(u.idToken, body)).status).toBe(200);
     const other = await createAuthUser(uniqueEmail("normal"));
     expect((await reg(other.idToken, { ...body, token: newPushToken() })).status).toBe(200);
+  });
+});
+
+// ================================================================ propriété des jetons (lot 2.5, D-022)
+describe("propriété des jetons : preuve de possession pour les réattributions", () => {
+  const good = () => ({ token: newPushToken(), platform: "ios", app: "client" });
+  const ownedBy = async (hash: string) => (await db().doc(`pushTokens/${hash}`).get()).data()?.uid;
+  async function heldByA(label: string) {
+    const a = await createAuthUser(uniqueEmail(`${label}-a`));
+    const b = await createAuthUser(uniqueEmail(`${label}-b`));
+    const body = { token: newPushToken(), platform: "ios", app: "client" };
+    expect((await reg(a.idToken, body)).status).toBe(200);
+    return { a, b, body, hash: tokenHash(body.token) };
+  }
+  async function unchanged(x: { a: Actor; b: Actor; hash: string }) {
+    expect(await ownedBy(x.hash)).toBe(x.a.uid);
+    expect(await exists(`pushDevices/${x.a.uid}/devices/${x.hash}`)).toBe(true);
+    expect(await exists(`pushDevices/${x.b.uid}/devices/${x.hash}`)).toBe(false);
+    expect(await count("auditLogs")).toBe(0);
+  }
+
+  it("jeton libre ou déjà au compte : 200 immédiat, aucun défi ni envoi", async () => {
+    const a = await createAuthUser(uniqueEmail("libre"));
+    const body = good();
+    expect((await reg(a.idToken, body)).status).toBe(200);
+    expect(await (await reg(a.idToken, body)).json()).toEqual({ registered: true });
+    expect(await count("pushChallenges")).toBe(0);
+    expect(expoCalls).toHaveLength(0);
+  });
+
+  it("jeton détenu par A, enregistré par B : 202, A garde tout, un seul défi, un seul envoi, texte neutre", async () => {
+    const x = await heldByA("defi");
+    const res = await reg(x.b.idToken, x.body);
+    expect(res.status).toBe(202);
+    expect(await res.json()).toEqual({ registered: false, verification: "sent" });
+    await unchanged(x);
+    expect(await count(`pushDevices/${x.b.uid}/devices`)).toBe(0);
+    expect(await count("pushChallenges")).toBe(1);
+    expect(sendCalls()).toHaveLength(1);
+    const msgs = sentMessages();
+    expect(msgs).toHaveLength(1);
+    expect(msgs[0].to).toBe(x.body.token);
+    expect(msgs[0].title).toBe("Vérification de votre appareil");
+    expect(Object.keys(msgs[0].data).sort()).toEqual(["challenge", "type"]);
+    expect(msgs[0].data.type).toBe("push_verify");
+    expect(msgs[0].data.challenge).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    // Le défi n'est jamais stocké en clair : seule son empreinte est l'identifiant du document.
+    const doc = (await db().collection("pushChallenges").get()).docs[0];
+    expect(doc.id).toBe(tokenHash(msgs[0].data.challenge));
+    expect(JSON.stringify(doc.data())).not.toContain(msgs[0].data.challenge);
+    expect(doc.data()).toMatchObject({ uid: x.b.uid, tokenHash: x.hash });
+    const ttl = doc.data().expiresAt.toMillis() - doc.data().createdAt.toMillis();
+    expect(ttl).toBe(10 * 60 * 1000);
+  });
+
+  it("un second enregistrement tant que le défi est actif : 202, pas de nouveau défi ni d'envoi", async () => {
+    const x = await heldByA("actif");
+    await reg(x.b.idToken, x.body);
+    expect((await reg(x.b.idToken, x.body)).status).toBe(202);
+    expect(await count("pushChallenges")).toBe(1);
+    expect(sendCalls()).toHaveLength(1);
+  });
+
+  it("verify avec le bon défi : le jeton passe à B, A le perd, audit verified:true, défi consommé", async () => {
+    const x = await heldByA("ok");
+    await reg(x.b.idToken, x.body);
+    const challenge = lastChallenge();
+    const res = await verify(x.b.idToken, { token: x.body.token, challenge });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ registered: true });
+    expect(await ownedBy(x.hash)).toBe(x.b.uid);
+    expect(await exists(`pushDevices/${x.a.uid}/devices/${x.hash}`)).toBe(false);
+    expect((await db().doc(`pushDevices/${x.b.uid}/devices/${x.hash}`).get()).data()).toMatchObject({ token: x.body.token, platform: "ios", app: "client" });
+    expect(await count("pushChallenges")).toBe(0);
+    const logs = (await db().collection("auditLogs").where("action", "==", "push.token_reassigned").get()).docs.map((d) => d.data());
+    expect(logs).toHaveLength(1);
+    expect(logs[0]).toMatchObject({ previousOwner: x.a.uid, newOwner: x.b.uid, actorUid: x.b.uid, tokenHash: x.hash, verified: true });
+    expect(JSON.stringify(logs[0])).not.toContain(x.body.token);
+    // Usage unique : rejouer le même défi est refusé.
+    expect((await verify(x.b.idToken, { token: x.body.token, challenge })).status).toBe(403);
+  });
+
+  it("verify refusé : défi d'un autre compte (A propriétaire, ou C), jeton différent, défi inventé — rien ne change", async () => {
+    const x = await heldByA("refus");
+    const c = await createAuthUser(uniqueEmail("refus-c"));
+    await reg(x.b.idToken, x.body);
+    const challenge = lastChallenge();
+    for (const caller of [x.a, c]) {
+      const res = await verify(caller.idToken, { token: x.body.token, challenge });
+      expect(res.status).toBe(403);
+      expect((await res.json()).code).toBe("VERIFICATION_FAILED");
+    }
+    expect((await verify(x.b.idToken, { token: newPushToken(), challenge })).status).toBe(403);
+    expect((await verify(x.b.idToken, { token: x.body.token, challenge: "A".repeat(43) })).status).toBe(403);
+    await unchanged(x);
+    expect(await count("pushChallenges")).toBe(1); // le défi n'a pas été consommé par ces essais
+    expect(await count(`pushDevices/${c.uid}/devices`)).toBe(0);
+  });
+
+  it("verify refusé : défi expiré (rien ne change)", async () => {
+    const x = await heldByA("exp");
+    await reg(x.b.idToken, x.body);
+    const challenge = lastChallenge();
+    await db().doc(`pushChallenges/${tokenHash(challenge)}`).update({ expiresAt: Timestamp.fromMillis(Date.now() - 1000) });
+    expect((await verify(x.b.idToken, { token: x.body.token, challenge })).status).toBe(403);
+    await unchanged(x);
+  });
+
+  it("verify refusé pendant une suppression de compte (409 ACCOUNT_DELETING), rien ne change", async () => {
+    const x = await heldByA("sup");
+    await reg(x.b.idToken, x.body);
+    const challenge = lastChallenge();
+    await db().collection("users").doc(x.b.uid).set({ deletionPseudonym: "supprime_abc" });
+    const res = await verify(x.b.idToken, { token: x.body.token, challenge });
+    expect(res.status).toBe(409);
+    expect((await res.json()).code).toBe("ACCOUNT_DELETING");
+    await unchanged(x);
+  });
+
+  it("verify : 401 sans jeton Firebase, 400 corps invalide, uid du corps ignoré", async () => {
+    const x = await heldByA("val");
+    await reg(x.b.idToken, x.body);
+    const challenge = lastChallenge();
+    expect((await verify(undefined, { token: x.body.token, challenge })).status).toBe(401);
+    expect((await verify("jeton.invalide", { token: x.body.token, challenge })).status).toBe(401);
+    expect((await verify(x.b.idToken, { challenge })).status).toBe(400);
+    expect((await verify(x.b.idToken, { token: x.body.token })).status).toBe(400);
+    expect((await verify(x.b.idToken, { token: x.body.token, challenge: "court" })).status).toBe(400);
+    expect((await verify(x.b.idToken, {})).status).toBe(400);
+    // Un uid glissé dans le corps pour se faire passer pour A : ignoré, l'appelant reste C.
+    const c = await createAuthUser(uniqueEmail("val-c"));
+    expect((await verify(c.idToken, { token: x.body.token, challenge, uid: x.b.uid, userId: x.b.uid })).status).toBe(403);
+    await unchanged(x);
+  });
+
+  it("register avec uid dans le corps : ignoré, le défi est créé pour l'appelant", async () => {
+    const x = await heldByA("uidcorps");
+    expect((await reg(x.b.idToken, { ...x.body, uid: x.a.uid, userId: x.a.uid })).status).toBe(202);
+    expect((await db().collection("pushChallenges").get()).docs[0].data().uid).toBe(x.b.uid);
+  });
+
+  it("attaquant qui connaît le jeton sans le défi : 20 essais refusés (403), puis 429, jamais de prise", async () => {
+    const x = await heldByA("brute");
+    await reg(x.b.idToken, x.body);
+    const { randomBytes } = await import("node:crypto");
+    const guess = () => verify(x.b.idToken, { token: x.body.token, challenge: randomBytes(32).toString("base64url") });
+    for (let i = 0; i < 20; i += 1) expect((await guess()).status).toBe(403);
+    for (let i = 0; i < 5; i += 1) expect((await guess()).status).toBe(429);
+    await unchanged(x);
+  });
+
+  it("plafond de verify : le 21e essai de l'heure est refusé même avec le bon défi, et le compteur repart après une heure", async () => {
+    const x = await heldByA("v21");
+    await reg(x.b.idToken, x.body);
+    const challenge = lastChallenge();
+    for (let i = 0; i < 20; i += 1) await verify(x.b.idToken, { token: x.body.token, challenge: "A".repeat(43) });
+    const res = await verify(x.b.idToken, { token: x.body.token, challenge });
+    expect(res.status).toBe(429);
+    expect((await res.json()).code).toBe("TOO_MANY_ATTEMPTS");
+    await unchanged(x);
+    await db().doc(`pushVerifyAttempts/${x.b.uid}`).update({ windowStart: Timestamp.fromMillis(Date.now() - 61 * 60 * 1000) });
+    expect((await verify(x.b.idToken, { token: x.body.token, challenge })).status).toBe(200);
+  });
+
+  it("plafond par compte : 5 défis par heure, le 6e donne 429 sans envoi", async () => {
+    const b = await createAuthUser(uniqueEmail("cap-b"));
+    for (let i = 0; i < 6; i += 1) {
+      const owner = await createAuthUser(uniqueEmail(`cap-o${i}`));
+      const body = good();
+      await reg(owner.idToken, body);
+      const res = await reg(b.idToken, body);
+      expect(res.status).toBe(i < 5 ? 202 : 429);
+    }
+    expect(await count("pushChallenges")).toBe(5);
+    expect(sendCalls()).toHaveLength(5);
+  });
+
+  const seedChallenges = async (tokenH: string, k: number, ageMs: number, uid: string | null = "autre-compte") => {
+    for (let i = 0; i < k; i += 1) {
+      await db().collection("pushChallenges").add({
+        uid,
+        tokenHash: tokenH,
+        createdAt: Timestamp.fromMillis(Date.now() - ageMs),
+        expiresAt: Timestamp.fromMillis(Date.now() - ageMs + 10 * 60 * 1000),
+      });
+    }
+  };
+
+  it("plafond par jeton, délai : la 2e demande d'un compte moins de 2 minutes après son défi donne 429 sans envoi ; après 2 minutes, 202", async () => {
+    const x = await heldByA("gap");
+    expect((await reg(x.b.idToken, x.body)).status).toBe(202);
+    const [first] = (await db().collection("pushChallenges").get()).docs;
+    await first.ref.update({ expiresAt: Timestamp.fromMillis(Date.now() - 1000) });
+    expect((await reg(x.b.idToken, x.body)).status).toBe(429);
+    expect(sendCalls()).toHaveLength(1);
+    await first.ref.update({ createdAt: Timestamp.fromMillis(Date.now() - 121 * 1000) });
+    expect((await reg(x.b.idToken, x.body)).status).toBe(202);
+    expect(sendCalls()).toHaveLength(2);
+  });
+
+  it("plafond par jeton, heure : 10 défis dans l'heure (tous espacés de plus de 2 min) donnent 429", async () => {
+    const x = await heldByA("hr");
+    await seedChallenges(x.hash, 1, 3 * 60 * 60 * 1000, x.b.uid); // ce n'est plus la première demande de B
+    await seedChallenges(x.hash, 10, 30 * 60 * 1000);
+    expect((await reg(x.b.idToken, x.body)).status).toBe(429);
+    expect(sendCalls()).toHaveLength(0);
+  });
+
+  it("plafond par jeton, jour : 20 défis en 24 h donnent 429, 19 laissent passer", async () => {
+    const x = await heldByA("day");
+    await seedChallenges(x.hash, 1, 3 * 60 * 60 * 1000, x.b.uid);
+    await seedChallenges(x.hash, 18, 5 * 60 * 60 * 1000);
+    expect((await reg(x.b.idToken, x.body)).status).toBe(202);
+    const y = await heldByA("day2");
+    await seedChallenges(y.hash, 1, 3 * 60 * 60 * 1000, y.b.uid);
+    await seedChallenges(y.hash, 19, 5 * 60 * 60 * 1000);
+    expect((await reg(y.b.idToken, y.body)).status).toBe(429);
+    expect(await count("pushChallenges")).toBe(40);
+  });
+
+  it("la première demande d'un compte pour un jeton passe les plafonds par jeton même épuisés ; sa 2e demande y est soumise", async () => {
+    const x = await heldByA("first");
+    const e1 = await createAuthUser(uniqueEmail("first-e1"));
+    const e2 = await createAuthUser(uniqueEmail("first-e2"));
+    const holder = await createAuthUser(uniqueEmail("first-holder"));
+    // Deux comptes d'attaquant épuisent le jeton : délai, heure et jour.
+    await seedChallenges(x.hash, 10, 1000, e1.uid);
+    await seedChallenges(x.hash, 10, 1000, e2.uid);
+    expect((await reg(holder.idToken, x.body)).status).toBe(202); // nouveau détenteur : 1re demande
+    expect(challengeMessages()).toHaveLength(1);
+    const [mine] = (await db().collection("pushChallenges").where("uid", "==", holder.uid).get()).docs;
+    await mine.ref.update({ expiresAt: Timestamp.fromMillis(Date.now() - 1000) });
+    expect((await reg(holder.idToken, x.body)).status).toBe(429); // 2e demande dans les 24 h
+    expect(challengeMessages()).toHaveLength(1);
+  });
+
+  it("la première demande reste soumise au plafond par compte (5 par heure)", async () => {
+    const x = await heldByA("first5");
+    await seedChallenges("autre-jeton", 5, 1000, x.b.uid);
+    expect((await reg(x.b.idToken, x.body)).status).toBe(429);
+  });
+
+  it("l'ancien propriétaire n'est pas bloqué par les plafonds par jeton, mais a son propre plafond de 5 par 24 h sur ce jeton", async () => {
+    const x = await heldByA("exempt");
+    await takeOver(x.b, x.body); // A perd le jeton au profit de B (preuve faite) : A devient l'ancien propriétaire
+    expect((await db().doc(`pushTokens/${x.hash}`).get()).data()?.previousOwner).toBe(x.a.uid);
+    await seedChallenges(x.hash, 20, 1000); // les plafonds par jeton sont épuisés
+    await seedChallenges(x.hash, 3, 5 * 60 * 60 * 1000, x.a.uid); // 3 défis de A sur ce jeton dans les 24 h
+    expect((await reg(x.a.idToken, x.body)).status).toBe(202); // 4e
+    const expire = async () => {
+      for (const d of (await db().collection("pushChallenges").where("uid", "==", x.a.uid).get()).docs) await d.ref.update({ expiresAt: Timestamp.fromMillis(Date.now() - 1000) });
+    };
+    await expire();
+    expect((await reg(x.a.idToken, x.body)).status).toBe(202); // 5e
+    await expire();
+    expect((await reg(x.a.idToken, x.body)).status).toBe(429); // 6e : plafond propre de l'ancien propriétaire
+  });
+
+  it("compte en cours de suppression : createChallenge refuse (409 ACCOUNT_DELETING), sans défi ni envoi", async () => {
+    const x = await heldByA("delchal409");
+    await db().collection("users").doc(x.b.uid).set({ deletionPseudonym: "supprime_abc" });
+    await expect(createChallenge(x.b.uid, { token: x.body.token, platform: "ios", app: "client" })).rejects.toMatchObject({ status: 409, code: "ACCOUNT_DELETING" });
+    expect(await count("pushChallenges")).toBe(0);
+    const res = await reg(x.b.idToken, x.body);
+    expect(res.status).toBe(409);
+    expect(await count("pushChallenges")).toBe(0);
+    expect(sendCalls()).toHaveLength(0);
+    // Suppression échouée : le compte redevient normal.
+    await db().collection("users").doc(x.b.uid).set({ deletionPseudonym: "supprime_abc", deletionFailedAt: Timestamp.now() });
+    expect((await reg(x.b.idToken, x.body)).status).toBe(202);
+  });
+
+  it("l'ancien propriétaire reste soumis au plafond par compte (5 par heure)", async () => {
+    const x = await heldByA("exempt5");
+    await takeOver(x.b, x.body);
+    await seedChallenges("autre-jeton", 5, 1000, x.a.uid);
+    expect((await reg(x.a.idToken, x.body)).status).toBe(429);
+  });
+
+  it("journalisation : un 429 et un verify refusé laissent une trace (uid + empreinte), jamais le jeton ni le défi", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const x = await heldByA("trace");
+      const c = await createAuthUser(uniqueEmail("trace-c"));
+      await seedChallenges(x.hash, 1, 3 * 60 * 60 * 1000, c.uid); // pas la première demande de C
+      await reg(x.b.idToken, x.body);
+      const challenge = lastChallenge();
+      expect((await reg(c.idToken, x.body)).status).toBe(429);
+      expect((await verify(c.idToken, { token: x.body.token, challenge })).status).toBe(403);
+      const lines = warn.mock.calls.map((a) => a.join(" "));
+      expect(lines.some((l) => l.includes("[push/register]") && l.includes(c.uid) && l.includes(x.hash))).toBe(true);
+      expect(lines.some((l) => l.includes("[push/verify]") && l.includes(c.uid) && l.includes(x.hash))).toBe(true);
+      for (const l of lines) {
+        expect(l).not.toContain(x.body.token);
+        expect(l).not.toContain(challenge);
+      }
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it("les plafonds ne comptent que la dernière heure", async () => {
+    const x = await heldByA("heure");
+    await reg(x.b.idToken, x.body);
+    const old = Timestamp.fromMillis(Date.now() - 2 * 60 * 60 * 1000);
+    for (const d of (await db().collection("pushChallenges").get()).docs) await d.ref.update({ createdAt: old, expiresAt: old });
+    expect((await reg(x.b.idToken, x.body)).status).toBe(202);
+    expect(sendCalls()).toHaveLength(2);
+  });
+
+  it.each(["down", "http500", "badjson", "slow"] as const)("Expo injoignable (%s) : 202, aucune réattribution, aucune exception", async (mode) => {
+    const x = await heldByA(`panne-${mode}`);
+    expoMode = mode;
+    const res = await reg(x.b.idToken, x.body);
+    expect(res.status).toBe(202);
+    await unchanged(x);
+    expect(await count("pushChallenges")).toBe(1);
+  }, 10000);
+
+  it("la suppression du compte rend ses défis inutilisables (uid retiré) mais les garde pour les plafonds, sans toucher ceux des autres", async () => {
+    const x = await heldByA("delchal");
+    const y = await heldByA("delchal2");
+    await reg(x.b.idToken, x.body);
+    const challenge = lastChallenge();
+    await reg(y.b.idToken, y.body);
+    expect(await count("pushChallenges")).toBe(2);
+    await deleteAccount(x.b.uid, { uid: x.b.uid, role: "self" });
+    const docs = (await db().collection("pushChallenges").get()).docs.map((d) => d.data());
+    expect(docs).toHaveLength(2);
+    expect(docs.filter((d) => d.uid === null)).toHaveLength(1);
+    expect(docs.filter((d) => d.uid === y.b.uid)).toHaveLength(1);
+    expect(JSON.stringify(docs)).not.toContain(x.b.uid);
+    expect(docs.every((d) => !("token" in d && d.uid === null))).toBe(true);
+    // Le défi du compte supprimé ne peut plus être vérifié, par personne.
+    expect((await verify(y.b.idToken, { token: x.body.token, challenge })).status).toBe(403);
+    expect(await ownedBy(x.hash)).toBe(x.a.uid);
+  });
+
+  it("créer puis supprimer des comptes ne remet pas à zéro le plafond par jeton", async () => {
+    const x = await heldByA("recycle");
+    await db().collection("pushChallenges").add({ uid: x.b.uid, tokenHash: x.hash, createdAt: Timestamp.fromMillis(Date.now() - 3 * 60 * 60 * 1000), expiresAt: Timestamp.fromMillis(Date.now() - 3 * 60 * 60 * 1000) });
+    for (let i = 0; i < 20; i += 1) {
+      await db().collection("pushChallenges").add({ uid: null, tokenHash: x.hash, createdAt: Timestamp.fromMillis(Date.now() - 3 * 60 * 60 * 1000), expiresAt: Timestamp.fromMillis(Date.now() - 3 * 60 * 60 * 1000) });
+    }
+    expect((await reg(x.b.idToken, x.body)).status).toBe(429);
+  });
+
+  it("la tâche cron purge les défis créés il y a plus de 24 h, garde les récents même expirés et les actifs", async () => {
+    const x = await heldByA("purge");
+    const y = await heldByA("purge2");
+    const z = await heldByA("purge3");
+    await reg(x.b.idToken, x.body);
+    await reg(y.b.idToken, y.body);
+    await reg(z.b.idToken, z.body);
+    const ids = async (uid: string) => (await db().collection("pushChallenges").where("uid", "==", uid).get()).docs[0];
+    const old = Timestamp.fromMillis(Date.now() - 25 * 60 * 60 * 1000);
+    await (await ids(x.b.uid)).ref.update({ createdAt: old, expiresAt: old });
+    await (await ids(y.b.uid)).ref.update({ createdAt: Timestamp.fromMillis(Date.now() - 2 * 60 * 60 * 1000), expiresAt: Timestamp.fromMillis(Date.now() - 1000) });
+    await db().doc(`pushVerifyAttempts/${x.b.uid}`).set({ windowStart: old, count: 3 });
+    await db().doc(`pushVerifyAttempts/${y.b.uid}`).set({ windowStart: Timestamp.now(), count: 3 });
+    const res = await cronPushReceipts(new Request("http://localhost/api/cron/push-receipts", { headers: { authorization: `Bearer ${CRON_SECRET}` } }));
+    expect(res.status).toBe(200);
+    expect((await res.json()).purgedChallenges).toBe(1);
+    const left = (await db().collection("pushChallenges").get()).docs.map((d) => d.data().uid).sort();
+    expect(left).toEqual([y.b.uid, z.b.uid].sort());
+    expect(await exists(`pushVerifyAttempts/${x.b.uid}`)).toBe(false);
+    expect(await exists(`pushVerifyAttempts/${y.b.uid}`)).toBe(true);
   });
 });

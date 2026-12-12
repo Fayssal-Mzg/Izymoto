@@ -113,3 +113,31 @@ async function handleTickets(batch: PushTarget[], tickets: ExpoTicket[], summary
     await wb.commit().catch((err) => console.error("[push] accusés non enregistrés:", err));
   }
 }
+
+// Défi de preuve de possession (lot 2.5) : notification visible au texte neutre envoyée à UN
+// jeton précis. Ne lève jamais d'exception ; true si Expo a accepté le message.
+export async function sendPushVerification(token: string, challenge: string): Promise<boolean> {
+  const timer = new AbortController();
+  let timeout: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const headers = expoHeaders();
+    if (!headers) return false;
+    timeout = setTimeout(() => timer.abort(), EXPO_TIMEOUT_MS);
+    const res = await fetch(EXPO_SEND_URL, {
+      method: "POST",
+      headers,
+      signal: timer.signal,
+      body: JSON.stringify([
+        { to: token, title: "Vérification de votre appareil", body: "Confirmation de la connexion de cet appareil.", data: { type: "push_verify", challenge }, priority: "high" },
+      ]),
+    });
+    if (!res.ok) throw new Error(`Expo a répondu ${res.status}`);
+    const tickets = ((await res.json()) as { data?: ExpoTicket[] }).data ?? [];
+    return tickets[0]?.status === "ok";
+  } catch (err) {
+    console.error("[push] défi non envoyé:", err instanceof Error ? err.message : err);
+    return false;
+  } finally {
+    if (timeout) clearTimeout(timeout);
+  }
+}
