@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Alert, Linking, View } from "react-native";
 import { Redirect, useLocalSearchParams, useRouter } from "expo-router";
 import {
@@ -62,20 +62,25 @@ function Detail({ bookingId, uid }: { bookingId: string; uid: string }) {
   const [error, setError] = useState<string | null>(null);
   const [releasing, setReleasing] = useState(false);
   const [reason, setReason] = useState("");
+  // Une seule confirmation ouverte à la fois (double appui rapide).
+  const pending = useRef(false);
 
   const leave = (to: "/" | "/mes-courses") => router.replace(to);
 
   // Confirmation explicite, puis appel serveur. Message d'erreur lisible, jamais brut.
   const confirmAndRun = (action: RideAction, reasonText?: string) => {
+    if (pending.current || busy) return;
+    pending.current = true;
     const copy = ACTION_COPY[action];
     Alert.alert(copy.title, copy.message, [
-      { text: "Annuler", style: "cancel" },
+      { text: "Annuler", style: "cancel", onPress: () => { pending.current = false; } },
       {
         text: copy.confirm,
         style: action === "release" ? "destructive" : "default",
         onPress: () => {
           void (async () => {
             setBusy(true);
+            pending.current = false;
             setError(null);
             try {
               await runRideAction(action, bookingId, reasonText);
@@ -95,7 +100,7 @@ function Detail({ bookingId, uid }: { bookingId: string; uid: string }) {
           })();
         },
       },
-    ]);
+    ], { cancelable: true, onDismiss: () => { pending.current = false; } });
   };
 
   const submitRelease = () => {

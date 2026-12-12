@@ -139,6 +139,12 @@ export default function SuiviCoursePage() {
     return unsubscribe;
   }, [user, bookingId]);
 
+  // Nouvelle fenêtre de partage : le compteur d'essais repart de zéro.
+  useEffect(() => {
+    readFailures.current = 0;
+    setPositionUnavailable(false);
+  }, [opensAtMs]);
+
   // Position : écoutée seulement tant que la course est suivie ET la fenêtre ouverte. La fin du
   // suivi vient du statut de la course, jamais d'un refus de lecture : un refus déclenche de
   // nouveaux essais. Se réabonne si trackingOpensAt change.

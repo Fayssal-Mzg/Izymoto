@@ -259,7 +259,7 @@ async function main() {
     },
     seed_bk_assigned: {
       ...R.assigned, ...walletPaid(PRICE.parisRoissy), ...share(PRICE.parisRoissy), userId: C.client.uid, accountType: "registered",
-      status: "assigned", driverId: C.driver.uid, driverAcceptedAt: ts(at(-1, 19)), driverEnRouteAt: ts(at(-1, 19, 30)), createdAt: ts(at(-2, 10)), updatedAt: ts(at(-1, 19)),
+      status: "assigned", driverId: C.driver.uid, driverAcceptedAt: ts(at(-1, 19)), driverEnRouteAt: ts(new Date(now.getTime() - 10 * 60_000)), createdAt: ts(at(-2, 10)), updatedAt: ts(at(-1, 19)),
     },
     seed_bk_done: {
       ...R.done, ...walletPaid(PRICE.parisParis), ...share(PRICE.parisParis), userId: C.client.uid, accountType: "registered",
