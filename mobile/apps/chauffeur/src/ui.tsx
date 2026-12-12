@@ -99,6 +99,22 @@ export function Button({
   );
 }
 
+export function Card({ children }: { children: ReactNode }) {
+  return <View style={styles.card}>{children}</View>;
+}
+
+export function Chip({ label, tone = "neutral" }: { label: string; tone?: "neutral" | "success" | "warning" }) {
+  return (
+    <View style={[styles.chip, tone === "success" && { backgroundColor: "#DDF5EC" }, tone === "warning" && { backgroundColor: "#FFF1CC" }]}>
+      <Text style={styles.chipLabel}>{label}</Text>
+    </View>
+  );
+}
+
+export function Heading({ children }: { children: ReactNode }) {
+  return <Text style={styles.heading}>{children}</Text>;
+}
+
 export function Field(props: TextInputProps & { label: string }) {
   const { label, style, ...rest } = props;
   return (
@@ -121,6 +137,10 @@ const styles = StyleSheet.create({
   title: { fontSize: 26, fontWeight: "700", color: colors.navy },
   body: { fontSize: 16, lineHeight: 23, color: colors.text },
   error: { fontSize: 15, color: colors.danger },
+  heading: { fontSize: 18, fontWeight: "700", color: colors.navy },
+  card: { backgroundColor: colors.white, borderWidth: 1, borderColor: colors.border, borderRadius: 12, padding: 16, gap: 8 },
+  chip: { alignSelf: "flex-start", backgroundColor: "#ECE8DC", borderRadius: 999, paddingHorizontal: 10, paddingVertical: 4 },
+  chipLabel: { fontSize: 13, fontWeight: "600", color: colors.navy },
   label: { fontSize: 14, fontWeight: "600", color: colors.text },
   input: {
     borderWidth: 1,

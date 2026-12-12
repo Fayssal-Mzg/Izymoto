@@ -1,0 +1,188 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import AsyncStorage from "@react-native-async-storage/async-storage";
+import type { Unsubscribe } from "firebase/firestore";
+import {
+  filterHidden,
+  hideRide,
+  listenErrorMessage,
+  mergeDriverRides,
+  parseHidden,
+  purgeHidden,
+  subscribeActiveRides,
+  subscribeBooking,
+  subscribeHistoryRides,
+  subscribePool,
+  subscribePoolRide,
+  type ActiveRide,
+  type HiddenRides,
+  type HistoryRide,
+  type PoolRide,
+  type RideLookup,
+} from "@izymoto/shared";
+
+const HIDDEN_KEY = "izymoto.rides.hidden.";
+
+export interface ListState<T> {
+  items: T[];
+  loading: boolean;
+  error: string | null;
+}
+
+// Offres du pool en temps réel. L'écoute n'existe que si `enabled` (chauffeur actif ET en service).
+// `stop()` coupe l'écoute immédiatement : à appeler AVANT de passer hors service, pour que le
+// serveur ne refuse pas une écoute encore ouverte.
+export function usePool(enabled: boolean) {
+  const [state, setState] = useState<ListState<PoolRide>>({ items: [], loading: false, error: null });
+  const unsubscribe = useRef<Unsubscribe | null>(null);
+
+  const stop = useCallback(() => {
+    unsubscribe.current?.();
+    unsubscribe.current = null;
+  }, []);
+
+  useEffect(() => {
+    if (!enabled) {
+      stop();
+      setState({ items: [], loading: false, error: null });
+      return;
+    }
+    setState((s) => ({ ...s, loading: true, error: null }));
+    unsubscribe.current = subscribePool(
+      (items) => setState({ items, loading: false, error: null }),
+      (error) => {
+        // Refus (hors service, compte non validé) ou panne : message lisible, écoute terminée.
+        stop();
+        setState({ items: [], loading: false, error: listenErrorMessage(error).message });
+      }
+    );
+    return stop;
+  }, [enabled, stop]);
+
+  return { ...state, stop };
+}
+
+// Offres masquées sur cet appareil (par compte). Purge : seules les offres encore dans le pool restent.
+export function useHiddenRides(uid: string) {
+  const [hidden, setHidden] = useState<HiddenRides>({});
+  const [loaded, setLoaded] = useState(false);
+  const key = HIDDEN_KEY + uid;
+
+  useEffect(() => {
+    let cancelled = false;
+    void AsyncStorage.getItem(key)
+      .catch(() => null)
+      .then((raw) => {
+        if (cancelled) return;
+        setHidden(parseHidden(raw));
+        setLoaded(true);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [key]);
+
+  const save = useCallback(
+    (next: HiddenRides) => {
+      setHidden(next);
+      void AsyncStorage.setItem(key, JSON.stringify(next)).catch(() => undefined);
+    },
+    [key]
+  );
+
+  const hide = useCallback((bookingId: string) => save(hideRide(hidden, bookingId)), [hidden, save]);
+
+  // À appeler avec la liste complète du pool (jamais pendant un chargement ni après une erreur).
+  const purge = useCallback(
+    (poolIds: string[]) => {
+      if (!loaded) return;
+      const next = purgeHidden(hidden, poolIds);
+      if (Object.keys(next).length !== Object.keys(hidden).length) save(next);
+    },
+    [hidden, loaded, save]
+  );
+
+  const visible = useCallback(<T extends { id: string }>(rides: T[]) => filterHidden(rides, hidden), [hidden]);
+  return { hidden, loaded, hide, purge, visible };
+}
+
+// Mes courses : en cours / à venir (réservation complète) et historique, fusionnés comme sur le site.
+export function useMyRides(uid: string) {
+  const [active, setActive] = useState<ActiveRide[]>([]);
+  const [history, setHistory] = useState<HistoryRide[]>([]);
+  const [loading, setLoading] = useState({ active: true, history: true });
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setLoading({ active: true, history: true });
+    setError(null);
+    const fail = (error: unknown) => {
+      setError(listenErrorMessage(error).kind === "denied" ? "Vos courses ne sont pas accessibles pour le moment." : listenErrorMessage(error).message);
+      setLoading({ active: false, history: false });
+    };
+    const stopActive = subscribeActiveRides(
+      uid,
+      (rides) => {
+        setActive(rides);
+        setLoading((l) => ({ ...l, active: false }));
+      },
+      fail
+    );
+    const stopHistory = subscribeHistoryRides(
+      uid,
+      (rides) => {
+        setHistory(rides);
+        setLoading((l) => ({ ...l, history: false }));
+      },
+      fail
+    );
+    return () => {
+      stopActive();
+      stopHistory();
+    };
+  }, [uid]);
+
+  return { ...mergeDriverRides(active, history), loading: loading.active || loading.history, error };
+}
+
+export type DetailState = { status: "loading" } | ({ status: "ready" } & RideLookup) | { status: "denied" };
+
+// Détail d'une course : `bookings/{id}` si elle est à moi et en cours, sinon `ridePool/{id}`, sinon
+// « plus disponible ». `reload` relance les deux lectures (après une action : les droits de lecture
+// changent, et Firestore ferme une écoute refusée).
+export function useRideDetail(bookingId: string) {
+  const [booking, setBooking] = useState<{ done: boolean; ride: ActiveRide | null }>({ done: false, ride: null });
+  const [pool, setPool] = useState<{ done: boolean; ride: PoolRide | null; denied: boolean }>({ done: false, ride: null, denied: false });
+  const [version, setVersion] = useState(0);
+
+  useEffect(() => {
+    setBooking({ done: false, ride: null });
+    setPool({ done: false, ride: null, denied: false });
+    const stopBooking = subscribeBooking(
+      bookingId,
+      (ride) => setBooking({ done: true, ride }),
+      // Course d'un autre ou terminée : pas lisible dans `bookings`, c'est normal.
+      () => setBooking({ done: true, ride: null })
+    );
+    const stopPool = subscribePoolRide(
+      bookingId,
+      (ride) => setPool({ done: true, ride, denied: false }),
+      (error) => setPool({ done: true, ride: null, denied: listenErrorMessage(error).kind === "denied" })
+    );
+    return () => {
+      stopBooking();
+      stopPool();
+    };
+  }, [bookingId, version]);
+
+  const reload = useCallback(() => setVersion((v) => v + 1), []);
+
+  let state: DetailState;
+  if (!booking.done || !pool.done) {
+    // Une course à moi s'affiche dès que sa réservation est lue, sans attendre le pool.
+    state = booking.ride ? { status: "ready", kind: "active", ride: booking.ride } : { status: "loading" };
+  } else if (booking.ride) state = { status: "ready", kind: "active", ride: booking.ride };
+  else if (pool.ride) state = { status: "ready", kind: "pool", ride: pool.ride };
+  else if (pool.denied) state = { status: "denied" };
+  else state = { status: "ready", kind: "gone" };
+  return { state, reload };
+}
