@@ -13,5 +13,9 @@ export default defineConfig({
     hookTimeout: 30000,
     // Les suites partagent la même instance d'émulateur : exécution séquentielle.
     fileParallelism: false,
+    // Un seul processus enfant, fichiers à la suite : évite le plantage « Channel closed » (worker
+    // tué en cours de suite) observé avec un processus par fichier.
+    pool: "forks",
+    poolOptions: { forks: { singleFork: true } },
   },
 });
