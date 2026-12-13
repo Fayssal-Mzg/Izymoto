@@ -143,13 +143,15 @@ describe("earningsFor", () => {
         ride({ id: "a", paymentStatus: "released" }),
         ride({ id: "b", status: "completed_by_driver", paymentStatus: "action_required", driverShareCents: 1000 }),
         ride({ id: "c", paymentStatus: null, driverShareCents: 500 }),
+        ride({ id: "d", paymentStatus: "paid_wallet", driverShareCents: 700 }),
       ],
       WEEK
     );
     expect(e.counted.find((l) => l.ride.id === "a")?.state).toBe("notCounted");
     expect(e.counted.find((l) => l.ride.id === "b")?.state).toBe("pending");
-    expect(e.counted.find((l) => l.ride.id === "c")?.state).toBe("collected");
-    expect(e.totalCents).toBe(1500);
+    expect(e.counted.find((l) => l.ride.id === "c")?.state).toBe("paymentUnknown");
+    expect(e.counted.find((l) => l.ride.id === "d")?.state).toBe("collected");
+    expect(e.totalCents).toBe(1700);
   });
   it("bornes : lundi 00:00 inclus, lundi suivant 00:00 exclu, dimanche 23:59 inclus", () => {
     const at = (d: Date, id: string) => ride({ id, reservationDate: d, driverShareCents: 100 });
@@ -173,7 +175,7 @@ describe("earningsFor", () => {
   });
   it("parts hostiles : jamais comptées, jamais recalculées depuis le prix", () => {
     const bad = [null, -1, NaN, Infinity, 12.5, "8000", {}, [], undefined, Number.MAX_SAFE_INTEGER + 2];
-    const rides = bad.map((v, i) => hydrateHistoryRide(`h${i}`, { status: "completed", prix: 100, driverShareCents: v, reservationDate: local(2026, 12, 9) }));
+    const rides = bad.map((v, i) => hydrateHistoryRide(`h${i}`, { status: "completed", paymentStatus: "captured", prix: 100, driverShareCents: v, reservationDate: local(2026, 12, 9) }));
     const e = earningsFor(rides, WEEK);
     expect(e.totalCents).toBe(0);
     expect(e.countedRides).toBe(0);
@@ -215,6 +217,29 @@ describe("earningsFor", () => {
   });
 });
 
+describe("earningsFor : liste blanche des paiements", () => {
+  const st = (status: string, paymentStatus: string | null) => earningsFor([ride({ status, paymentStatus })], WEEK).counted[0]!.state;
+  it("completed : encaissée seulement si captured / paid_wallet", () => {
+    for (const p of ["captured", "paid_wallet"]) expect(st("completed", p)).toBe("collected");
+    for (const p of ["authorized", "card_saved", "hold_in_progress", "action_required", "paid", "refunded", "", "Captured", "CAPTURED", " captured", null]) expect(st("completed", p)).toBe("paymentUnknown");
+  });
+  it("completed_by_driver : en attente pour les six statuts connus, sinon à vérifier", () => {
+    for (const p of ["authorized", "card_saved", "hold_in_progress", "action_required", "captured", "paid_wallet"]) expect(st("completed_by_driver", p)).toBe("pending");
+    for (const p of ["paid", "Authorized", "", null]) expect(st("completed_by_driver", p)).toBe("paymentUnknown");
+  });
+  it("failed / released restent « non comptée » ; paymentUnknown hors total et hors countedRides", () => {
+    expect(st("completed", "failed")).toBe("notCounted");
+    expect(st("completed_by_driver", "released")).toBe("notCounted");
+    const e = earningsFor([ride({ paymentStatus: "mystère", driverShareCents: 5000 })], WEEK);
+    expect([e.totalCents, e.countedRides]).toEqual([0, 0]);
+  });
+  it("part > 1e9 centimes : montant indisponible", () => {
+    expect(earningsFor([ride({ driverShareCents: 1e9 })], WEEK).totalCents).toBe(1e9);
+    const bad = earningsFor([ride({ driverShareCents: 1e9 + 1 })], WEEK);
+    expect([bad.totalCents, bad.counted[0]!.state]).toEqual([0, "unknownAmount"]);
+  });
+});
+
 describe("hydrateHistoryRide (M3e)", () => {
   it("paymentStatus absent ou illisible -> null ; sinon recopié", () => {
     expect(hydrateHistoryRide("a", {}).paymentStatus).toBeNull();
@@ -241,10 +266,12 @@ describe("maskIban", () => {
     const iban = "FR7630006000011234567890189";
     const out = maskIban(iban) as string;
     expect(out.replace(/[^A-Z0-9]/g, "")).toHaveLength(8);
+    expect(maskIban("FR7630006000011234")).toBe("•••• 1234"); // 18 caractères : 4 derniers seulement
+    expect(maskIban("fr76ß0006000011234567")).toBeNull(); // « ß » non ASCII refusé avant mise en majuscules
     expect(out).not.toContain("3000600001123456789");
     for (const len of [15, 20, 27, 34]) {
       const v = "DE" + "1".repeat(len - 2);
-      expect((maskIban(v) as string).replace(/[^A-Z0-9]/g, "")).toHaveLength(8);
+      expect((maskIban(v) as string).replace(/[^A-Z0-9]/g, "").length).toBeLessThanOrEqual(8);
     }
   });
   it("valeurs illisibles -> null", () => {

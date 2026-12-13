@@ -151,8 +151,8 @@ describe("paiement exclu et statuts", () => {
       week()
     );
     expect(e.counted).toHaveLength(0);
-    // « FAILED » (casse différente) n'est pas exclu : on documente la dépendance à la casse exacte écrite par le serveur.
-    expect(earningsFor([ride({ paymentStatus: "FAILED" })], week()).counted[0]!.state).toBe("collected");
+    // « FAILED » (casse différente) n'est pas dans la liste blanche : à vérifier, hors total.
+    expect(earningsFor([ride({ paymentStatus: "FAILED" })], week()).counted[0]!.state).toBe("paymentUnknown");
   });
 
   it("identifiants en double : chaque entrée reçue est comptée (Firestore garantit l'unicité des ids ; l'écran ne déduplique pas)", () => {
@@ -168,23 +168,24 @@ describe("montants extrêmes", () => {
   const big = (id: string, cents: number) => ride({ id, driverShareCents: cents, reservationDate: new Date("2026-12-09T10:00:00Z") });
 
   it("grands montants exacts tant que le total reste un entier sûr (≤ 2^53 - 1)", () => {
-    const e = earningsFor([big("a", 4_000_000_000_000_000), big("b", 5_000_000_000_000_000)], wk);
-    expect(e.totalCents).toBe(9_000_000_000_000_000);
+    const e = earningsFor([big("a", 1_000_000_000), big("b", 1_000_000_000)], wk);
+    expect(e.totalCents).toBe(2_000_000_000);
     expect(Number.isSafeInteger(e.totalCents)).toBe(true);
     const pennies = earningsFor(Array.from({ length: 5000 }, (_, i) => big(`p${i}`, 1)), wk);
     expect(pennies.totalCents).toBe(5000);
   });
 
   it("part supérieure à l'entier sûr : jamais comptée", () => {
-    const e = earningsFor([big("a", Number.MAX_SAFE_INTEGER + 1), big("b", 1e300)], wk);
+    const e = earningsFor([big("a", Number.MAX_SAFE_INTEGER + 1), big("b", 1e300), big("c", 1_000_000_001), big("d", Number.MAX_SAFE_INTEGER)], wk);
     expect(e.totalCents).toBe(0);
     expect(e.counted.every((l) => l.state === "unknownAmount")).toBe(true);
   });
 
   it("spokenEuros : grands montants et centimes sans erreur d'arrondi", () => {
-    expect(spokenEuros(Number.MAX_SAFE_INTEGER)).toBe("90071992547409 euros et 91 centimes");
+    expect(spokenEuros(1_000_000_000)).toBe("10000000 euros");
+    expect(spokenEuros(1_000_000_001)).toBe("montant indisponible");
+    expect(spokenEuros(Number.MAX_SAFE_INTEGER)).toBe("montant indisponible");
     expect(spokenEuros(99)).toBe("0 euro et 99 centimes");
-    expect(spokenEuros(1e15 + 1)).toBe("10000000000000 euros et 1 centime");
     expect(spokenEuros(Number.MAX_SAFE_INTEGER + 1)).toBe("montant indisponible");
     expect(spokenEuros(-100)).toBe("montant indisponible");
     expect(spokenEuros(12.5)).toBe("montant indisponible");
@@ -197,7 +198,9 @@ describe("maskIban : Unicode et longueurs", () => {
 
   it("longueurs 14/15 et 33/34/35", () => {
     expect(maskIban(make(14))).toBeNull();
-    expect(maskIban(make(15))).toBe("DE99 •••• 9999");
+    expect(maskIban(make(15))).toBe("•••• 9999");
+    expect(maskIban(make(19))).toBe("•••• 9999");
+    expect(maskIban(make(20))).toBe("DE99 •••• 9999");
     expect(maskIban(make(33))).toBe("DE99 •••• 9999");
     expect(maskIban(make(34))).toBe("DE99 •••• 9999");
     expect(maskIban(make(35))).toBeNull();
@@ -232,8 +235,8 @@ describe("maskIban : Unicode et longueurs", () => {
     for (const v of [FR, make(34), make(15), ` ${FR.toLowerCase()} `, "\u00A0" + FR]) {
       const out = maskIban(v);
       expect(out).not.toBeNull();
-      expect(out!.replace(/[^A-Za-z0-9]/g, "")).toHaveLength(8);
-      expect(out).toMatch(/^[A-Z0-9]{4} •••• [A-Z0-9]{4}$/);
+      expect(out!.replace(/[^A-Za-z0-9]/g, "").length).toBeLessThanOrEqual(8);
+      expect(out).toMatch(/^([A-Z0-9]{4} )?•••• [A-Z0-9]{4}$/);
     }
   });
 
@@ -243,6 +246,6 @@ describe("maskIban : Unicode et longueurs", () => {
     // la valeur affichée n'est pas celle stockée. Test épinglé pour signaler tout changement.
     const withSharpS = FR.slice(0, 4) + "ß" + FR.slice(5);
     const out = maskIban(withSharpS);
-    expect(out === null || out.replace(/[^A-Z0-9]/g, "").length === 8).toBe(true);
+    expect(out === null || out.replace(/[^A-Z0-9]/g, "").length <= 8).toBe(true);
   });
 });

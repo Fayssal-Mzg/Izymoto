@@ -63,7 +63,12 @@ export function rideEarningDate(ride: Pick<HistoryRide, "reservationDate" | "cre
   return ride.reservationDate ?? ride.createdAt ?? null;
 }
 
-export type EarningState = "collected" | "pending" | "notCounted" | "unknownAmount";
+// Liste BLANCHE des paiements (choix prudent provisoire, question Q2) : valeurs réellement écrites par le
+// serveur dans `bookings.paymentStatus`. Toute autre valeur (absente, inconnue, autre casse) = à vérifier, hors total.
+export const COLLECTED_PAYMENT: readonly string[] = ["captured", "paid_wallet"];
+export const PENDING_PAYMENT: readonly string[] = ["authorized", "card_saved", "hold_in_progress", "action_required", "captured", "paid_wallet"];
+
+export type EarningState = "collected" | "pending" | "notCounted" | "paymentUnknown" | "unknownAmount";
 
 export interface EarningLine {
   ride: HistoryRide;
@@ -84,10 +89,13 @@ export const EARNING_STATE_LABELS: Record<EarningState, string> = {
   collected: "Encaissée",
   pending: "En attente d'encaissement",
   notCounted: "Paiement non abouti — non comptée",
+  paymentUnknown: "Statut de paiement à vérifier — non comptée",
   unknownAmount: "Montant indisponible",
 };
 
-const isCents = (v: unknown): v is number => typeof v === "number" && Number.isSafeInteger(v) && v >= 0;
+// Part plausible : entier de centimes, de 0 à 1 milliard (10 M€) ; au-delà, illisible.
+const MAX_SHARE_CENTS = 1e9;
+const isCents = (v: unknown): v is number => typeof v === "number" && Number.isSafeInteger(v) && v >= 0 && v <= MAX_SHARE_CENTS;
 
 export function earningsFor(rides: readonly HistoryRide[], bounds: PeriodBounds): Earnings {
   const startMs = bounds.start.getTime();
@@ -103,9 +111,12 @@ export function earningsFor(rides: readonly HistoryRide[], bounds: PeriodBounds)
     const t = date.getTime();
     if (!(t >= startMs && t < endMs)) continue;
     let state: EarningState;
-    if (ride.paymentStatus !== null && EXCLUDED_PAYMENT.includes(ride.paymentStatus)) state = "notCounted";
+    const pay = ride.paymentStatus;
+    const done = ride.status === "completed";
+    if (pay !== null && EXCLUDED_PAYMENT.includes(pay)) state = "notCounted";
+    else if (pay === null || !(done ? COLLECTED_PAYMENT : PENDING_PAYMENT).includes(pay)) state = "paymentUnknown";
     else if (!isCents(ride.driverShareCents)) state = "unknownAmount";
-    else state = ride.status === "completed" ? "collected" : "pending";
+    else state = done ? "collected" : "pending";
     if (state === "collected" && isCents(ride.driverShareCents)) {
       collectedCents += ride.driverShareCents;
       countedRides += 1;
@@ -130,13 +141,14 @@ export function spokenEuros(cents: number | null): string {
 
 // --- IBAN ------------------------------------------------------------------------------------
 
-// IBAN masqué : 4 premiers + 4 derniers caractères seulement (« FR76 •••• 0189 »). Valeur illisible,
-// trop courte (< 15) ou trop longue (> 34, maximum d'un IBAN) → null : rien n'est affiché.
+// IBAN masqué : 4 premiers + 4 derniers caractères (« FR76 •••• 0189 »), ou seulement les 4 derniers
+// (« •••• 0189 ») sous 20 caractères. Valeur illisible, trop courte (< 15) ou trop longue (> 34) → null.
 export function maskIban(value: unknown): string | null {
   if (typeof value !== "string" || value.length > 200) return null;
-  const clean = value.replace(/\s+/g, "").toUpperCase();
-  if (clean.length < 15 || clean.length > 34 || !/^[A-Z0-9]+$/.test(clean)) return null;
-  return `${clean.slice(0, 4)} •••• ${clean.slice(-4)}`;
+  const raw = value.replace(/\s+/g, "");
+  if (raw.length < 15 || raw.length > 34 || !/^[A-Za-z0-9]+$/.test(raw)) return null;
+  const clean = raw.toUpperCase();
+  return clean.length < 20 ? `•••• ${clean.slice(-4)}` : `${clean.slice(0, 4)} •••• ${clean.slice(-4)}`;
 }
 
 // Compte de versement tel que l'écran le reçoit : l'IBAN complet n'en sort jamais.

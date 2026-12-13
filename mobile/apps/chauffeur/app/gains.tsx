@@ -25,7 +25,7 @@ export default function Gains() {
   return <Content uid={session.user.uid} />;
 }
 
-const TONES = { collected: "success", pending: "warning", notCounted: "neutral", unknownAmount: "neutral" } as const;
+const TONES = { collected: "success", pending: "warning", notCounted: "neutral", paymentUnknown: "neutral", unknownAmount: "neutral" } as const;
 
 function Content({ uid }: { uid: string }) {
   const router = useRouter();
