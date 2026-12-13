@@ -178,7 +178,15 @@ const URL_REST_RE = /^[^\s\\#]+$/;
 export function isAllowedUploadUrl(url: unknown, bucket: unknown): url is string {
   if (typeof url !== "string" || url.length > 4096 || typeof bucket !== "string" || !BUCKET_RE.test(bucket)) return false;
   const prefix = `https://storage.googleapis.com/${bucket}/`;
-  return url.startsWith(prefix) && url.length > prefix.length && URL_REST_RE.test(url.slice(prefix.length));
+  if (!url.startsWith(prefix) || url.length === prefix.length) return false;
+  const rest = url.slice(prefix.length);
+  if (!URL_REST_RE.test(rest)) return false;
+  // Partie « objet » (avant « ? ») : ni segment « . » ou « .. », ni %2e, %2f, %5c, %00 (insensible à la casse), ni « \ ».
+  // Les noms d'objet du serveur (`drivers/<uid>/<type>_<horodatage>_<type>.<ext>`, `driverUploads/<uid>/<uuid>`) n'en contiennent jamais ;
+  // la partie après « ? » (signature, `X-Goog-Credential` avec %2F) n'est pas concernée.
+  const objectPart = rest.split("?")[0] as string;
+  if (objectPart.length === 0 || /%2e|%2f|%5c|%00/i.test(objectPart) || objectPart.includes("\\")) return false;
+  return !objectPart.split("/").some((segment) => segment === "." || segment === "..");
 }
 
 const RANGE_RE = /^\d{1,12},\d{1,12}$/;

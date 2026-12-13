@@ -122,7 +122,7 @@ export async function fetchDocumentPreview(deps: UploadDeps, kind: DocKind, toDa
   const url = await fetchDocumentReadUrl(deps, kind);
   let blob: BlobLike | null = null;
   try {
-    const res = await deps.fetchImpl(url, { method: "GET" });
+    const res = await deps.fetchImpl(url, { method: "GET", headers: { "Cache-Control": "no-store" } });
     if (!res.ok) throw new Error("http");
     blob = await res.blob();
     if (blob.size <= 0 || blob.size > MAX_DOC_BYTES) throw new Error("size");
