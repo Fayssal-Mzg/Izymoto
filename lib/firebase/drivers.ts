@@ -179,7 +179,7 @@ function hydrateDriver(uid: string, data: any): DriverProfile {
 export async function createDriverProfile(
   uid: string,
   email: string,
-  initial: Partial<DriverProfile> = {}
+  initial: Partial<Omit<DriverProfile, "bank">> = {}
 ): Promise<void> {
   await setDoc(doc(db, "drivers", uid), {
     uid,
@@ -199,12 +199,20 @@ export async function getDriverProfile(uid: string): Promise<DriverProfile | nul
 
 export async function updateDriverProfile(
   uid: string,
-  patch: Partial<Omit<DriverProfile, "uid" | "documents">>
+  patch: Partial<Omit<DriverProfile, "uid" | "documents" | "bank">>
 ): Promise<void> {
   await updateDoc(doc(db, "drivers", uid), {
     ...patch,
     updatedAt: serverTimestamp(),
   });
+}
+
+// Erreur d'une route chauffeur : `code` permet à l'interface de réagir (ex. RECENT_LOGIN_REQUIRED).
+export class DriverApiClientError extends Error {
+  constructor(message: string, public code?: string, public status?: number) {
+    super(message);
+    this.name = "DriverApiClientError";
+  }
 }
 
 // Appel d'une route chauffeur : l'identité vient du jeton, jamais d'une valeur envoyée.
@@ -220,9 +228,55 @@ async function driverApi<T>(path: string, init: { method: string; body?: unknown
     body: init.body !== undefined ? JSON.stringify(init.body) : undefined,
   });
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error || "Erreur serveur");
+  if (!res.ok) throw new DriverApiClientError(data.error || "Erreur serveur", data.code, res.status);
   return data as T;
 }
+
+// --- Coordonnées bancaires (lot « IBAN journalisé ») : écriture par la route serveur uniquement ---
+
+export interface BankView {
+  ibanMasked: string | null;
+  bic: string;
+  accountHolder: string;
+  updatedAt: string;
+}
+
+export interface BankInput {
+  iban: string;
+  bic?: string;
+  accountHolder: string;
+}
+
+export interface BankHistoryEntry {
+  id: string;
+  action: string;
+  actorUid: string;
+  actorRole: string;
+  at: string;
+  details: {
+    from?: { ibanMasked: string | null; country: string | null };
+    to?: { ibanMasked: string | null; country: string | null };
+    bicChanged?: boolean;
+    holderChanged?: boolean;
+    firstEntry?: boolean;
+    reason?: string;
+    ibanSharedWithOtherDriver?: boolean;
+  };
+}
+
+export const driverBankApi = {
+  setDriverBank: (input: BankInput) =>
+    driverApi<{ changed: boolean; notified?: boolean; bank: BankView }>("/api/driver/bank", { method: "POST", body: input }),
+  getDriverBankAsAdmin: (uid: string) =>
+    driverApi<{ iban: string; bic: string; accountHolder: string }>(`/api/admin/drivers/${encodeURIComponent(uid)}/bank`, { method: "GET" }),
+  setDriverBankAsAdmin: (uid: string, input: BankInput & { reason: string }) =>
+    driverApi<{ changed: boolean; notified?: boolean; bank: BankView }>(`/api/admin/drivers/${encodeURIComponent(uid)}/bank`, {
+      method: "POST",
+      body: input,
+    }),
+  getDriverBankHistory: (uid: string) =>
+    driverApi<{ entries: BankHistoryEntry[] }>(`/api/admin/drivers/${encodeURIComponent(uid)}/bank/history`, { method: "GET" }),
+};
 
 // Le paramètre uid est conservé pour les appelants : le serveur identifie le chauffeur par son jeton.
 export async function setDriverAvailability(

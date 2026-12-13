@@ -10,6 +10,8 @@ import { doc, setDoc, serverTimestamp } from "firebase/firestore";
 import {
   createDriverProfile,
   updateDriverProfile,
+  driverBankApi,
+  DriverApiClientError,
   REQUIRED_DOCS,
   DOC_LABELS,
   type DocKind,
@@ -17,6 +19,7 @@ import {
   type DriverProfile,
 } from "@/lib/firebase/drivers";
 import DocumentUploadField from "@/components/chauffeur/DocumentUploadField";
+import { maskIban, normalizeBic, normalizeHolder, validateIban } from "@/lib/drivers/iban";
 import {
   Bike,
   Check,
@@ -98,6 +101,8 @@ export default function DriverSignupPage() {
   const [docs, setDocs] = useState<Partial<Record<DocKind, DriverDocument>>>({});
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // IBAN déjà enregistré (reprise du wizard) : seule la forme masquée est affichée, le champ reste vide.
+  const [savedIbanMasked, setSavedIbanMasked] = useState<string | null>(null);
 
   // Reprise du wizard : si l'utilisateur est déjà chauffeur avec une fiche,
   // on hydrate le formulaire pour qu'il puisse compléter sans tout retaper.
@@ -121,10 +126,10 @@ export default function DriverSignupPage() {
         motoYear: driver.moto.year?.toString() ?? "",
         motoPlate: driver.moto.plate,
         motoColor: driver.moto.color,
-        iban: driver.bank.iban,
         bic: driver.bank.bic,
         accountHolder: driver.bank.accountHolder,
       }));
+      setSavedIbanMasked(maskIban(driver.bank.iban));
       setDocs(driver.documents);
       if (stepIdx === 0) setStepIdx(1);
     }
@@ -203,7 +208,7 @@ export default function DriverSignupPage() {
 
   const persistStep = async () => {
     if (!user) return;
-    const patch: Partial<DriverProfile> = {};
+    const patch: Partial<Omit<DriverProfile, "bank">> = {};
     if (STEPS[stepIdx].id === "identity") {
       Object.assign(patch, {
         firstName: form.firstName,
@@ -228,13 +233,21 @@ export default function DriverSignupPage() {
         },
       });
     } else if (STEPS[stepIdx].id === "bank") {
-      Object.assign(patch, {
-        bank: {
-          iban: form.iban.replace(/\s+/g, "").toUpperCase(),
-          bic: form.bic.toUpperCase(),
-          accountHolder: form.accountHolder,
-        },
-      });
+      // Les coordonnées bancaires passent par la route serveur (validation, journal, e-mail).
+      // Champ IBAN laissé vide avec un IBAN déjà enregistré : on le conserve.
+      if (form.iban.trim() === "" && savedIbanMasked) return;
+      try {
+        const res = await driverBankApi.setDriverBank({ iban: form.iban, bic: form.bic, accountHolder: form.accountHolder });
+        setSavedIbanMasked(res.bank.ibanMasked);
+        update({ iban: "" });
+      } catch (err) {
+        if (err instanceof DriverApiClientError && err.code === "RECENT_LOGIN_REQUIRED") {
+          throw new Error(
+            "Pour modifier un IBAN déjà enregistré, reconnectez-vous puis utilisez « Mon profil » > Coordonnées bancaires."
+          );
+        }
+        throw err;
+      }
     }
     if (Object.keys(patch).length === 0) return;
     await updateDriverProfile(user.uid, patch);
@@ -269,8 +282,27 @@ export default function DriverSignupPage() {
       }
     }
     if (step === "bank") {
-      if (!form.iban || !form.accountHolder) {
+      if ((!form.iban && !savedIbanMasked) || !form.accountHolder) {
         setError("IBAN et titulaire du compte requis.");
+        return;
+      }
+      if (form.iban) {
+        const checked = validateIban(form.iban);
+        if (!checked.ok) {
+          setError(
+            checked.code === "IBAN_COUNTRY_NOT_ALLOWED"
+              ? "Seuls les IBAN de la zone SEPA sont acceptés."
+              : "IBAN invalide : vérifiez la saisie."
+          );
+          return;
+        }
+      }
+      if (normalizeBic(form.bic) === null) {
+        setError("BIC invalide.");
+        return;
+      }
+      if (normalizeHolder(form.accountHolder) === null) {
+        setError("Titulaire invalide (2 à 70 caractères, lettres et chiffres).");
         return;
       }
     }
@@ -633,8 +665,12 @@ export default function DriverSignupPage() {
                   value={form.iban}
                   onChange={(e) => update({ iban: e.target.value.toUpperCase() })}
                   className="input-dark uppercase font-mono"
-                  placeholder="FR76 ..."
+                  placeholder={savedIbanMasked ? "Laisser vide pour conserver l'IBAN enregistré" : "FR76 ..."}
+                  autoComplete="off"
                 />
+                {savedIbanMasked && (
+                  <p className="text-xs text-slate-400 mt-1">IBAN enregistré : <span className="font-mono">{savedIbanMasked}</span></p>
+                )}
               </Field>
               <Field label="BIC">
                 <input

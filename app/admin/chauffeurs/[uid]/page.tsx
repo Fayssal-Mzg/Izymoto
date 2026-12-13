@@ -22,6 +22,7 @@ import {
   ShieldCheck,
 } from "lucide-react";
 import AdminLayout from "../../components/AdminLayout";
+import DriverBankAdmin from "../../components/DriverBankAdmin";
 import {
   getDriverProfile,
   approveDriver,
@@ -329,16 +330,12 @@ function DriverDetail() {
       </Section>
 
       <Section icon={CreditCard} title="Coordonnées bancaires">
-        <Field
-          label="Titulaire"
-          value={driver.bank.accountHolder || "—"}
+        <DriverBankAdmin
+          uid={driver.uid}
+          storedIban={driver.bank.iban}
+          bic={driver.bank.bic}
+          accountHolder={driver.bank.accountHolder}
         />
-        <Field
-          label="IBAN"
-          value={driver.bank.iban || "—"}
-          mono
-        />
-        <Field label="BIC" value={driver.bank.bic || "—"} mono />
       </Section>
 
       <Section icon={FileText} title="Documents">

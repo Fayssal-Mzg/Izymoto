@@ -14,6 +14,7 @@ import {
   type DriverProfile,
 } from "@/lib/firebase/drivers";
 import DocumentUploadField from "@/components/chauffeur/DocumentUploadField";
+import DriverBankSection from "@/components/chauffeur/DriverBankSection";
 
 export default function DriverProfilePage() {
   return (
@@ -49,9 +50,6 @@ function ProfileContent() {
   const updateMoto = (patch: Partial<DriverProfile["moto"]>) =>
     setDraft((d) => (d ? { ...d, moto: { ...d.moto, ...patch } } : d));
 
-  const updateBank = (patch: Partial<DriverProfile["bank"]>) =>
-    setDraft((d) => (d ? { ...d, bank: { ...d.bank, ...patch } } : d));
-
   const handleSave = async () => {
     setSaving(true);
     setMessage(null);
@@ -68,7 +66,6 @@ function ProfileContent() {
         licenseNumber: draft.licenseNumber,
         licenseDeliveryDate: draft.licenseDeliveryDate,
         moto: draft.moto,
-        bank: draft.bank,
       });
       setMessage("Profil mis à jour.");
       setTimeout(() => setMessage(null), 2500);
@@ -244,30 +241,7 @@ function ProfileContent() {
       </Section>
 
       <Section icon={CreditCard} title="Coordonnées bancaires">
-        <FormField label="Titulaire du compte">
-          <input
-            type="text"
-            value={draft.bank.accountHolder}
-            onChange={(e) => updateBank({ accountHolder: e.target.value })}
-            className="profile-input"
-          />
-        </FormField>
-        <FormField label="IBAN">
-          <input
-            type="text"
-            value={draft.bank.iban}
-            onChange={(e) => updateBank({ iban: e.target.value.toUpperCase() })}
-            className="profile-input uppercase font-mono"
-          />
-        </FormField>
-        <FormField label="BIC">
-          <input
-            type="text"
-            value={draft.bank.bic}
-            onChange={(e) => updateBank({ bic: e.target.value.toUpperCase() })}
-            className="profile-input uppercase font-mono"
-          />
-        </FormField>
+        <DriverBankSection bank={driver.bank} />
       </Section>
 
       <div className="sticky bottom-4 z-10 mb-7">
