@@ -1,6 +1,6 @@
 # Rapport — lot « IBAN journalisé » (2026-12-13)
 
-**Verdict : EN ATTENTE DE DÉCISION — BLOQUANT sur un seul point (lecture brute de l'IBAN par l'admin, constat antérieur), sinon VALIDÉ AVEC RÉSERVES.**
+**Verdict : TERMINÉ — VALIDÉ AVEC RÉSERVES** (recette staging ; lecture brute de l'IBAN par l'admin acceptée comme écart temporaire D-024, décision de Fayssal du 2026-12-13).
 Branche `lot/IBAN-journalise` (base 3ad2828 = fin de M3e), commits locaux non poussés, **aucune règle déployée** : 2d4ad49, 3af6cee, 8aeaaac, ef270c7, 622c7e1 (implémentation), 6b751e4 (tests QA), f148b4d (aller-retour 1), 1b8f199 (aller-retour 2). Plan : `docs/plans/2026-12-13-lot-IBAN-journalise.md`.
 
 ## Livré
@@ -14,7 +14,7 @@ Branche `lot/IBAN-journalise` (base 3ad2828 = fin de M3e), commits locaux non po
 - `npm test` complet : **1363 verts / 39 fichiers** ; `tsc` propre. Mobile : 834 verts (témoin). `npm run lint` inutilisable (antérieur).
 - Sécurité : BLOQUANT (2 hautes) → aller-retour 1 et 2 : création admin, connexion récente, quota, ASCII, journaux, suppression client fermés. Reste le point ci-dessous. QA : VALIDÉ AVEC RÉSERVES (concurrence, uid hostiles, confidentialité du journal testés).
 
-## Point bloquant — décision de Fayssal
+## Lecture brute par l'admin — écart temporaire D-024 (décision de Fayssal)
 La liste admin des chauffeurs (et `getDriverProfile`) télécharge en clair l'IBAN complet de **tous** les chauffeurs, sans journal ; idem par la console Firebase. Le tableau « Qui voit quoi » prévoit « Oui, journalisé ». Antérieur au lot. Options : (a) collection serveur seule pour l'IBAN complet (lot dédié, touche « Mes gains ») ; (b) écart temporaire daté dans DECISIONS.md jusqu'à (a). Recommandation : (b) maintenant, (a) avant le premier versement.
 
 ## Réserves basses

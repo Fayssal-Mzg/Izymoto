@@ -225,6 +225,15 @@ Expo / React Native (TypeScript) ; appli **Chauffeur d'abord**, Client ensuite ;
 - **Mode autonome** (2026-12-12) : branches de lot empilées sur une branche d'intégration locale (`integration/M3-base` = main + #11 + #13 + #14), commits locaux autorisés, règles Firestore/Storage modifiables sur ces branches sous condition (relecture `securite-reviewer`, tests émulateur verts, signalement dans le rapport) ; ni push, ni déploiement, ni fusion. Journal : `docs/rapports/journal-autonome.md`.
 - 2026-12-13 : Accord de Fayssal : expo-file-system ajouté au lot M3c, uniquement pour effacer les fichiers temporaires des documents après envoi (données sensibles).
 
+## D-024 — Lecture de l'IBAN complet par l'admin sans journal (acceptation temporaire)
+**Date** : 2026-12-13 · **Statut** : **écart temporaire**, décision de Fayssal · **Échéance** : avant le premier versement aux chauffeurs
+
+Le lot « IBAN journalisé » fait passer toute **écriture** de l'IBAN (chauffeur et admin) par des routes serveur journalisées, et l'affichage complet dans la fiche admin par une lecture journalisée (`admin.bank.read`). En revanche, l'IBAN complet reste stocké dans `drivers/{uid}.bank.iban`, que l'admin lit en direct : la liste des chauffeurs et la fiche admin le téléchargent pour **tous** les chauffeurs, et la console Firebase l'affiche, **sans entrée de journal**. C'est un écart temporaire au tableau « Qui voit quoi » (« Oui, journalisé »).
+
+Fin de l'écart : lot dédié qui déplace l'IBAN complet dans une collection lisible par le serveur seul et ne laisse dans `drivers/{uid}` qu'une forme masquée (adapte la lecture de « Mes gains » dans l'appli Chauffeur). À cadrer avec le choix des versements (manuels ou Stripe Connect).
+
+**Pourquoi** : les règles Firestore ne savent pas masquer un champ ; aucun versement n'existe encore ; le lot « IBAN journalisé » ferme déjà l'écriture non journalisée, le risque le plus direct (détournement des versements).
+
 ---
 
 ## Qui voit quoi (référence d'isolation)
