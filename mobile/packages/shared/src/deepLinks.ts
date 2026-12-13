@@ -6,6 +6,7 @@
 // fragment ne sont jamais lus : aucun jeton ne peut transiter par un lien.
 
 export const HOME_PATH = "/";
+export const MY_RIDES_PATH = "/mes-courses";
 
 const BOOKING_ID_RE = /^[A-Za-z0-9_-]{1,200}$/;
 const CUSTOM_SCHEME = "izymoto-chauffeur";
@@ -70,11 +71,14 @@ export function parseDeepLink(url: unknown): string {
   return HOME_PATH;
 }
 
-// Données d'une notification (`{ type, bookingId }`, lot 2.3) -> chemin interne.
-// Seule la notification « nouvelle course » ouvre une course ; le reste ouvre l'accueil.
+// Données d'une notification (`{ type, bookingId }`, lots 2.3 et M3f) -> chemin interne.
+// « Nouvelle course » et « rappel avant départ » ouvrent la course ; « course annulée » ouvre « Mes
+// courses » (la course y figure « Annulée ») ; le reste ouvre l'accueil. Aucun toucher ne déclenche d'action.
 export function pathFromNotificationData(data: unknown): string {
   if (typeof data !== "object" || data === null) return HOME_PATH;
   const { type, bookingId } = data as { type?: unknown; bookingId?: unknown };
-  if (type === "ride_available" && isValidBookingId(bookingId)) return coursePath(bookingId);
+  if (!isValidBookingId(bookingId)) return HOME_PATH;
+  if (type === "ride_available" || type === "ride_reminder") return coursePath(bookingId);
+  if (type === "ride_cancelled") return MY_RIDES_PATH;
   return HOME_PATH;
 }
