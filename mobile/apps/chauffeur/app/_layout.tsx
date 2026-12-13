@@ -14,6 +14,7 @@ import {
   getPushPermission,
   handlePushVerifyNotification,
   isPushVerify,
+  isValidBookingId,
   missingConfig,
   onPushTokenChanged,
   pathFromNotificationData,
@@ -24,6 +25,7 @@ import { nonProductionConfigProblems } from "../config-guard";
 import { SessionProvider, useSession } from "../src/session";
 import { LocationPrompter, LocationShareProvider } from "../src/location/provider";
 import { takePendingPath } from "../src/pending";
+import { cancelAllReminders, cancelReminderFor, useRideReminders } from "../src/reminders";
 import { PUSH_INTRO_KEY, PUSH_RESYNC_MIN_GAP_MS } from "../src/constants";
 import { Body, Screen, Title, colors } from "../src/ui";
 
@@ -32,7 +34,7 @@ configureForegroundNotifications();
 // Notifications : enregistrement silencieux si la permission est déjà accordée (au lancement, au retour
 // au premier plan et au changement de jeton), écran d'explication sinon (jamais la fenêtre système en
 // premier) ; vérification d'appareil `push_verify` (jamais affichée ni routée) ; ouverture d'une course
-// au toucher d'une notification « nouvelle course » (sans aucune action) ; lien reçu à froid.
+// au toucher d'une notification « nouvelle course », « course annulée » ou rappel (navigation seulement, sans aucune action) ; lien reçu à froid.
 function Bootstrap() {
   const { session } = useSession();
   const router = useRouter();
@@ -42,6 +44,15 @@ function Bootstrap() {
   const lastResponse = Notifications.useLastNotificationResponse();
   const active = session.status === "ready" && session.gate.kind === "active";
   const user = session.status === "ready" ? session.user : null;
+
+  // Rappels avant départ (M3f) : programmés seulement pour un compte actif et avec la permission.
+  useRideReminders(active && user ? user.uid : null);
+  // Déconnexion, déconnexion forcée, compte non actif : plus aucun rappel. L'état « chargement » ou
+  // « erreur » (relecture du profil) ne les annule pas.
+  const reminderGate = session.status === "signedOut" ? "out" : session.status === "ready" && session.gate.kind !== "active" ? "inactive" : "ok";
+  useEffect(() => {
+    if (reminderGate !== "ok") void cancelAllReminders();
+  }, [reminderGate]);
 
   // Réenregistre l'appareil (parade du détournement de jeton, lot 2.3 / D-022). Un 202 du serveur est
   // mémorisé par `registerForPush` : le défi reçu ensuite est renvoyé à /api/push/verify.
@@ -103,6 +114,12 @@ function Bootstrap() {
     if (!user) return;
     const subscription = Notifications.addNotificationReceivedListener((notification) => {
       const data = notification.request.content.data;
+      // Course annulée reçue au premier plan : son rappel local est retiré (aucune autre action).
+      if (data && typeof data === "object" && (data as { type?: unknown }).type === "ride_cancelled") {
+        const { bookingId } = data as { bookingId?: unknown };
+        if (isValidBookingId(bookingId)) void cancelReminderFor(bookingId);
+        return;
+      }
       if (!isPushVerify(data)) return;
       void user
         .getIdToken()

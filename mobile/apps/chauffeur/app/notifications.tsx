@@ -4,6 +4,7 @@ import { useRouter } from "expo-router";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { getFirebaseAuth, registerForPush, requestPushPermission } from "@izymoto/shared";
 import { PUSH_INTRO_KEY } from "../src/constants";
+import { requestRemindersRefresh } from "../src/reminders";
 import { Body, Button, ErrorText, Screen, Title } from "../src/ui";
 
 // Écran d'explication affiché AVANT la fenêtre système de permission.
@@ -29,6 +30,7 @@ export default function NotificationsIntro() {
       const permission = await requestPushPermission();
       if (permission === "granted") {
         await registerForPush(await user.getIdToken(), "chauffeur");
+        requestRemindersRefresh();
         close();
       } else {
         await AsyncStorage.setItem(PUSH_INTRO_KEY + user.uid, "1").catch(() => undefined);
@@ -46,8 +48,8 @@ export default function NotificationsIntro() {
     <Screen>
       <Title>Être prévenu des nouvelles courses</Title>
       <Body>
-        Izymoto vous envoie une notification lorsqu'une nouvelle course est disponible ou qu'une de vos courses change. Sans notification, vous
-        risquez de manquer des courses.
+        Izymoto vous envoie une notification lorsqu'une nouvelle course est disponible, qu'une de vos courses est annulée, et un rappel environ une heure avant le départ de vos
+        courses. Sans notification, vous risquez de manquer des courses.
       </Body>
       <Body muted>Vous pouvez les désactiver à tout moment dans les réglages de votre téléphone.</Body>
       <ErrorText>{error}</ErrorText>
