@@ -15,6 +15,7 @@ import {
 import { HIDDEN_RIDES_KEY, PUSH_INTRO_KEY } from "./constants";
 import { stopRideLocation } from "./location/task";
 import { setLocationLocked } from "./location/writer";
+import { cancelAllReminders } from "./reminders";
 
 // Données locales d'un compte (offres masquées, écran d'explication des notifications) : effacées à la
 // déconnexion et à la suppression du compte, pour qu'elles ne survivent pas sur un téléphone partagé.
@@ -119,6 +120,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     setLocationLocked(true);
     try {
       await stopRideLocation();
+      await cancelAllReminders();
       await signOutEverywhere();
     } catch (error) {
       setLocationLocked(false); // toujours connecté : le partage peut reprendre
@@ -133,6 +135,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     clearPushVerification();
     setLocationLocked(true);
     await stopRideLocation();
+    await cancelAllReminders();
     try {
       await signOutEverywhere();
     } catch {
