@@ -8,7 +8,8 @@
 export const HOME_PATH = "/";
 
 const BOOKING_ID_RE = /^[A-Za-z0-9_-]{1,200}$/;
-const CUSTOM_SCHEME = "izymoto-chauffeur";
+// Le schéma `-staging` n'est enregistré que par la variante staging de l'appli ; même liste blanche.
+const CUSTOM_SCHEMES = ["izymoto-chauffeur", "izymoto-chauffeur-staging"];
 const UNIVERSAL_HOSTS = ["izymoto.com"];
 
 export const isValidBookingId = (value: unknown): value is string =>
@@ -62,7 +63,7 @@ export function parseDeepLink(url: unknown): string {
     if (!segments || segments[0] !== "chauffeur" || segments[1] === "inscription") return HOME_PATH;
     return routeOf(segments);
   }
-  if (scheme === CUSTOM_SCHEME) {
+  if (CUSTOM_SCHEMES.includes(scheme)) {
     // izymoto-chauffeur://course/ID : « course » est alors l'hôte du lien.
     const segments = segmentsOf(`${authority}/${pathPart}`);
     return segments ? routeOf(segments) : HOME_PATH;

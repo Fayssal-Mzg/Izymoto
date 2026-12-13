@@ -78,3 +78,67 @@ describe("garde-fou : analyse de l'URL et canal de mises à jour", () => {
     expect(problems("https://izymoto.com", { channel: null })).toEqual([]);
   });
 });
+
+import { resolveAppVariant, variantConfigProblems, assertVariantConfig } from "../config-guard";
+
+describe("variante : résolution", () => {
+  it("valeurs admises, casse et espaces ignorés", () => {
+    expect(resolveAppVariant({ variant: "staging", profile: "preview" })).toBe("staging");
+    expect(resolveAppVariant({ variant: " PROD ", profile: "production" })).toBe("prod");
+  });
+  it("profil EAS sans variante : erreur", () => {
+    expect(() => resolveAppVariant({ variant: undefined, profile: "preview" })).toThrow(/obligatoire/);
+    expect(() => resolveAppVariant({ variant: "", profile: "production" })).toThrow(/obligatoire/);
+  });
+  it("valeur inconnue : erreur ; hors EAS sans variante : staging", () => {
+    expect(() => resolveAppVariant({ variant: "production", profile: undefined })).toThrow(/invalide/);
+    expect(resolveAppVariant({ variant: undefined, profile: undefined })).toBe("staging");
+    expect(resolveAppVariant({ variant: "", profile: "" })).toBe("staging");
+  });
+});
+
+describe("variante : cohérence variante / profil / canal / environnement", () => {
+  const stg = { firebaseProjectId: "izymoto-staging-1dec9", apiBaseUrl: "https://izymoto-staging.vercel.app" };
+  const prd = { firebaseProjectId: "izymoto", apiBaseUrl: "https://izymoto.com" };
+  const p = (i: Parameters<typeof variantConfigProblems>[0]) => variantConfigProblems(i);
+
+  it("combinaisons valides", () => {
+    expect(p({ variant: "staging", profile: "preview", channel: "preview", ...stg })).toEqual([]);
+    expect(p({ variant: "staging", profile: "development", channel: "development", ...stg })).toEqual([]);
+    expect(p({ variant: "prod", profile: "production", channel: "production", ...prd })).toEqual([]);
+    expect(p({ variant: "staging", profile: undefined, channel: null, ...stg })).toEqual([]);
+    expect(p({ variant: "prod", profile: undefined, ...prd })).toEqual([]);
+  });
+  it("staging + production, par profil, canal, projet ou serveur", () => {
+    expect(p({ variant: "staging", profile: "production", ...stg })).toHaveLength(1);
+    expect(p({ variant: "staging", channel: "production", ...stg })).toHaveLength(1);
+    expect(p({ variant: "staging", profile: "preview", ...prd })).toHaveLength(2);
+    expect(p({ variant: "staging", profile: "preview", firebaseProjectId: "izymoto", apiBaseUrl: stg.apiBaseUrl })[0]).toMatch(/Firebase de production/);
+    for (const url of ["https://izymoto.com", "https://staging.izymoto.com", "https://IZYMOTO.COM/"]) {
+      expect(p({ variant: "staging", profile: "preview", firebaseProjectId: stg.firebaseProjectId, apiBaseUrl: url }), url).toHaveLength(1);
+    }
+  });
+  it("prod avec un autre profil ou canal", () => {
+    expect(p({ variant: "prod", profile: "preview", ...prd })).toHaveLength(1);
+    expect(p({ variant: "prod", profile: "development", ...prd })).toHaveLength(1);
+    expect(p({ variant: "prod", channel: "preview", ...prd })).toHaveLength(1);
+  });
+  it("prod avec variables non production", () => {
+    expect(p({ variant: "prod", profile: "production", ...stg })).toHaveLength(2);
+    expect(p({ variant: "prod", profile: "production", firebaseProjectId: "izymoto", apiBaseUrl: "https://izymoto.com/" })).toHaveLength(1);
+    expect(p({ variant: "prod", profile: "production", firebaseProjectId: undefined, apiBaseUrl: undefined })).toHaveLength(2);
+  });
+  it("preview / development avec variante prod, production avec variante staging", () => {
+    expect(p({ variant: "prod", profile: "preview", ...stg }).length).toBeGreaterThan(0);
+    expect(p({ variant: "staging", profile: "production", ...prd }).length).toBeGreaterThan(0);
+  });
+  it("variante absente ou inconnue, profil inconnu", () => {
+    expect(p({ variant: undefined, profile: "preview", ...stg })).toHaveLength(1);
+    expect(p({ variant: "production", ...stg })).toHaveLength(1);
+    expect(p({ variant: "staging", profile: "bidon", ...stg })).toHaveLength(1);
+  });
+  it("assertVariantConfig : message en français", () => {
+    expect(() => assertVariantConfig({ variant: "staging", profile: "preview", ...prd })).toThrow(/Configuration refusée.*staging/s);
+    expect(() => assertVariantConfig({ variant: "staging", profile: "preview", ...stg })).not.toThrow();
+  });
+});

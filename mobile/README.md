@@ -40,12 +40,73 @@ Une compilation `production` échoue si une variable obligatoire manque (`app.co
 
 Les profils `development` et `preview` de `eas.json` doivent viser le **staging** : projet Firebase de staging (ex. `izymoto-staging-1dec9`) et serveur de prévisualisation / staging, jamais la production. Le profil `production` vise `izymoto` et `https://izymoto.com`.
 
-Garde-fou (`apps/chauffeur/config-guard.js`, appelé par `app.config.ts`) : une compilation de profil `preview` ou `development` **échoue** si `EXPO_PUBLIC_FIREBASE_PROJECT_ID` vaut `izymoto` ou si `EXPO_PUBLIC_API_BASE_URL` vaut `https://izymoto.com` (ou `https://www.izymoto.com`). Le message nomme la variable en cause. L'appli relit le même contrôle au lancement (profil mémorisé dans la configuration compilée) et affiche « Configuration refusée » au lieu de démarrer. C'est le miroir de la garde `production` (variables obligatoires, URL exacte). Il ne protège pas une mise à jour JavaScript publiée à la main avec les mauvaises variables : vérifier l'environnement EAS avant `eas update`.
+Garde-fou (`apps/chauffeur/config-guard.js`, appelé par `app.config.ts`) : une compilation de profil `preview` ou `development` **échoue** si `EXPO_PUBLIC_FIREBASE_PROJECT_ID` vaut `izymoto` ou si `EXPO_PUBLIC_API_BASE_URL` vaut `https://izymoto.com` (ou `https://www.izymoto.com`). Le message nomme la variable en cause. Depuis le lot « variante staging », ce contrôle est étendu (variante, profil, canal) : voir « Variante staging » ci-dessous. L'appli relit le même contrôle au lancement (profil mémorisé dans la configuration compilée) et affiche « Configuration refusée » au lieu de démarrer. C'est le miroir de la garde `production` (variables obligatoires, URL exacte). Il ne protège pas une mise à jour JavaScript publiée à la main avec les mauvaises variables : vérifier l'environnement EAS avant `eas update`.
 
 Pour tester :
 1. Déclarer les variables EAS `development` et `preview` avec les valeurs de staging (voir plus haut).
 2. Amorcer le staging : `npm run seed:staging` (voir l'en-tête de `scripts/seed-staging.mjs` ; refuse tout projet qui n'est pas un staging ou un émulateur). Le script crée des comptes fictifs, des réservations, `ridePool` (réservations `awaiting_driver`) et l'historique `driverRides` du chauffeur de test, avec les mêmes fonctions que le serveur (`lib/rides/pool.ts`). Node 22.18 ou plus requis pour cette partie.
 3. Compiler `preview` (voir « Étapes EAS ») et se connecter avec le compte `chauffeur` du seed.
+
+## Variante staging
+
+Raison : Firebase refuse qu'une même combinaison package + empreinte SHA-1 soit déclarée dans deux projets ; `com.izymoto.chauffeur` est enregistré en production. Les profils `development` et `preview` produisent donc une appli **distincte**, installable à côté de celle de production. `APP_VARIANT` (dans `env` de chaque profil de `eas.json`) choisit l'identité ; `app.config.ts` la lit.
+
+| | `staging` (profils `preview`, `development`) | `prod` (profil `production`) |
+| --- | --- | --- |
+| Android `package` / iOS `bundleIdentifier` | `com.izymoto.chauffeur.staging` | `com.izymoto.chauffeur` |
+| Nom affiché | `Izymoto Chauffeur (staging)` | `Izymoto Chauffeur` |
+| Schéma | `izymoto-chauffeur-staging` | `izymoto-chauffeur` |
+| Liens https izymoto.com (intent filters Android `autoVerify`, `associatedDomains` iOS) | **aucun** (sinon l'appli de test revendiquerait les liens de production) | oui |
+| `slug`, projet EAS (`EAS_PROJECT_ID`), permissions, plugins, `allowBackup: false`, `google-services.json` (`GOOGLE_SERVICES_JSON`) | identiques | identiques |
+
+Garde-fou (`config-guard.js`, `assertVariantConfig`) : la configuration est refusée (message en français) si
+- un profil EAS est défini sans `APP_VARIANT` valide (`staging` ou `prod`) ;
+- `production` n'a pas la variante `prod`, ou `preview` / `development` n'ont pas la variante `staging` ;
+- `staging` vise le projet Firebase `izymoto` ou un serveur `izymoto.com` / `*.izymoto.com` ;
+- `prod` n'a pas le projet Firebase `izymoto` et `EXPO_PUBLIC_API_BASE_URL` exactement `https://izymoto.com`.
+
+Le même contrôle est refait au lancement de l'appli (variante et profil mémorisés dans la configuration compilée, canal de mises à jour `Updates.channel`) : écran « Configuration refusée » au lieu de démarrer.
+
+Défaut hors EAS (`expo start` local, tests, `expo prebuild` à la main) : sans `APP_VARIANT` ni profil, la variante est **staging**. C'est le choix le plus sûr : un binaire compilé à la main ne peut ni prendre l'identité de production ni revendiquer ses liens. Conséquence : avec des variables de production dans le shell, la configuration est refusée ; pour viser la production à la main, définir `APP_VARIANT=prod` ET les variables de production. `eas update` n'ayant pas de profil de compilation : définir `APP_VARIANT` (ex. `$env:APP_VARIANT="prod"` pour un `eas update` du canal `production`).
+
+À déclarer côté Firebase / Google / Apple pour `com.izymoto.chauffeur.staging` (rien n'est fait par le code), dans le projet Firebase **staging** :
+- Android : application avec ce package et les empreintes SHA-1 / SHA-256 de la clé de signature staging (ci-dessous) ; télécharger son `google-services.json` et le déclarer en variable EAS de type fichier `GOOGLE_SERVICES_JSON` pour `development` et `preview`.
+- Connexion Google : client OAuth **Android** (package + SHA-1) ; client OAuth **iOS** dont l'identifiant de bundle est `com.izymoto.chauffeur.staging` : `EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID` en staging doit être ce client (le schéma d'URL de retour `com.googleusercontent.apps.<id>` en est déduit par `app.config.ts`) ; le client web de staging reste `EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID`.
+- Connexion Apple : identifiant d'appli Apple Developer `com.izymoto.chauffeur.staging` (Sign in with Apple, Push Notifications), application iOS du même identifiant dans Firebase staging.
+- Liens universels : aucun en staging. Un lien `izymoto-chauffeur-staging://course/<id>` ouvre la même liste blanche de chemins (`packages/shared/src/deepLinks.ts`).
+- Les notifications (jeton Expo, clé FCM / APNs) se rattachent à ce package / identifiant : configurer FCM (`google-services.json`) et la clé APNs d'EAS pour le nouvel identifiant.
+
+Clé de signature Android de `com.izymoto.chauffeur.staging` et empreintes (PowerShell, depuis `mobile/apps/chauffeur`). Le dépôt n'est pas lié à un compte : se connecter d'abord à l'organisation IZYMOTO.
+
+```powershell
+npx eas-cli login
+$env:EAS_PROJECT_ID = "<identifiant du projet EAS>"   # ce que `eas init` a donné ; sans lui la config n'a pas de projectId
+npx eas-cli credentials -p android
+# Menu : choisir le profil « preview »
+#   -> « Keystore: Manage everything needed to build your project »
+#   -> « Set up a new keystore » (accepter de le générer sur les serveurs d'EAS)
+# Relancer la commande et choisir de nouveau « preview » : les identifiants affichés comprennent
+# « SHA1 Fingerprint » et « SHA256 Fingerprint » (à déclarer dans l'appli Android de Firebase staging).
+```
+
+Alternative locale (clé que vous conservez vous-même ; ne jamais la committer, `*.jks` est ignoré) :
+
+```powershell
+keytool -genkeypair -v -storetype JKS -keystore izymoto-staging.jks -alias izymoto-staging -keyalg RSA -keysize 2048 -validity 10000
+keytool -list -v -keystore izymoto-staging.jks -alias izymoto-staging   # lit SHA1 et SHA256
+```
+Cette clé locale ne signe les compilations EAS que si elle est importée dans EAS (`eas credentials`, « credentials.json ») ; préférer la clé générée par EAS ci-dessus.
+
+Résolution de la configuration par `eas credentials` (lu dans le code d'eas-cli 28.3.1, sans connexion à EAS) : la commande choisit le profil (menu interactif, pas d'option `--profile`), puis évalue `app.config.ts` avec l'`env` de ce profil de `eas.json` : `APP_VARIANT=staging` est donc pris en compte sans rien définir dans le shell. En revanche elle ne charge **pas** les variables de l'environnement EAS hébergé (`EXPO_PUBLIC_*`, `EAS_PROJECT_ID`) : c'est pourquoi `EAS_PROJECT_ID` se définit dans le shell. Aucun profil EAS n'est alors défini (`EAS_BUILD_PROFILE` absent), le garde-fou ne contrôle donc que la variante et les `EXPO_PUBLIC_*` du shell. Pour être certain, ajouter `$env:APP_VARIANT = "staging"` avant la commande (même valeur que celle du profil).
+
+Vérifier la configuration résolue (variables factices non production pour staging) :
+
+```powershell
+$env:APP_VARIANT = "staging"
+$env:EXPO_PUBLIC_FIREBASE_PROJECT_ID = "izymoto-staging-1dec9"
+$env:EXPO_PUBLIC_API_BASE_URL = "https://izymoto-staging.vercel.app"
+npx expo config --type public --json     # attendu : package / bundleIdentifier ...staging, scheme izymoto-chauffeur-staging, pas d'intentFilters ni associatedDomains
+```
 
 ## Fonctionnement de l'appli Chauffeur (lot M3)
 

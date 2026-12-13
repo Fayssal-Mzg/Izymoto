@@ -50,4 +50,93 @@ function assertNonProductionConfig(input) {
   }
 }
 
-module.exports = { nonProductionConfigProblems, assertNonProductionConfig };
+// ---------------------------------------------------------------------------------------------
+// Variante de l'appli (« staging » ou « prod »), lot M3-variant-staging.
+// La variante fixe l'identité de l'appli (package, schéma, liens https) ; le profil EAS fixe la
+// destination de la compilation. Les deux, et l'environnement visé, doivent concorder.
+
+const PRODUCTION_API_URL = "https://izymoto.com";
+const VARIANTS = ["staging", "prod"];
+// Profil de compilation -> variante attendue.
+const VARIANT_OF_PROFILE = { production: "prod", preview: "staging", development: "staging" };
+// Le canal de mises à jour porte le nom du profil (eas.json) : mêmes correspondances.
+
+/**
+ * Variante retenue. Dans une compilation EAS (profil connu), APP_VARIANT est obligatoire. Hors EAS
+ * (expo start local, tests, prebuild à la main), variante absente = « staging » : le défaut le plus
+ * sûr, car il ne peut ni prendre l'identité de production (package, liens izymoto.com) ni la
+ * contaminer ; une configuration de production tournant avec ce défaut est refusée par le garde-fou.
+ */
+function resolveAppVariant({ variant, profile }) {
+  const v = normalize(variant);
+  if (v === "") {
+    if (normalize(profile) !== "") {
+      throw new Error(
+        `APP_VARIANT est obligatoire pour une compilation EAS (profil « ${String(profile).trim()} ») : valeurs admises « staging » ou « prod ». Voir eas.json.`
+      );
+    }
+    return "staging";
+  }
+  if (!VARIANTS.includes(v)) {
+    throw new Error(`APP_VARIANT « ${String(variant).trim()} » invalide : valeurs admises « staging » ou « prod ».`);
+  }
+  return v;
+}
+
+/**
+ * Problèmes de cohérence variante / profil / canal / environnement (liste vide si tout concorde).
+ * Utilisé à la configuration (app.config.ts) et au lancement de l'appli.
+ */
+function variantConfigProblems({ variant, profile, channel, firebaseProjectId, apiBaseUrl }) {
+  const problems = [];
+  const v = normalize(variant);
+  if (!VARIANTS.includes(v)) {
+    return [`variante d'appli inconnue ou absente (« ${String(variant ?? "")} ») : attendu « staging » ou « prod »`];
+  }
+  for (const [label, raw] of [["profil", profile], ["canal de mises à jour", channel]]) {
+    const name = normalize(raw);
+    if (name === "") continue;
+    const expected = VARIANT_OF_PROFILE[name];
+    if (expected === undefined) {
+      if (label === "profil") problems.push(`profil de compilation inconnu « ${name} » (attendu : production, preview ou development)`);
+      continue;
+    }
+    if (expected !== v) {
+      problems.push(`la variante « ${v} » est incompatible avec le ${label} « ${name} » (variante attendue : « ${expected} »)`);
+    }
+  }
+  if (v === "staging") {
+    if (normalize(firebaseProjectId) === PRODUCTION_FIREBASE_PROJECT) {
+      problems.push(`la variante staging vise le projet Firebase de production (EXPO_PUBLIC_FIREBASE_PROJECT_ID = « ${PRODUCTION_FIREBASE_PROJECT} »)`);
+    }
+    if (targetsProductionHost(apiBaseUrl)) {
+      problems.push(`la variante staging vise le serveur de production (EXPO_PUBLIC_API_BASE_URL sur ${PRODUCTION_DOMAIN})`);
+    }
+  } else {
+    if (normalize(firebaseProjectId) !== PRODUCTION_FIREBASE_PROJECT) {
+      problems.push(`la variante prod exige le projet Firebase « ${PRODUCTION_FIREBASE_PROJECT} » (EXPO_PUBLIC_FIREBASE_PROJECT_ID = « ${String(firebaseProjectId ?? "")} »)`);
+    }
+    if (String(apiBaseUrl ?? "") !== PRODUCTION_API_URL) {
+      problems.push(`la variante prod exige EXPO_PUBLIC_API_BASE_URL = ${PRODUCTION_API_URL} (valeur : « ${String(apiBaseUrl ?? "")} »)`);
+    }
+  }
+  return problems;
+}
+
+/** Lève une erreur claire si variante, profil et environnement ne concordent pas. */
+function assertVariantConfig(input) {
+  const problems = variantConfigProblems(input);
+  if (problems.length > 0) {
+    throw new Error(
+      `Configuration refusée (variante « ${input.variant ?? ""} », profil « ${input.profile ?? input.channel ?? "aucun"} ») : ${problems.join(" ; ")}. Voir mobile/README.md, « Variante staging ».`
+    );
+  }
+}
+
+module.exports = {
+  nonProductionConfigProblems,
+  assertNonProductionConfig,
+  resolveAppVariant,
+  variantConfigProblems,
+  assertVariantConfig,
+};
