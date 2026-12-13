@@ -1,5 +1,5 @@
 import type { ConfigContext, ExpoConfig } from "expo/config";
-import { assertNonProductionConfig } from "./config-guard";
+import { assertVariantConfig, resolveAppVariant } from "./config-guard";
 
 // Configuration de l'appli Chauffeur (D-018). Aucune valeur propre à un compte n'est écrite
 // ici : identifiant de projet EAS, identifiants Google, etc. viennent de variables
@@ -27,6 +27,21 @@ const REQUIRED_FOR_PRODUCTION = [
 ];
 
 export default ({ config }: ConfigContext): ExpoConfig => {
+  // Variante (APP_VARIANT, eas.json) : staging = identité distincte (package, schéma, sans liens izymoto.com),
+  // prod = identité de production. Le garde-fou refuse tout mélange variante / profil / environnement :
+  // staging ne vise jamais la production, prod ne part jamais avec un autre profil ni des variables de test.
+  // Voir mobile/README.md, « Variante staging ».
+  const variant = resolveAppVariant({ variant: process.env.APP_VARIANT, profile: process.env.EAS_BUILD_PROFILE });
+  assertVariantConfig({
+    variant,
+    profile: process.env.EAS_BUILD_PROFILE,
+    firebaseProjectId: process.env.EXPO_PUBLIC_FIREBASE_PROJECT_ID,
+    apiBaseUrl: process.env.EXPO_PUBLIC_API_BASE_URL,
+    authDomain: process.env.EXPO_PUBLIC_FIREBASE_AUTH_DOMAIN,
+    storageBucket: process.env.EXPO_PUBLIC_FIREBASE_STORAGE_BUCKET,
+  });
+  const staging = variant === "staging";
+
   if (process.env.EAS_BUILD_PROFILE === "production") {
     const missing = REQUIRED_FOR_PRODUCTION.filter((name) => !process.env[name]);
     if (missing.length > 0) throw new Error(`Variables manquantes pour la production : ${missing.join(", ")}`);
@@ -35,21 +50,13 @@ export default ({ config }: ConfigContext): ExpoConfig => {
     }
   }
 
-  // Miroir de la garde ci-dessus : un profil `preview` ou `development` ne vise jamais la production
-  // (projet Firebase « izymoto », serveur https://izymoto.com). Voir mobile/README.md, « Tester sur staging ».
-  assertNonProductionConfig({
-    profile: process.env.EAS_BUILD_PROFILE,
-    firebaseProjectId: process.env.EXPO_PUBLIC_FIREBASE_PROJECT_ID,
-    apiBaseUrl: process.env.EXPO_PUBLIC_API_BASE_URL,
-  });
-
   return {
     ...config,
-    name: "Izymoto Chauffeur",
+    name: staging ? "Izymoto Chauffeur (staging)" : "Izymoto Chauffeur",
     slug: "izymoto-chauffeur",
     owner: "izymoto",
     version: "1.0.0",
-    scheme: "izymoto-chauffeur",
+    scheme: staging ? "izymoto-chauffeur-staging" : "izymoto-chauffeur",
     orientation: "portrait",
     userInterfaceStyle: "light",
     runtimeVersion: { policy: "appVersion" },
@@ -57,10 +64,11 @@ export default ({ config }: ConfigContext): ExpoConfig => {
       ? { updates: { url: `https://u.expo.dev/${projectId}`, fallbackToCacheTimeout: 0 } }
       : {}),
     ios: {
-      bundleIdentifier: "com.izymoto.chauffeur",
+      bundleIdentifier: staging ? "com.izymoto.chauffeur.staging" : "com.izymoto.chauffeur",
       supportsTablet: false,
       usesAppleSignIn: true,
-      associatedDomains: ["applinks:izymoto.com"],
+      // Staging : aucun lien universel, sinon l'appli de test revendiquerait les liens de production.
+      ...(staging ? {} : { associatedDomains: ["applinks:izymoto.com"] }),
       infoPlist: {
         // Chiffrement standard uniquement (HTTPS) : pas de déclaration d'export à fournir.
         ITSAppUsesNonExemptEncryption: false,
@@ -125,7 +133,7 @@ export default ({ config }: ConfigContext): ExpoConfig => {
       },
     },
     android: {
-      package: "com.izymoto.chauffeur",
+      package: staging ? "com.izymoto.chauffeur.staging" : "com.izymoto.chauffeur",
       // La session Firebase (AsyncStorage) ne doit pas partir dans la sauvegarde Google.
       allowBackup: false,
       // Position : jamais « en arrière-plan » (ACCESS_BACKGROUND_LOCATION) ; le partage passe par un service de
@@ -146,7 +154,8 @@ export default ({ config }: ConfigContext): ExpoConfig => {
       // Fichier google-services.json (notifications Android, FCM) : fourni par EAS en variable
       // de type fichier, jamais dans le dépôt.
       ...(process.env.GOOGLE_SERVICES_JSON ? { googleServicesFile: process.env.GOOGLE_SERVICES_JSON } : {}),
-      intentFilters: [
+      // Staging : pas de liens https izymoto.com (voir associatedDomains).
+      ...(staging ? {} : { intentFilters: [
         {
           action: "VIEW",
           autoVerify: true,
@@ -160,7 +169,7 @@ export default ({ config }: ConfigContext): ExpoConfig => {
           ],
           category: ["BROWSABLE", "DEFAULT"],
         },
-      ],
+      ] }),
     },
     plugins: [
       "expo-router",
@@ -205,6 +214,8 @@ export default ({ config }: ConfigContext): ExpoConfig => {
       ...(projectId ? { eas: { projectId } } : {}),
       // Profil de compilation, relu à l'exécution par le même garde-fou.
       buildProfile: process.env.EAS_BUILD_PROFILE ?? null,
+      // Variante, relue à l'exécution (cohérence avec le canal de mises à jour et l'environnement).
+      appVariant: variant,
     },
   };
 };

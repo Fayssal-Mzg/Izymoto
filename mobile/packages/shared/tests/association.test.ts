@@ -11,7 +11,21 @@ type AasaComponent = { "/": string; exclude?: boolean };
 
 afterEach(() => vi.unstubAllEnvs());
 
-const config = appConfig({ config: {} as never, projectRoot: "", staticConfigPath: null, packageJsonPath: null });
+// Les liens https n'existent que dans la variante prod (la variante staging n'en déclare aucun).
+const config = (() => {
+  const keys = ["APP_VARIANT", "EAS_BUILD_PROFILE", "EXPO_PUBLIC_FIREBASE_PROJECT_ID", "EXPO_PUBLIC_API_BASE_URL", "EXPO_PUBLIC_FIREBASE_AUTH_DOMAIN"] as const;
+  const saved = keys.map((k) => process.env[k]);
+  try {
+    process.env.APP_VARIANT = "prod";
+    delete process.env.EAS_BUILD_PROFILE;
+    process.env.EXPO_PUBLIC_FIREBASE_PROJECT_ID = "izymoto";
+    process.env.EXPO_PUBLIC_API_BASE_URL = "https://izymoto.com";
+    process.env.EXPO_PUBLIC_FIREBASE_AUTH_DOMAIN = "izymoto.firebaseapp.com";
+    return appConfig({ config: {} as never, projectRoot: "", staticConfigPath: null, packageJsonPath: null });
+  } finally {
+    keys.forEach((k, i) => (saved[i] === undefined ? delete process.env[k] : (process.env[k] = saved[i])));
+  }
+})();
 const androidData: AndroidData[] = (config.android?.intentFilters ?? []).flatMap((f) => (f.data ?? []) as AndroidData[]);
 
 async function aasaComponents(): Promise<AasaComponent[]> {

@@ -22,7 +22,7 @@ import {
   registerForPush,
   shouldResync,
 } from "@izymoto/shared";
-import { nonProductionConfigProblems } from "../config-guard";
+import { variantConfigProblems } from "../config-guard";
 import { SessionProvider, useSession } from "../src/session";
 import { LocationPrompter, LocationShareProvider } from "../src/location/provider";
 import { takePendingPath } from "../src/pending";
@@ -201,20 +201,24 @@ function RootStack() {
 
 export default function RootLayout() {
   const missing = missingConfig();
-  // Garde-fou : une compilation preview / development ne doit jamais viser la production.
-  const buildProfile = (Constants.expoConfig?.extra as { buildProfile?: string | null } | undefined)?.buildProfile ?? undefined;
-  const forbidden = nonProductionConfigProblems({
+  // Garde-fou : variante, profil, canal de mises à jour et serveur visé doivent concorder (staging jamais vers la production).
+  const extra = Constants.expoConfig?.extra as { buildProfile?: string | null; appVariant?: string | null } | undefined;
+  const buildProfile = extra?.buildProfile ?? undefined;
+  const forbidden = variantConfigProblems({
+    variant: extra?.appVariant,
     profile: buildProfile,
     // Canal figé dans la compilation native : un binaire preview / development ne peut pas se faire passer pour la production.
     channel: Updates.channel,
     firebaseProjectId: firebaseConfig.projectId,
     apiBaseUrl: apiBaseUrlRaw,
+    authDomain: firebaseConfig.authDomain,
+    storageBucket: firebaseConfig.storageBucket,
   });
   if (forbidden.length > 0) {
     return (
       <Screen>
         <Title>Configuration refusée</Title>
-        <Body>Cette version de test vise la production, ce qui est interdit.</Body>
+        <Body>Cette version est mal configurée (variante, profil ou serveur incohérents) et ne peut pas démarrer.</Body>
         <Body muted>{forbidden.join("\n")}</Body>
       </Screen>
     );
