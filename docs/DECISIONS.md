@@ -223,6 +223,7 @@ Expo / React Native (TypeScript) ; appli **Chauffeur d'abord**, Client ensuite ;
 - M3b : fenêtre de partage imposée par le serveur et les règles via `trackingOpensAt` (60 min avant le départ, écrit à l'acceptation).
 - M3d : étapes « en route » / « arrivé » par dates serveur (`driverEnRouteAt`, `driverArrivedAt`), sans nouveau statut (le `on_the_way` de D-017) ; « en route » n'ouvre pas le partage de position avant la fenêtre de 60 min (constante, décision de Fayssal attendue).
 - **Mode autonome** (2026-12-12) : branches de lot empilées sur une branche d'intégration locale (`integration/M3-base` = main + #11 + #13 + #14), commits locaux autorisés, règles Firestore/Storage modifiables sur ces branches sous condition (relecture `securite-reviewer`, tests émulateur verts, signalement dans le rapport) ; ni push, ni déploiement, ni fusion. Journal : `docs/rapports/journal-autonome.md`.
+- 2026-12-13 : Accord de Fayssal : expo-file-system ajouté au lot M3c, uniquement pour effacer les fichiers temporaires des documents après envoi (données sensibles).
 
 ---
 

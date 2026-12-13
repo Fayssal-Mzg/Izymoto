@@ -17,6 +17,7 @@ import {
 import { useDriverDocuments } from "../src/hooks";
 import { pickDocument, recoverPendingPhoto, type PickResult } from "../src/documentPicking";
 import { useSession } from "../src/session";
+import { withTemporaryFilesCleared } from "../src/tempFiles";
 import { Body, Button, Card, Chip, ErrorText, Heading, Loading, Screen, Title, colors } from "../src/ui";
 
 // « Mes documents » (lot M3c) : dépôt, remplacement (compte en attente), suppression (en attente) et
@@ -76,7 +77,9 @@ function DocumentsContent({ uid, status }: { uid: string; status: string }) {
       notify(kind, { tone: "error", text: picked.message });
       return;
     }
-    await uploadDocument({ kind, uri: picked.file.uri, contentType: picked.file.contentType, filename: picked.file.filename });
+    // Fichiers temporaires (original, ré-encodage, copie du PDF) effacés après l'envoi, réussi ou non.
+    const { file } = picked;
+    await withTemporaryFilesCleared(file.temp, () => uploadDocument({ kind, uri: file.uri, contentType: file.contentType, filename: file.filename }));
     notify(kind, { tone: "success", text: "Document envoyé." });
   }, []);
 

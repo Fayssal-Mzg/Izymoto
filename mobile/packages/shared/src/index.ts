@@ -19,3 +19,4 @@ export * from "./rides";
 export * from "./location";
 export * from "./documents";
 export * from "./documentUpload";
+export * from "./tempFiles";

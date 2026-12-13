@@ -2,6 +2,7 @@ import { Platform } from "react-native";
 import * as ImagePicker from "expo-image-picker";
 import * as DocumentPicker from "expo-document-picker";
 import { ImageManipulator, SaveFormat } from "expo-image-manipulator";
+import { clearTemporaryFiles } from "./tempFiles";
 import { MAX_DOC_BYTES, MSG_BAD_TYPE, PHOTO_PASSES, type DocKind, type DocumentSource } from "@izymoto/shared";
 
 // Seul fichier de l'appli qui touche à la caméra, à la galerie, au sélecteur de PDF et au ré-encodage des
@@ -12,6 +13,9 @@ export interface PickedFile {
   uri: string;
   contentType: "image/jpeg" | "application/pdf";
   filename: string;
+  // Tous les fichiers temporaires créés pour ce dépôt (original, passes de ré-encodage, copie du PDF) : à effacer
+  // après l'envoi (`withTemporaryFilesCleared`), réussi ou non.
+  temp: string[];
 }
 
 export type PickResult =
@@ -41,7 +45,7 @@ async function sizeOf(uri: string): Promise<number> {
 // (jamais d'agrandissement : bornes de chargement), qualité 0,7. L'image est redessinée puis encodée à neuf : les
 // balises EXIF d'origine (dont la position GPS) ne sont pas recopiées. Au-delà de 10 Mo : un second passage plus
 // serré (1600 px, 0,5) depuis l'original. Le fichier d'origine n'est jamais envoyé.
-export async function compressPhoto(uri: string): Promise<string> {
+export async function compressPhoto(uri: string, temp: string[]): Promise<string> {
   let result = uri;
   for (const pass of PHOTO_PASSES) {
     const context = ImageManipulator.manipulate(uri, { maxWidth: pass.maxSide, maxHeight: pass.maxSide });
@@ -49,6 +53,7 @@ export async function compressPhoto(uri: string): Promise<string> {
       const image = await context.renderAsync();
       try {
         result = (await image.saveAsync({ format: SaveFormat.JPEG, compress: pass.quality, base64: false })).uri;
+        temp.push(result);
       } finally {
         image.release();
       }
@@ -63,9 +68,12 @@ export async function compressPhoto(uri: string): Promise<string> {
 
 async function photoFromAsset(kind: DocKind, asset: ImagePicker.ImagePickerAsset | undefined): Promise<PickResult> {
   if (!asset?.uri) return { status: "error", message: "La photo n'a pas pu être récupérée. Réessayez." };
+  // La photo d'origine (copie dans le cache de l'appli) est effacée avec le reste ; un fichier de la galerie ne l'est jamais.
+  const temp = [asset.uri];
   try {
-    return { status: "ok", file: { uri: await compressPhoto(asset.uri), contentType: "image/jpeg", filename: `${kind}.jpg` } };
+    return { status: "ok", file: { uri: await compressPhoto(asset.uri, temp), contentType: "image/jpeg", filename: `${kind}.jpg`, temp } };
   } catch (error) {
+    await clearTemporaryFiles(temp);
     console.warn("Photo : ré-encodage impossible", error);
     return { status: "error", message: "La photo n'a pas pu être préparée. Réessayez avec une autre photo." };
   }
@@ -102,8 +110,11 @@ async function pickPdf(kind: DocKind): Promise<PickResult> {
     if (!asset?.uri) return { status: "error", message: "Le fichier n'a pas pu être récupéré. Réessayez." };
     const mime = asset.mimeType?.toLowerCase();
     const looksPdf = mime === "application/pdf" || ((!mime || mime === "application/octet-stream") && /\.pdf$/i.test(asset.name));
-    if (!looksPdf) return { status: "error", message: MSG_BAD_TYPE };
-    return { status: "ok", file: { uri: asset.uri, contentType: "application/pdf", filename: asset.name?.slice(-200) || `${kind}.pdf` } };
+    if (!looksPdf) {
+      await clearTemporaryFiles([asset.uri]);
+      return { status: "error", message: MSG_BAD_TYPE };
+    }
+    return { status: "ok", file: { uri: asset.uri, contentType: "application/pdf", filename: asset.name?.slice(-200) || `${kind}.pdf`, temp: [asset.uri] } };
   } catch (error) {
     console.warn("PDF : sélecteur indisponible", error);
     return { status: "error", message: "Le sélecteur de fichiers n'a pas pu s'ouvrir. Réessayez." };
