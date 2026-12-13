@@ -85,6 +85,12 @@ const ts = (d) => Timestamp.fromDate(d);
 const pad = (n) => String(n).padStart(2, "0");
 const dateFormatted = (d) =>
   `${pad(d.getDate())}/${pad(d.getMonth() + 1)}/${d.getFullYear()} à ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+// Semaine en cours (lundi 00:00, heure locale de la machine = Paris) : jeu « Mes gains » du test 6.
+const weekStart = new Date(now);
+weekStart.setDate(weekStart.getDate() - ((weekStart.getDay() + 6) % 7));
+weekStart.setHours(0, 0, 0, 0);
+// k-ième point régulier entre lundi 00:00 et maintenant (jamais dans le futur).
+const inWeek = (k, of) => new Date(weekStart.getTime() + ((now.getTime() - weekStart.getTime()) * k) / of);
 const periodKey = new Intl.DateTimeFormat("fr-CA", { timeZone: "Europe/Paris", year: "numeric", month: "2-digit" })
   .format(now)
   .slice(0, 7);
@@ -93,6 +99,7 @@ const periodKey = new Intl.DateTimeFormat("fr-CA", { timeZone: "Europe/Paris", y
 const ACCOUNTS = {
   client: { uid: "seed-client", tag: "client", displayName: "Camille Fictif" },
   driver: { uid: "seed-driver", tag: "chauffeur", displayName: "Yanis Fictif" },
+  driver2: { uid: "seed-driver-2", tag: "chauffeur2", displayName: "Nadia Fictif" },
   driverPending: { uid: "seed-driver-pending", tag: "chauffeur-attente", displayName: "Léa Fictif" },
   admin: { uid: "seed-admin", tag: "admin", displayName: "Admin Fictif" },
   owner: { uid: "seed-owner", tag: "entreprise", displayName: "Hugo Fictif" },
@@ -206,6 +213,7 @@ async function main() {
   });
 
   const driverDocs = await uploadDriverDocs(C.driver.uid, C.driver.displayName);
+  const driver2Docs = await uploadDriverDocs(C.driver2.uid, C.driver2.displayName);
   const pendingDocs = await uploadDriverDocs(C.driverPending.uid, C.driverPending.displayName);
 
   const driverBase = (a, extra) => ({
@@ -237,7 +245,8 @@ async function main() {
     pool1: ride({ n: 2, depart: "27 rue Oberkampf, 75011 Paris", arrivee: "Aéroport d'Orly, 94390 Orly", distance: 18, duree: 30, prix: PRICE.parisOrly, when: at(1, 9), who: C.client }),
     pool2: ride({ n: 3, depart: "15 rue Montmartre, 75002 Paris", arrivee: "40 avenue Kléber, 75116 Paris", distance: 7, duree: 20, prix: PRICE.parisParis, when: at(2, 18, 15), who: C.member }),
     assigned: ride({ n: 4, depart: "8 rue Lecourbe, 75015 Paris", arrivee: "Aéroport Paris-Charles de Gaulle, 95700 Roissy-en-France", distance: 34, duree: 50, prix: PRICE.parisRoissy, when: new Date(now.getTime() + 2 * 3600_000), who: C.client }), // départ dans 2 h : cohérent avec driverEnRouteAt (limite « en route » à 3 h)
-    done: ride({ n: 5, depart: "12 rue de Trévise, 75009 Paris", arrivee: "3 rue Mouffetard, 75005 Paris", distance: 6, duree: 18, prix: PRICE.parisParis, when: at(-3, 14), who: C.client }),
+    // Semaine précédente : hors du total « Semaine » du test 6.
+    done: ride({ n: 5, depart: "12 rue de Trévise, 75009 Paris", arrivee: "3 rue Mouffetard, 75005 Paris", distance: 6, duree: 18, prix: PRICE.parisParis, when: new Date(weekStart.getTime() - 2 * 86400_000 + 14 * 3600_000), who: C.client }),
     cancelled: ride({ n: 6, depart: "Paris 1er", arrivee: "Aéroport d'Orly", distance: 17, duree: 30, prix: PRICE.parisOrly, when: at(-7, 11), who: C.client }),
     guest: ride({ n: 7, depart: "Paris 10e", arrivee: "Aéroport Roissy-CDG", distance: 28, duree: 40, prix: PRICE.parisRoissy, when: at(6, 8), who: { displayName: "Invité Fictif", email: alias("invite") } }),
   };
@@ -274,6 +283,32 @@ async function main() {
     seed_bk_guest_devis: { ...R.guest, userId: "guest_5eed5eed5eed5eed", accountType: "guest", status: "devis", createdAt: ts(at(-2, 9)) },
   };
 
+  // Test 6 « Mes gains » (chauffeur actif, semaine en cours) : total 120,00 € = 80,00 € encaissés
+  // (prix 100) + 40,00 € en attente (prix 50) ; course en échec « non comptée » ; annulée et en cours absentes.
+  const card = (prix, paymentStatus, n) => ({
+    paymentMethod: "card", paymentStatus, paymentId: `pi_seed_fictif_gains_${n}`, amountAuthorized: prix,
+    amountCaptured: paymentStatus === "captured" ? prix : 0, isPaid: paymentStatus === "captured",
+  });
+  const gains = [
+    ["seed_bk_gain_encaisse", 8, 100, "completed", "captured", 1],
+    ["seed_bk_gain_attente", 9, 50, "completed_by_driver", "authorized", 2],
+    ["seed_bk_gain_echec", 10, PRICE.parisOrly, "completed_by_driver", "failed", 3],
+    ["seed_bk_gain_annulee", 11, PRICE.parisParis, "cancelled", "released", 4],
+    ["seed_bk_gain_en_cours", 12, PRICE.parisRoissy, "in_progress", "authorized", 5],
+  ];
+  for (const [id, n, prix, status, paymentStatus, k] of gains) {
+    const when = inWeek(k, 6);
+    const r = ride({ n, depart: "5 rue de Rivoli, 75004 Paris", arrivee: "20 boulevard Haussmann, 75009 Paris", distance: 5, duree: 15, prix, when, who: C.client });
+    const minutes = (m) => ts(new Date(when.getTime() + m * 60_000));
+    bookings[id] = {
+      ...r, ...card(prix, paymentStatus, n), ...share(prix), userId: C.client.uid, accountType: "registered", status,
+      driverId: C.driver.uid, driverAcceptedAt: minutes(-120),
+      ...(status === "cancelled" ? {} : { driverStartedAt: minutes(0) }),
+      ...(status.startsWith("completed") ? { driverCompletedAt: minutes(15) } : {}),
+      createdAt: minutes(-180), updatedAt: minutes(status === "in_progress" ? 0 : 15),
+    };
+  }
+
   const clientDebits = [
     ["seed_bk_pool1", R.pool1, -2],
     ["seed_bk_assigned", R.assigned, -2],
@@ -302,6 +337,15 @@ async function main() {
     acceptedAt: ts(at(-20)),
     stats: { totalRides: 1, totalEarningsCents: share(PRICE.parisParis).driverShareCents },
   }));
+  set(`drivers/${C.driver2.uid}`, driverBase(C.driver2, {
+    status: "active",
+    availability: "offline",
+    documents: driver2Docs,
+    acceptedAt: ts(at(-18)),
+    moto: { brand: "BMW", model: "R 1250 RT", year: 2021, plate: "CC-789-XX", color: "Bleu" },
+    stats: { totalRides: 0, totalEarningsCents: 0 },
+  }));
+  set(`users/${C.driver2.uid}`, userDoc(C.driver2, { role: "driver" }));
   set(`drivers/${C.driverPending.uid}`, driverBase(C.driverPending, {
     status: "pending",
     availability: "offline",
