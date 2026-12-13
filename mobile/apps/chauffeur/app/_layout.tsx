@@ -156,6 +156,7 @@ function RootStack() {
           <Stack.Screen name="index" options={{ title: "Izymoto Chauffeur" }} />
           <Stack.Screen name="course/[bookingId]" options={{ title: "Course" }} />
           <Stack.Screen name="mes-courses" options={{ title: "Mes courses" }} />
+          <Stack.Screen name="gains" options={{ title: "Mes gains" }} />
           <Stack.Screen name="aide" options={{ title: "Aide" }} />
           <Stack.Screen name="notifications" options={{ title: "Notifications", presentation: "modal" }} />
           <Stack.Screen name="permission-position" options={{ title: "Position", presentation: "modal" }} />

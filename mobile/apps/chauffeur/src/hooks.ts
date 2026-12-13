@@ -12,6 +12,7 @@ import {
   subscribeActiveRides,
   subscribeBooking,
   subscribeDriverDocuments,
+  subscribeDriverPayoutAccount,
   subscribeHistoryRides,
   subscribePool,
   subscribePoolRide,
@@ -19,6 +20,7 @@ import {
   type DriverDocuments,
   type HiddenRides,
   type HistoryRide,
+  type PayoutAccount,
   type PoolRide,
   type RideLookup,
 } from "@izymoto/shared";
@@ -81,6 +83,44 @@ export function useDriverDocuments(uid: string, enabled: boolean) {
       () => setState({ documents: {}, loading: false, error: "Impossible de charger vos documents pour le moment. Vérifiez votre connexion." })
     );
   }, [uid, enabled]);
+
+  return state;
+}
+
+// Historique seul (lot M3e) : `driverRides/{uid}/rides`, sans ouvrir la lecture des réservations complètes
+// de `bookings`. Écoute ouverte seulement sur l'écran « Mes gains ». LECTURE SEULE.
+export function useHistoryRides(uid: string) {
+  const [state, setState] = useState<{ rides: HistoryRide[]; loading: boolean; error: string | null }>({ rides: [], loading: true, error: null });
+
+  useEffect(() => {
+    setState({ rides: [], loading: true, error: null });
+    return subscribeHistoryRides(
+      uid,
+      (rides) => setState({ rides, loading: false, error: null }),
+      (error) =>
+        setState((s) => ({
+          ...s,
+          loading: false,
+          error: listenErrorMessage(error).kind === "denied" ? "Vos gains ne sont pas accessibles pour le moment." : listenErrorMessage(error).message,
+        }))
+    );
+  }, [uid]);
+
+  return state;
+}
+
+// Compte de versement (lot M3e) : seul l'IBAN masqué arrive ici (`{ ibanMasked }`), jamais l'IBAN complet.
+export function useDriverPayoutAccount(uid: string) {
+  const [state, setState] = useState<{ account: PayoutAccount | null; loading: boolean; error: boolean }>({ account: null, loading: true, error: false });
+
+  useEffect(() => {
+    setState({ account: null, loading: true, error: false });
+    return subscribeDriverPayoutAccount(
+      uid,
+      (account) => setState({ account, loading: false, error: false }),
+      () => setState({ account: null, loading: false, error: true })
+    );
+  }, [uid]);
 
   return state;
 }
