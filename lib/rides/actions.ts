@@ -9,7 +9,8 @@ import {
   syncRideTrackingInTx,
   trackingOpensAtFor,
 } from "@/lib/rides/location";
-import { notifyRideAvailable, notifyRideStatus } from "@/lib/push/events";
+import { notifyDriverRideCancelled, notifyRideAvailable, notifyRideStatus } from "@/lib/push/events";
+import { driverCancellationOf } from "@/lib/rides/cancellation";
 
 // Actions du chauffeur sur une course (lot 2.1) : exécutées par le serveur, en
 // transaction, le chauffeur étant identifié par son jeton. Mêmes règles métier que
@@ -208,7 +209,9 @@ export async function adminSetBookingStatus(
   }
   const db = getAdminFirestore();
   const ref = db.collection("bookings").doc(bookingId as string);
+  let cancelled: { driverUid: string; booking: DocumentData } | null = null;
   await db.runTransaction(async (tx) => {
+    cancelled = null; // nouvelle tentative après contention : repartir de zéro
     const snap = await tx.get(ref);
     const b = snap.data();
     if (!b) return fail(404, "NOT_FOUND", "Réservation introuvable.");
@@ -228,6 +231,8 @@ export async function adminSetBookingStatus(
     syncRidePoolInTx(tx, ref.id, { ...b, ...changes });
     syncDriverHistoryInTx(tx, ref.id, b, { ...b, ...changes });
     syncRideTrackingInTx(tx, ref.id, b, { ...b, ...changes });
+    const driverUid = driverCancellationOf(b, { ...b, ...changes });
+    if (driverUid) cancelled = { driverUid, booking: { ...b, ...changes } };
     audit(tx, {
       actorUid: adminUid,
       actorRole: "admin",
@@ -236,6 +241,11 @@ export async function adminSetBookingStatus(
       details: { from: b.status ?? null, to: status, paymentStatus: b.paymentStatus ?? null, refundConfirmed },
     });
   });
+  // Après la validation : la notification n'altère jamais la réponse (lot M3f).
+  if (cancelled) {
+    const c = cancelled as { driverUid: string; booking: DocumentData };
+    await notifyDriverRideCancelled(bookingId as string, c.driverUid, c.booking);
+  }
 }
 
 export async function adminDeleteBooking(adminUid: string, bookingId: unknown): Promise<void> {
@@ -244,7 +254,9 @@ export async function adminDeleteBooking(adminUid: string, bookingId: unknown): 
   }
   const db = getAdminFirestore();
   const ref = db.collection("bookings").doc(bookingId as string);
+  let cancelled: { driverUid: string; booking: DocumentData } | null = null;
   await db.runTransaction(async (tx) => {
+    cancelled = null; // nouvelle tentative après contention : repartir de zéro
     const b = (await tx.get(ref)).data();
     if (!b) return;
     if (ACTIVE_PAYMENT.has(b.paymentStatus)) {
@@ -254,6 +266,8 @@ export async function adminDeleteBooking(adminUid: string, bookingId: unknown): 
     syncRidePoolInTx(tx, ref.id, undefined);
     syncDriverHistoryInTx(tx, ref.id, b, undefined);
     syncRideTrackingInTx(tx, ref.id, b, undefined);
+    const driverUid = driverCancellationOf(b, undefined);
+    if (driverUid) cancelled = { driverUid, booking: b };
     audit(tx, {
       actorUid: adminUid,
       actorRole: "admin",
@@ -262,4 +276,8 @@ export async function adminDeleteBooking(adminUid: string, bookingId: unknown): 
       details: { status: b.status ?? null, paymentStatus: b.paymentStatus ?? null, prix: b.prix ?? null },
     });
   });
+  if (cancelled) {
+    const c = cancelled as { driverUid: string; booking: DocumentData };
+    await notifyDriverRideCancelled(bookingId as string, c.driverUid, c.booking);
+  }
 }
