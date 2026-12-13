@@ -518,11 +518,13 @@ describe("drivers", () => {
     await assertFails(ref.update({ availability: null }));
     await assertFails(as.driverPending().firestore().collection("drivers").doc(UID.driverPending).update({ availability: "online" }));
   });
-  it("profil : nom, téléphone, moto et banque restent modifiables avec updatedAt", async () => {
+  // Lot « IBAN journalisé » : la banque ne s'écrit plus depuis le client (route /api/driver/bank), voir driver-bank.test.ts.
+  it("profil : nom, téléphone et moto restent modifiables avec updatedAt ; la banque est refusée", async () => {
     const ref = as.driver().firestore().collection("drivers").doc(UID.driver);
-    await assertSucceeds(ref.update({
+    await assertSucceeds(ref.update({ firstName: "Paul", updatedAt: new Date(), "moto.plate": "AB-123-CD" }));
+    await assertFails(ref.update({
       firstName: "Paul", updatedAt: new Date(),
-      "moto.plate": "AB-123-CD", bank: { iban: "FR7600000000000000000000000", bic: "TESTFRPP", accountHolder: "Paul" },
+      bank: { iban: "FR7600000000000000000000000", bic: "TESTFRPP", accountHolder: "Paul" },
     }));
   });
   it("lit sa fiche, pas celle d'un autre ; ne liste pas ; ne supprime pas", async () => {
