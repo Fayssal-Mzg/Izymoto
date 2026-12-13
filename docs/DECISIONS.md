@@ -234,6 +234,23 @@ Fin de l'écart : lot dédié qui déplace l'IBAN complet dans une collection li
 
 **Pourquoi** : les règles Firestore ne savent pas masquer un champ ; aucun versement n'existe encore ; le lot « IBAN journalisé » ferme déjà l'écriture non journalisée, le risque le plus direct (détournement des versements).
 
+## D-025 — Appli Client : périmètre, choix et calendrier (lot M4)
+**Date** : 2026-12-13 · **Statut** : validée (porte 1, cadrage `docs/plans/2026-12-13-appli-client-feuille-de-route.md`, réponses de Fayssal)
+
+- **v1** : compte (e-mail, Google, Apple) avec **création de compte dans l'appli**, réservation au forfait, devis, paiement natif Stripe (carte, empreinte immédiate ou différée, portefeuille et paiement mixte, 3-D Secure), mes courses, suivi en direct, notifications de suivi, suppression de compte.
+- **Google Pay en v1** ; **Apple Pay en v1 si le compte Apple de la société est prêt à temps**, sinon en v1.1 sans bloquer le reste.
+- **v1.1, en priorité** : réservation d'un collaborateur sur le **budget de son entreprise** (clientèle principale). Plus tard : recharge du portefeuille dans l'appli, carte réutilisable, annulation, factures client, mise à disposition.
+- Dépendances autorisées : `@stripe/stripe-react-native`, `react-native-maps`.
+- Prix : `lib/pricing` déplacé dans un **paquet partagé avec test de parité** ; l'appli **affiche seulement** le prix, le serveur **recalcule toujours** le montant débité.
+- E-mail de confirmation de réservation **envoyé par le serveur** (Resend) pour le site et l'appli, à la place d'EmailJS, testé d'abord sur staging.
+- **Calendrier** : M4 démarre **après** la recette staging, le test 7 (M3f), la fusion et la mise en production de l'appli Chauffeur. D'ici là, **aucune modification du tunnel de paiement**.
+- Le projet Expo `izymoto-client` est créé par Fayssal le moment venu.
+
+## D-026 — Appli Chauffeur : profil modifiable et motif de refus dans un lot à part
+**Date** : 2026-12-13 · **Statut** : validée (décision de Fayssal pendant le lot M3c)
+
+La modification du profil (identité, moto) dans l'appli et l'affichage de l'état « refusé » ou « suspendu » **avec son motif** ne font pas partie de la v1 de l'appli Chauffeur : lot dédié, plus tard. En attendant, l'appli affiche un message générique et renvoie vers le site et l'aide.
+
 ---
 
 ## Qui voit quoi (référence d'isolation)

@@ -1,7 +1,7 @@
 # Appli Client — cadrage et feuille de route (lot M4-0)
 
-Date : 2026-12-13 · Statut : **proposé, en attente de la porte 1** · Cadre : D-005, D-015, D-017, D-018 ; plan `2026-10-13-applis-mobiles.md` (lot M4).
-Branche : `lot/M4-cadrage-client` (partie de `lot/IBAN-journalise` f360d6b). Aucun code, aucune règle, aucun déploiement.
+Date : 2026-12-13 · Statut : **validé par Fayssal (porte 1, 2026-12-13, voir D-025)** — démarrage après la mise en production de l'appli Chauffeur · Cadre : D-005, D-015, D-017, D-018 ; plan `2026-10-13-applis-mobiles.md` (lot M4).
+Rédigé sur `lot/M4-cadrage-client`, reporté sur `lot/M3-recette`. Aucun code, aucune règle, aucun déploiement.
 
 ## 1. Fonctions client du site (état au 2026-12-13)
 
