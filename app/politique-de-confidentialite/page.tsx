@@ -16,7 +16,7 @@ export default function PolitiqueDeConfidentialite() {
           Politique de confidentialité
         </h1>
         <p className="text-center text-sm text-gray-500 mb-10">
-          Version en vigueur au 19 mai 2026
+          Version en vigueur au 13 décembre 2026
         </p>
 
         {/* ─────────────────────────────────────────────────────────────── */}
@@ -109,7 +109,13 @@ export default function PolitiqueDeConfidentialite() {
             <p className="mb-1">
               • Instructions ou notes ponctuelles (ex. : « bagages volumineux »)
             </p>
-            <p>• Historique des réservations passées</p>
+            <p className="mb-1">• Historique des réservations passées</p>
+            <p>
+              • Si vous utilisez une application Izymoto : identifiant de
+              notification de l’appareil (jeton push), pour vous informer du
+              suivi de votre course ; effacé à la déconnexion ou à la
+              suppression du compte
+            </p>
           </div>
 
           <h3 className="text-lg font-semibold mb-2">
@@ -138,13 +144,18 @@ export default function PolitiqueDeConfidentialite() {
             <p className="mb-1">• État civil, date et lieu de naissance, nationalité</p>
             <p className="mb-1">• Adresse personnelle</p>
             <p className="mb-1">
-              • Pièce d’identité (CNI / passeport) — collectée et vérifiée par
-              notre prestataire de paiement Stripe dans le cadre de la lutte
-              contre le blanchiment (KYC)
+              • Pièce d’identité (CNI / passeport) — déposée par le chauffeur et
+              vérifiée par l’équipe Izymoto ; fichiers conservés dans notre
+              espace de stockage (Google Firebase), consultables uniquement par
+              lien temporaire, chaque consultation par un administrateur étant
+              journalisée
             </p>
             <p className="mb-1">
-              • IBAN / RIB — collecté et stocké par Stripe Connect, jamais sur nos
-              serveurs
+              • IBAN, BIC et titulaire du compte — saisis par le chauffeur et
+              conservés dans notre base de données (Google Firebase) pour le
+              versement de ses gains ; visibles du chauffeur et des
+              administrateurs Izymoto ; chaque modification est journalisée (IBAN
+              masqué dans le journal) et signalée au chauffeur par e-mail
             </p>
             <p className="mb-1">
               • SIRET et statut juridique (auto-entrepreneur, EI, EURL…)
@@ -157,9 +168,24 @@ export default function PolitiqueDeConfidentialite() {
               • Photos du véhicule (plusieurs angles) et photo de profil du
               chauffeur (visible des clients)
             </p>
+            <p className="mb-1">
+              • Statut de disponibilité (en service / hors service)
+            </p>
+            <p className="mb-1">
+              • Position du chauffeur pendant une course acceptée, depuis
+              l’application Chauffeur et avec son autorisation : partagée au
+              plus tôt 60 minutes avant le départ et jusqu’à la fin de la
+              course, environ toutes les 3 à 5 secondes. Seule la dernière
+              position est conservée (aucun historique) ; elle est visible du
+              client de cette course et des administrateurs Izymoto, et effacée
+              à la fin de la course (au plus tard 24 heures après). Les adresses
+              de la course sont transmises à Google pour calculer l’itinéraire
+            </p>
             <p>
-              • Statut de disponibilité (en service / hors service),
-              géolocalisation lors d’une course (à venir, sous consentement)
+              • Identifiant de notification de l’appareil (jeton push), pour
+              prévenir le chauffeur d’une nouvelle course, d’une annulation ou
+              d’un départ proche ; effacé à la déconnexion ou à la suppression
+              du compte
             </p>
           </div>
 
@@ -316,10 +342,11 @@ export default function PolitiqueDeConfidentialite() {
                 </tr>
                 <tr>
                   <td className="p-3">
-                    Géolocalisation chauffeur (en cours de développement)
+                    Position du chauffeur pendant une course acceptée
                   </td>
                   <td className="p-3">
-                    Permettre au client de suivre l’arrivée de son chauffeur
+                    Permettre au client de suivre l’arrivée de son chauffeur et
+                    le déroulé de sa course
                   </td>
                   <td className="p-3">
                     Consentement (chauffeur + client)
@@ -380,6 +407,20 @@ export default function PolitiqueDeConfidentialite() {
                   <td className="p-3">
                     Durée de la relation contractuelle + 5 ans (obligation
                     anti-blanchiment)
+                  </td>
+                </tr>
+                <tr className="border-b border-gray-100">
+                  <td className="p-3">Position du chauffeur</td>
+                  <td className="p-3">
+                    Dernière position seulement, effacée à la fin de la course
+                    (au plus tard 24 heures après)
+                  </td>
+                </tr>
+                <tr className="border-b border-gray-100">
+                  <td className="p-3">Jetons de notification (appareils)</td>
+                  <td className="p-3">
+                    Jusqu’à la déconnexion de l’appareil ou la suppression du
+                    compte
                   </td>
                 </tr>
                 <tr className="border-b border-gray-100">
@@ -451,28 +492,30 @@ export default function PolitiqueDeConfidentialite() {
                 <tr className="border-b border-gray-100">
                   <td className="p-3">Stripe</td>
                   <td className="p-3">
-                    Paiements, vérification KYC chauffeur, versements
+                    Paiements par carte (empreinte, encaissement)
                   </td>
                   <td className="p-3">Irlande (UE) + USA</td>
                 </tr>
                 <tr className="border-b border-gray-100">
                   <td className="p-3">Google Firebase</td>
                   <td className="p-3">
-                    Authentification, base de données, hébergement
+                    Authentification, base de données, stockage des documents
+                    chauffeurs
                   </td>
                   <td className="p-3">UE + USA</td>
                 </tr>
                 <tr className="border-b border-gray-100">
-                  <td className="p-3">Cloudflare R2</td>
+                  <td className="p-3">Expo (650 Industries)</td>
                   <td className="p-3">
-                    Stockage sécurisé des documents chauffeurs
+                    Acheminement des notifications vers les applications mobiles
                   </td>
-                  <td className="p-3">UE</td>
+                  <td className="p-3">USA</td>
                 </tr>
                 <tr className="border-b border-gray-100">
                   <td className="p-3">Google Maps</td>
                   <td className="p-3">
-                    Calcul d’itinéraires, autocomplétion d’adresses
+                    Calcul d’itinéraires (adresses de la course),
+                    autocomplétion d’adresses
                   </td>
                   <td className="p-3">USA</td>
                 </tr>
@@ -615,14 +658,15 @@ export default function PolitiqueDeConfidentialite() {
             </p>
             <p className="mb-1">
               • Chiffrement <strong>au repos</strong> des données sensibles
-              (Firebase, R2)
+              (Firebase)
             </p>
             <p className="mb-1">
               • Mots de passe <strong>hashés</strong> (jamais stockés en clair)
             </p>
             <p className="mb-1">
-              • Données bancaires <strong>jamais stockées</strong> chez nous
-              (déléguées à Stripe, certifié PCI-DSS niveau 1)
+              • Données de carte bancaire <strong>jamais stockées</strong> chez
+              nous (déléguées à Stripe, certifié PCI-DSS niveau 1) ; IBAN des
+              chauffeurs en accès restreint, modifications journalisées
             </p>
             <p className="mb-1">
               • Accès admin <strong>restreints</strong> et tracés (logs d’audit)
@@ -760,7 +804,7 @@ export default function PolitiqueDeConfidentialite() {
             </p>
           </div>
           <p className="text-sm text-gray-500">
-            Dernière mise à jour : 19 mai 2026
+            Dernière mise à jour : 13 décembre 2026
           </p>
         </section>
       </div>
