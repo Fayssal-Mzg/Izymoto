@@ -4,6 +4,8 @@ import {
   allReminderIdentifiers,
   diffReminders,
   planReminders,
+  notificationHandledKey,
+  remindersAfterListenError,
   reminderContent,
   scheduledFireAt,
   type PlannedReminder,
@@ -149,5 +151,22 @@ describe("routage des notifications M3f", () => {
     for (const type of ["push_verify", "ride_cancelled ", "RIDE_REMINDER", "ride_assigned", undefined, 5]) {
       expect(pathFromNotificationData({ type, bookingId: "abc" })).toBe("/");
     }
+  });
+});
+
+describe("erreur d'écoute et toucher répété", () => {
+  const rides = [ride("a", at(300))];
+  it("lecture refusée : liste vidée et resynchronisation (rappels retirés)", () => {
+    expect(remindersAfterListenError(rides, { code: "permission-denied" })).toEqual({ rides: [], resync: true });
+  });
+  it("coupure réseau ou erreur inconnue : liste conservée, aucune resynchronisation", () => {
+    for (const e of [{ code: "unavailable" }, new Error("x"), null, undefined, "permission-denied"]) {
+      expect(remindersAfterListenError(rides, e)).toEqual({ rides, resync: false });
+    }
+  });
+  it("même identifiant de rappel reprogrammé : clé différente selon la date de remise", () => {
+    expect(notificationHandledKey("ride_reminder:a", 1000)).not.toBe(notificationHandledKey("ride_reminder:a", 2000));
+    expect(notificationHandledKey("ride_reminder:a", 1000)).toBe(notificationHandledKey("ride_reminder:a", 1000));
+    expect(notificationHandledKey("x", undefined)).toBe("x@");
   });
 });

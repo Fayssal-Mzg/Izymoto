@@ -1,5 +1,5 @@
 import { isValidBookingId } from "./deepLinks";
-import { departureMs } from "./location";
+import { departureMs, isPermissionDenied } from "./location";
 
 // Rappel avant départ (lot M3f) : notification LOCALE programmée sur l'appareil. Fonctions pures, sans
 // accès natif. Le contenu s'affiche sur l'écran verrouillé : il est construit uniquement à partir de
@@ -136,4 +136,17 @@ export function diffReminders(
 // tous les `ride_reminder:*`, rien d'autre.
 export function allReminderIdentifiers(scheduled: readonly ScheduledReminder[]): string[] {
   return [...new Set(scheduled.map((s) => s.identifier).filter(isReminderIdentifier))];
+}
+
+// Après une erreur d'écoute de mes courses : lecture refusée (compte suspendu, accès retiré) -> liste vidée,
+// donc tous les rappels sont retirés ; autre erreur (coupure réseau passagère) -> liste conservée et aucune
+// resynchronisation, pour ne pas annuler à tort des rappels valides.
+export function remindersAfterListenError<T>(current: readonly T[], error: unknown): { rides: readonly T[]; resync: boolean } {
+  return isPermissionDenied(error) ? { rides: [], resync: true } : { rides: current, resync: false };
+}
+
+// Clé d'une notification déjà traitée au toucher : identifiant + date de remise. Un rappel reprogrammé
+// garde son identifiant (`ride_reminder:{id}`) mais a une nouvelle date de remise, donc un nouveau toucher compte.
+export function notificationHandledKey(identifier: string, deliveredAt: unknown): string {
+  return `${identifier}@${typeof deliveredAt === "number" && Number.isFinite(deliveredAt) ? deliveredAt : ""}`;
 }

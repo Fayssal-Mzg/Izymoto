@@ -10,6 +10,7 @@ import {
   planReminders,
   reminderContent,
   reminderIdentifier,
+  remindersAfterListenError,
   scheduledFireAt,
   subscribeTrackedBookings,
   type ReminderSource,
@@ -100,7 +101,12 @@ export function useRideReminders(uid: string | null): void {
         rides.current = next;
         sync();
       },
-      (error) => console.warn("Écoute des courses (rappels) interrompue", error)
+      (error) => {
+        console.warn("Écoute des courses (rappels) interrompue", error);
+        const next = remindersAfterListenError(rides.current, error);
+        rides.current = [...next.rides];
+        if (next.resync) sync();
+      }
     );
     const appState = AppState.addEventListener("change", (state) => {
       if (state === "active") sync();
