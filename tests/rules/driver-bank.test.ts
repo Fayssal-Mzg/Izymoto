@@ -178,10 +178,18 @@ describe("QA : quota, suppression/recréation, set complet", () => {
     await assertSucceeds(as.admin().firestore().collection("drivers").doc("ghostDriver").set({ uid: "ghostDriver", status: "active" }));
   });
 
-  it("admin delete puis create avec bank rempli ou bankChangeQuota refusé", async () => {
+  it("suppression de fiche refusée à l'admin comme au chauffeur (Admin SDK seulement)", async () => {
+    await assertFails(as.admin().firestore().collection("drivers").doc(UID.driver).delete());
+    await assertFails(as.driver().firestore().collection("drivers").doc(UID.driver).delete());
+    await assertFails(as.driverPending().firestore().collection("drivers").doc(UID.driverPending).delete());
+  });
+
+  it("après suppression côté serveur, l'admin ne recrée pas la fiche avec bank rempli ou bankChangeQuota", async () => {
     const ref = as.admin().firestore().collection("drivers").doc(UID.driver);
     const current = (await ref.get()).data()!;
-    await assertSucceeds(ref.delete());
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await ctx.firestore().collection("drivers").doc(UID.driver).delete();
+    });
     await assertFails(ref.set({ ...current, bank: NEW_BANK }));
     await assertFails(ref.set({ ...current, bankChangeQuota: { windowStart: 0, count: 0 } }));
     await assertSucceeds(ref.set({ ...current, bank: EMPTY_BANK }));

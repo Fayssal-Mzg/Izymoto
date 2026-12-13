@@ -108,7 +108,7 @@ service cloud.firestore {
     //          champs sont écrits par le serveur (/api/driver/availability, /api/driver/documents/*, lot M3a).
     //          Jamais `bank` : les coordonnées bancaires, y compris pour l'admin, ne s'écrivent que par
     //          les routes serveur journalisées (/api/driver/bank, /api/admin/drivers/[uid]/bank).
-    // delete : admin seulement.
+    // delete : jamais depuis le client (Admin SDK uniquement).
     match /drivers/{uid} {
       allow read: if isAdmin() || (isSignedIn() && request.auth.uid == uid);
 
@@ -150,7 +150,9 @@ service cloud.firestore {
                  'moto'
                ]));
 
-      allow delete: if isAdmin();
+      // Suppression uniquement par l'Admin SDK (deleteAccount) : supprimer puis recréer une fiche effacerait
+      // l'IBAN sans journal.
+      allow delete: if false;
     }
 
     // --- bookings ------------------------------------------------------------
