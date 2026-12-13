@@ -137,3 +137,27 @@ export async function notifyRideStatus(
     return false;
   }
 }
+
+// Message destiné au chauffeur d'une course annulée (lot M3f). Libellés fixes + date/heure
+// de Paris : jamais de nom, téléphone, e-mail, adresse, note, motif ni montant.
+export function driverMessage(bookingId: string, booking: DocumentData | undefined): PushMessage {
+  const date = asTimestamp(booking?.reservationDate);
+  return {
+    title: "Course annulée",
+    body: date ? `Votre course du ${shortDateTime(date)} a été annulée.` : "Une de vos courses a été annulée.",
+    data: { type: "ride_cancelled", bookingId },
+  };
+}
+
+// Course attribuée annulée ou supprimée : prévient le chauffeur assigné. Clé anti-doublon
+// `ride_cancelled:{course}:{chauffeur}` (rejeu du webhook, admin puis webhook : un seul envoi).
+export async function notifyDriverRideCancelled(bookingId: string, driverUid: string, booking: DocumentData | undefined): Promise<void> {
+  try {
+    if (!safeId(bookingId) || typeof driverUid !== "string" || !safeId(driverUid) || driverUid.startsWith("supprime_")) return;
+    const key = `ride_cancelled:${bookingId}:${driverUid}`;
+    if (!(await claimEvent(key))) return;
+    if (failedEntirely(await sendPush([driverUid], "chauffeur", driverMessage(bookingId, booking)))) await releaseEvent(key);
+  } catch (err) {
+    console.error(`[push] notification « course annulée » impossible pour ${bookingId}:`, err);
+  }
+}
