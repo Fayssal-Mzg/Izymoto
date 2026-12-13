@@ -2,6 +2,7 @@ import { Timestamp, type DocumentData, type Transaction } from "firebase-admin/f
 import { getAdminFirestore } from "@/lib/firebase/admin-server";
 import { identifierZone } from "@/lib/pricing";
 import { syncRideTrackingInTx } from "@/lib/rides/location";
+import { driverCancellationOf } from "@/lib/rides/cancellation";
 
 // Pool des courses à prendre (lot 2.1, fin de l'écart D-010).
 // `ridePool/{bookingId}` est une copie RÉDUITE de la course, écrite uniquement par le
@@ -153,23 +154,43 @@ export function syncDriverHistoryInTx(
 
 // Pour les écritures hors transaction (webhook, finalisations) : relit la course et
 // met le pool et l'historique du chauffeur à jour de façon atomique.
-export async function refreshRidePool(bookingId: string): Promise<void> {
+// Renvoie le chauffeur à prévenir (lot M3f) si la course qui lui était attribuée vient d'être
+// annulée : l'état « avant » est l'entrée de son historique (`driverRides`), lue dans la
+// transaction avant toute écriture.
+export async function refreshRidePool(bookingId: string): Promise<{ cancelledDriverUid: string | null; booking: DocumentData | undefined }> {
   const db = getAdminFirestore();
+  let outcome: { cancelledDriverUid: string | null; booking: DocumentData | undefined } = { cancelledDriverUid: null, booking: undefined };
   await db.runTransaction(async (tx) => {
+    outcome = { cancelledDriverUid: null, booking: undefined }; // nouvelle tentative : repartir de zéro
     const snap = await tx.get(db.collection("bookings").doc(bookingId));
-    syncRidePoolInTx(tx, bookingId, snap.data());
-    syncDriverHistoryInTx(tx, bookingId, undefined, snap.data());
-    syncRideTrackingInTx(tx, bookingId, undefined, snap.data());
+    const after = snap.data();
+    const driverId = typeof after?.driverId === "string" && after.driverId ? after.driverId : null;
+    // Lecture avant toute écriture (contrainte Firestore).
+    const entry = driverId ? (await tx.get(db.collection(DRIVER_RIDES).doc(driverId).collection("rides").doc(bookingId))).data() : undefined;
+    syncRidePoolInTx(tx, bookingId, after);
+    syncDriverHistoryInTx(tx, bookingId, undefined, after);
+    syncRideTrackingInTx(tx, bookingId, undefined, after);
+    outcome = {
+      cancelledDriverUid: driverId ? driverCancellationOf({ driverId, status: entry?.status }, after) : null,
+      booking: after,
+    };
   });
+  return outcome;
 }
 
 // Variante qui n'échoue jamais : la course et le paiement priment ; un écart du
 // pool est rattrapé par reconcileRidePool (tâche quotidienne).
+// Signature publique inchangée. Prévient le chauffeur d'une course annulée (lot M3f) ;
+// import dynamique de lib/push/events (qui importe ce module) pour éviter le cycle.
 export async function refreshRidePoolSafe(...bookingIds: Array<string | null | undefined>): Promise<void> {
   for (const id of bookingIds) {
     if (!id) continue;
     try {
-      await refreshRidePool(id);
+      const { cancelledDriverUid, booking } = await refreshRidePool(id);
+      if (cancelledDriverUid) {
+        const { notifyDriverRideCancelled } = await import("@/lib/push/events");
+        await notifyDriverRideCancelled(id, cancelledDriverUid, booking);
+      }
     } catch (err) {
       console.error(`[ridePool] synchronisation impossible pour ${id}:`, err);
     }
