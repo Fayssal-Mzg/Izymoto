@@ -15,6 +15,7 @@ import {
   handlePushVerifyNotification,
   isPushVerify,
   isValidBookingId,
+  notificationHandledKey,
   missingConfig,
   onPushTokenChanged,
   pathFromNotificationData,
@@ -138,7 +139,7 @@ function Bootstrap() {
   useEffect(() => {
     if (!active || !lastResponse || !user) return;
     if (lastResponse.actionIdentifier !== Notifications.DEFAULT_ACTION_IDENTIFIER) return;
-    const id = lastResponse.notification.request.identifier;
+    const id = notificationHandledKey(lastResponse.notification.request.identifier, lastResponse.notification.date);
     if (handled.current === id) return;
     handled.current = id;
     const data = lastResponse.notification.request.content.data;
