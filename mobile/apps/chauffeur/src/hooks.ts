@@ -11,10 +11,12 @@ import {
   purgeHidden,
   subscribeActiveRides,
   subscribeBooking,
+  subscribeDriverDocuments,
   subscribeHistoryRides,
   subscribePool,
   subscribePoolRide,
   type ActiveRide,
+  type DriverDocuments,
   type HiddenRides,
   type HistoryRide,
   type PoolRide,
@@ -60,6 +62,27 @@ export function usePool(enabled: boolean) {
   }, [enabled, stop]);
 
   return { ...state, stop };
+}
+
+// Documents déposés, en temps réel (lot M3c). L'écoute n'existe que si `enabled` (écran ouvert, compte actif ou en
+// attente) et s'arrête à la fermeture de l'écran.
+export function useDriverDocuments(uid: string, enabled: boolean) {
+  const [state, setState] = useState<{ documents: DriverDocuments; loading: boolean; error: string | null }>({ documents: {}, loading: enabled, error: null });
+
+  useEffect(() => {
+    if (!enabled) {
+      setState({ documents: {}, loading: false, error: null });
+      return;
+    }
+    setState((s) => ({ ...s, loading: true, error: null }));
+    return subscribeDriverDocuments(
+      uid,
+      (documents) => setState({ documents, loading: false, error: null }),
+      () => setState({ documents: {}, loading: false, error: "Impossible de charger vos documents pour le moment. Vérifiez votre connexion." })
+    );
+  }, [uid, enabled]);
+
+  return state;
 }
 
 // Offres masquées sur cet appareil (par compte). Purge : seules les offres encore dans le pool restent.

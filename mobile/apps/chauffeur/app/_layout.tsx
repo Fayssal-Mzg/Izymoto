@@ -8,6 +8,7 @@ import * as Updates from "expo-updates";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import {
   apiBaseUrlRaw,
+  canManageDocuments,
   configureForegroundNotifications,
   firebaseConfig,
   getPushPermission,
@@ -164,6 +165,10 @@ function RootStack() {
         </Stack.Protected>
         <Stack.Protected guard={kind === "pending" || kind === "blocked"}>
           <Stack.Screen name="attente" options={{ title: "Votre compte", headerBackVisible: false }} />
+        </Stack.Protected>
+        {/* Documents (lot M3c) : comptes actifs ET en attente ; jamais un compte refusé ou suspendu. */}
+        <Stack.Protected guard={canManageDocuments(kind)}>
+          <Stack.Screen name="documents" options={{ title: "Mes documents" }} />
         </Stack.Protected>
         <Stack.Protected guard={session.status === "ready"}>
           <Stack.Screen name="profil" options={{ title: "Mon profil" }} />

@@ -95,6 +95,7 @@ function HomeContent({ uid, online }: { uid: string; online: boolean }) {
 
       <View style={{ gap: 12 }}>
         <Button label="Mes courses" onPress={() => router.push("/mes-courses")} />
+        <Button label="Mes documents" variant="secondary" onPress={() => router.push("/documents")} />
         <Button label="Aide" variant="secondary" onPress={() => router.push("/aide")} />
         <Button label="Mon profil" variant="secondary" onPress={() => router.push("/profil")} />
       </View>
