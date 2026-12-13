@@ -100,6 +100,20 @@ export default ({ config }: ConfigContext): ExpoConfig => {
             NSPrivacyCollectedDataTypeTracking: false,
             NSPrivacyCollectedDataTypePurposes: ["NSPrivacyCollectedDataTypePurposeAppFunctionality"],
           },
+          {
+            // Photos des documents du chauffeur (lot M3c).
+            NSPrivacyCollectedDataType: "NSPrivacyCollectedDataTypePhotosorVideos",
+            NSPrivacyCollectedDataTypeLinked: true,
+            NSPrivacyCollectedDataTypeTracking: false,
+            NSPrivacyCollectedDataTypePurposes: ["NSPrivacyCollectedDataTypePurposeAppFunctionality"],
+          },
+          {
+            // Documents PDF (RIB, assurance…) envoyés par le chauffeur (lot M3c).
+            NSPrivacyCollectedDataType: "NSPrivacyCollectedDataTypeOtherUserContent",
+            NSPrivacyCollectedDataTypeLinked: true,
+            NSPrivacyCollectedDataTypeTracking: false,
+            NSPrivacyCollectedDataTypePurposes: ["NSPrivacyCollectedDataTypePurposeAppFunctionality"],
+          },
         ],
         // API « à justification » utilisées par React Native, Expo et le stockage local.
         NSPrivacyAccessedAPITypes: [
@@ -117,7 +131,17 @@ export default ({ config }: ConfigContext): ExpoConfig => {
       // Position : jamais « en arrière-plan » (ACCESS_BACKGROUND_LOCATION) ; le partage passe par un service de
       // premier plan avec notification, démarré appli ouverte (lot M3b). Garde-fou contre une dépendance qui
       // réintroduirait la permission.
-      blockedPermissions: ["android.permission.ACCESS_BACKGROUND_LOCATION"],
+      // Documents (lot M3c) : seule CAMERA s'ajoute (prise de photo). Le sélecteur de photos du système (Android)
+      // n'exige aucun accès aux fichiers : l'accès à la galerie entière, aux vidéos et au micro est bloqué, quelle
+      // que soit la dépendance qui le demanderait.
+      blockedPermissions: [
+        "android.permission.ACCESS_BACKGROUND_LOCATION",
+        "android.permission.RECORD_AUDIO",
+        "android.permission.READ_MEDIA_IMAGES",
+        "android.permission.READ_MEDIA_VIDEO",
+        "android.permission.READ_EXTERNAL_STORAGE",
+        "android.permission.WRITE_EXTERNAL_STORAGE",
+      ],
       // Fichier google-services.json (notifications Android, FCM) : fourni par EAS en variable
       // de type fichier, jamais dans le dépôt.
       ...(process.env.GOOGLE_SERVICES_JSON ? { googleServicesFile: process.env.GOOGLE_SERVICES_JSON } : {}),
@@ -159,6 +183,18 @@ export default ({ config }: ConfigContext): ExpoConfig => {
         },
       ],
       "expo-task-manager",
+      // Documents du chauffeur (lot M3c, D-023) : photo (caméra ou galerie) et PDF. Pas de micro. Le sélecteur
+      // de documents est sans iCloud (aucune option, aucun droit supplémentaire).
+      [
+        "expo-image-picker",
+        {
+          cameraPermission:
+            "Izymoto Chauffeur utilise l'appareil photo pour photographier vos documents (permis, carte grise, assurance…) et les transmettre à Izymoto pour la validation de votre compte.",
+          photosPermission: "Izymoto Chauffeur accède à vos photos pour que vous choisissiez l'image d'un de vos documents.",
+          microphonePermission: false,
+        },
+      ],
+      "expo-document-picker",
       // Sans identifiant client iOS (ex. CI), le plugin Google est omis : la configuration reste valide.
       ...(googleIosUrlScheme
         ? ([["@react-native-google-signin/google-signin", { iosUrlScheme: googleIosUrlScheme }]] as [string, object][])

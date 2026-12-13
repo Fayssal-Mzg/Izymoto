@@ -38,3 +38,42 @@ describe("configuration de la position", () => {
     expect(precise).toMatchObject({ NSPrivacyCollectedDataTypeTracking: false, NSPrivacyCollectedDataTypeLinked: true });
   });
 });
+
+// Documents du chauffeur (lot M3c) : appareil photo, galerie et PDF, sans autre permission.
+describe("configuration des documents", () => {
+  const imagePicker = plugins.find((p) => Array.isArray(p) && p[0] === "expo-image-picker") as [string, Record<string, unknown>] | undefined;
+
+  it("expo-image-picker : textes en français, pas de micro", () => {
+    expect(imagePicker).toBeDefined();
+    const options = imagePicker![1];
+    expect(options.cameraPermission).toMatch(/appareil photo pour photographier vos documents/);
+    expect(options.photosPermission).toMatch(/choisissiez l'image d'un de vos documents/);
+    expect(options.microphonePermission).toBe(false);
+  });
+
+  it("expo-document-picker sans option (pas d'iCloud) et aucun usage iCloud déclaré", () => {
+    expect(plugins).toContain("expo-document-picker");
+    expect(config.ios?.usesIcloudStorage).toBeUndefined();
+  });
+
+  it("Android : micro, galerie entière, vidéos et stockage bloqués ; la localisation en arrière-plan aussi", () => {
+    const blocked = config.android?.blockedPermissions ?? [];
+    for (const p of ["RECORD_AUDIO", "READ_MEDIA_IMAGES", "READ_MEDIA_VIDEO", "READ_EXTERNAL_STORAGE", "WRITE_EXTERNAL_STORAGE", "ACCESS_BACKGROUND_LOCATION"]) {
+      expect(blocked).toContain(`android.permission.${p}`);
+    }
+    // CAMERA est la seule permission ajoutée par le lot : elle ne doit pas être bloquée.
+    expect(blocked).not.toContain("android.permission.CAMERA");
+  });
+
+  it("manifeste de confidentialité iOS : photos et contenu utilisateur, liés, sans pistage", () => {
+    const types = (config.ios?.privacyManifests?.NSPrivacyCollectedDataTypes ?? []) as { NSPrivacyCollectedDataType: string; NSPrivacyCollectedDataTypeTracking: boolean; NSPrivacyCollectedDataTypeLinked: boolean; NSPrivacyCollectedDataTypePurposes: string[] }[];
+    for (const name of ["NSPrivacyCollectedDataTypePhotosorVideos", "NSPrivacyCollectedDataTypeOtherUserContent"]) {
+      expect(types.find((t) => t.NSPrivacyCollectedDataType === name)).toMatchObject({
+        NSPrivacyCollectedDataTypeLinked: true,
+        NSPrivacyCollectedDataTypeTracking: false,
+        NSPrivacyCollectedDataTypePurposes: ["NSPrivacyCollectedDataTypePurposeAppFunctionality"],
+      });
+    }
+    expect(config.ios?.privacyManifests?.NSPrivacyTracking).toBe(false);
+  });
+});
