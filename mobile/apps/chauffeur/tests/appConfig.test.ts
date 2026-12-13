@@ -58,7 +58,7 @@ describe("configuration des documents", () => {
 
   it("Android : micro, galerie entière, vidéos et stockage bloqués ; la localisation en arrière-plan aussi", () => {
     const blocked = config.android?.blockedPermissions ?? [];
-    for (const p of ["RECORD_AUDIO", "READ_MEDIA_IMAGES", "READ_MEDIA_VIDEO", "READ_MEDIA_VISUAL_USER_SELECTED", "READ_EXTERNAL_STORAGE", "WRITE_EXTERNAL_STORAGE", "ACCESS_BACKGROUND_LOCATION"]) {
+    for (const p of ["RECORD_AUDIO", "READ_MEDIA_IMAGES", "READ_MEDIA_VIDEO", "READ_MEDIA_VISUAL_USER_SELECTED", "READ_EXTERNAL_STORAGE", "WRITE_EXTERNAL_STORAGE", "ACCESS_BACKGROUND_LOCATION", "SYSTEM_ALERT_WINDOW"]) {
       expect(blocked).toContain(`android.permission.${p}`);
     }
     // CAMERA est la seule permission ajoutée par le lot : elle ne doit pas être bloquée.
@@ -136,7 +136,7 @@ describe("variante prod : identité de production inchangée", () => {
     expect(data.every((d) => d.scheme === "https" && d.host === "izymoto.com")).toBe(true);
     expect(prod.android?.allowBackup).toBe(false);
     expect(prod.android?.blockedPermissions).toEqual(
-      ["ACCESS_BACKGROUND_LOCATION", "RECORD_AUDIO", "READ_MEDIA_IMAGES", "READ_MEDIA_VIDEO", "READ_MEDIA_VISUAL_USER_SELECTED", "READ_EXTERNAL_STORAGE", "WRITE_EXTERNAL_STORAGE"].map((p) => `android.permission.${p}`),
+      ["ACCESS_BACKGROUND_LOCATION", "RECORD_AUDIO", "READ_MEDIA_IMAGES", "READ_MEDIA_VIDEO", "READ_MEDIA_VISUAL_USER_SELECTED", "READ_EXTERNAL_STORAGE", "WRITE_EXTERNAL_STORAGE", "SYSTEM_ALERT_WINDOW"].map((p) => `android.permission.${p}`),
     );
     expect((prod.extra as { appVariant: string }).appVariant).toBe("prod");
   });

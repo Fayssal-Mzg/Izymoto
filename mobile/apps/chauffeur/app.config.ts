@@ -150,6 +150,8 @@ export default ({ config }: ConfigContext): ExpoConfig => {
         "android.permission.READ_MEDIA_VISUAL_USER_SELECTED",
         "android.permission.READ_EXTERNAL_STORAGE",
         "android.permission.WRITE_EXTERNAL_STORAGE",
+        // Gabarit Expo : « afficher par-dessus d'autres applis », réservé au menu de développement (builds debug).
+        "android.permission.SYSTEM_ALERT_WINDOW",
       ],
       // Fichier google-services.json (notifications Android, FCM) : fourni par EAS en variable
       // de type fichier, jamais dans le dépôt.
