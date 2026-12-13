@@ -121,3 +121,66 @@ describe("auditLogs et fiches d'autrui", () => {
     await assertFails(other.update({ firstName: "Pirate" }));
   });
 });
+
+// --- Compléments QA (lot IBAN journalisé) -------------------------------------------------------
+
+describe("QA : quota, suppression/recréation, set complet", () => {
+  const driverRef = () => as.driver().firestore().collection("drivers").doc(UID.driver);
+
+  it("le chauffeur ne peut écrire ni bankChangeQuota (update, set merge, sous-champ) ni le remettre à zéro", async () => {
+    await assertFails(driverRef().update({ bankChangeQuota: { windowStart: 0, count: 0 } }));
+    await assertFails(driverRef().update({ "bankChangeQuota.count": 0 }));
+    await assertFails(driverRef().set({ bankChangeQuota: { windowStart: 0, count: 0 } }, { merge: true }));
+    await assertFails(driverRef().update({ firstName: "Paul", bankChangeQuota: null }));
+  });
+
+  it("le chauffeur ne peut pas supprimer sa fiche pour la recréer (delete réservé à l'admin)", async () => {
+    await assertFails(driverRef().delete());
+  });
+
+  it("après suppression par l'admin, le chauffeur ne recrée pas sa fiche avec bank rempli, mais la recrée vide", async () => {
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await ctx.firestore().collection("drivers").doc(UID.driver).delete();
+    });
+    const base = { uid: UID.driver, email: "driverOk@test.dev", status: "pending", availability: "offline", documents: {} };
+    const db = env.authenticatedContext(UID.driver, { email: "driverOk@test.dev" }).firestore();
+    await assertFails(db.collection("drivers").doc(UID.driver).set({ ...base, bank: NEW_BANK }));
+    await assertFails(db.collection("drivers").doc(UID.driver).set({ ...base, bank: { ...EMPTY_BANK, bic: "COBADEFF" } }));
+    await assertFails(db.collection("drivers").doc(UID.driver).set({ ...base, bankChangeQuota: { windowStart: 0, count: 0 } }));
+    await assertSucceeds(db.collection("drivers").doc(UID.driver).set({ ...base, bank: EMPTY_BANK }));
+  });
+
+  it("admin : set complet (sans merge) de la fiche avec bank modifié, supprimé ou ajouté refusé ; bank identique accepté", async () => {
+    const ref = as.admin().firestore().collection("drivers").doc(UID.driver);
+    const current = (await ref.get()).data()!;
+    await assertFails(ref.set({ ...current, bank: NEW_BANK }));
+    await assertFails(ref.set({ ...current, bank: { ...current.bank, iban: "" } }));
+    const { bank: _bank, ...withoutBank } = current;
+    void _bank;
+    await assertFails(ref.set(withoutBank));
+    await assertSucceeds(ref.set({ ...current, firstName: "Admin édite" }));
+  });
+
+  it("admin : bankChangeQuota (non bancaire) reste écrivable, mais pas via un update qui touche aussi bank", async () => {
+    const ref = as.admin().firestore().collection("drivers").doc(UID.driver);
+    await assertSucceeds(ref.update({ bankChangeQuota: { windowStart: 1, count: 0 } }));
+    await assertFails(ref.update({ bankChangeQuota: { windowStart: 1, count: 0 }, "bank.bic": "COBADEFF" }));
+  });
+
+  // CRITÈRE 1 du plan (« ni chauffeur ni admin n'écrivent bank depuis le client ») : la règle `create` garde
+  // `isAdmin() || ...`, donc l'admin peut contourner la route journalisée en supprimant la fiche puis en la
+  // recréant avec un autre bank (ou en créant la fiche d'un uid sans fiche). `it.fails` : le test passe tant que
+  // le trou existe ; il échouera (signal) le jour où la règle est corrigée -> retirer alors `.fails`.
+  it.fails("BUG : admin crée la fiche d'un uid sans fiche avec un bank rempli (contournement du journal)", async () => {
+    await assertFails(
+      as.admin().firestore().collection("drivers").doc("ghostDriver").set({ uid: "ghostDriver", status: "active", bank: NEW_BANK })
+    );
+  });
+
+  it.fails("BUG : admin supprime la fiche puis la recrée avec un autre IBAN (contournement du journal)", async () => {
+    const ref = as.admin().firestore().collection("drivers").doc(UID.driver);
+    const current = (await ref.get()).data()!;
+    await assertSucceeds(ref.delete());
+    await assertFails(ref.set({ ...current, bank: NEW_BANK }));
+  });
+});

@@ -89,3 +89,42 @@ describe("maskIban", () => {
     expect(lastFour(FR)).toBe("•••• 0189");
   });
 });
+
+describe("QA : normalisation, longueur par pays, titulaire Unicode", () => {
+  it("minuscules + espaces ASCII normalisés ; espace insécable, tabulation, saut de ligne et espaces Unicode refusés (ASCII seulement)", () => {
+    expect(validateIban("fr76 3000 6000 0112 3456 7890 189")).toEqual({ ok: true, iban: FR, country: "FR" });
+    for (const sep of ["\u00A0", "\u202F", "\u2009", "\t", "\n", "\u200B", "\u3000"]) {
+      expect(validateIban(`FR76${sep}3000600001123456789${sep}0189`)).toEqual({ ok: false, code: "INVALID_IBAN" });
+    }
+  });
+
+  it("pays SEPA avec une longueur fausse (±1) : INVALID_IBAN, pas COUNTRY_NOT_ALLOWED", () => {
+    const base: Record<string, string> = {
+      FR, DE: "DE89370400440532013000", GB: "GB82WEST12345698765432", CH: "CH9300762011623852957",
+      MC: "MC5811222000010123456789030", NO: "NO9386011117947",
+    };
+    for (const [country, iban] of Object.entries(base)) {
+      expect(validateIban(iban).ok).toBe(true);
+      expect(validateIban(iban.slice(0, -1))).toEqual({ ok: false, code: "INVALID_IBAN" });
+      expect(validateIban(`${iban}0`)).toEqual({ ok: false, code: "INVALID_IBAN" });
+      expect(country.length).toBe(2);
+    }
+  });
+
+  it("pays hors liste avec une longueur plausible : COUNTRY_NOT_ALLOWED ; pays minuscule normalisé avant", () => {
+    expect(validateIban("BR1800360305000010009795493C1")).toEqual({ ok: false, code: "IBAN_COUNTRY_NOT_ALLOWED" });
+    expect(validateIban("us12345678901234567")).toEqual({ ok: false, code: "IBAN_COUNTRY_NOT_ALLOWED" });
+  });
+
+  it("titulaire : lettres accentuées, arabe, chinois acceptés ; emoji, contrôles bidi (RTL override/isolate), ZWJ/ZWSP, séparateurs de ligne refusés", () => {
+    expect(normalizeHolder("Éloïse O’Brien-Müller")).toBe("Éloïse O’Brien-Müller");
+    expect(normalizeHolder("محمد علي")).toBe("محمد علي");
+    expect(normalizeHolder("王小明")).toBe("王小明");
+    for (const bad of [
+      "Jean 😀 Dupont", "👨‍👩‍👧", "Jean\u202EtnopuD", "\u202Etnopud naeJ", "Jean\u2067Dupont\u2069", "Jean\u200BDupont",
+      "Jean\u200DDupont", "Jean\u2028Dupont", "Jean\u0000Dupont", "Jean\nDupont", "<b>Jean</b>", "Jean\uFEFFDupont",
+    ]) {
+      expect(normalizeHolder(bad)).toBeNull();
+    }
+  });
+});
