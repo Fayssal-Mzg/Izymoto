@@ -37,6 +37,8 @@ export default ({ config }: ConfigContext): ExpoConfig => {
     profile: process.env.EAS_BUILD_PROFILE,
     firebaseProjectId: process.env.EXPO_PUBLIC_FIREBASE_PROJECT_ID,
     apiBaseUrl: process.env.EXPO_PUBLIC_API_BASE_URL,
+    authDomain: process.env.EXPO_PUBLIC_FIREBASE_AUTH_DOMAIN,
+    storageBucket: process.env.EXPO_PUBLIC_FIREBASE_STORAGE_BUCKET,
   });
   const staging = variant === "staging";
 

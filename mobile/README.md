@@ -97,6 +97,18 @@ keytool -list -v -keystore izymoto-staging.jks -alias izymoto-staging   # lit SH
 ```
 Cette clé locale ne signe les compilations EAS que si elle est importée dans EAS (`eas credentials`, « credentials.json ») ; préférer la clé générée par EAS ci-dessus.
 
+Contrôles Firebase supplémentaires : en staging, le domaine d'authentification (`EXPO_PUBLIC_FIREBASE_AUTH_DOMAIN` = `izymoto.firebaseapp.com` ou `izymoto.web.app`) et le stockage (`EXPO_PUBLIC_FIREBASE_STORAGE_BUCKET` = `izymoto.appspot.com` ou `izymoto.firebasestorage.app`) de production sont refusés ; en prod, le domaine d'authentification doit être l'un des deux de production et le stockage, s'il est renseigné, l'un des deux de production (casse, espaces, schéma ignorés). Une URL de serveur illisible (`https://izymoto.com:99999`, `http:izymoto.com`, `https:/izymoto.com`) est refusée en staging. Au lancement, la configuration Firebase embarquée est contrôlée de la même façon.
+
+Mises à jour JavaScript (`eas update`) : ne jamais lancer `eas update` à la main. Utiliser, depuis `mobile/apps/chauffeur` :
+
+```powershell
+npm run update:preview -- --message "texte"      # APP_VARIANT=staging, --channel preview, --environment preview
+npm run update:production -- --message "texte"   # APP_VARIANT=prod, --channel production, --environment production
+```
+(`scripts/eas-update.mjs`, sans dépendance, compatible PowerShell : il définit `APP_VARIANT` puis lance `npx eas-cli update`, et refuse `--channel`, `--branch` et `--environment` passés en plus.) Lu dans eas-cli 28.3.1 : `eas update` ne définit aucun indicateur propre à la mise à jour dans l'environnement de `app.config.ts` ; seul `EXPO_NO_DOTENV=1` est posé, et il l'est aussi par `eas credentials` et `eas build`, donc inutilisable pour détecter une mise à jour. Sans le script, `APP_VARIANT` absent donne la variante staging, et le garde-fou refuse alors la configuration si l'environnement est celui de la production. Le profil de compilation (`EAS_BUILD_PROFILE`) est absent pendant `eas update`.
+
+Identifiant natif : le contrôle au lancement ne compare pas la variante à l'identifiant natif de l'appli, car `expo-constants` ne l'expose pas (`expoConfig` vient du manifeste, donc d'une mise à jour OTA) et `expo-application` n'est pas une dépendance directe de l'appli (l'ajouter demande un accord).
+
 Résolution de la configuration par `eas credentials` (lu dans le code d'eas-cli 28.3.1, sans connexion à EAS) : la commande choisit le profil (menu interactif, pas d'option `--profile`), puis évalue `app.config.ts` avec l'`env` de ce profil de `eas.json` : `APP_VARIANT=staging` est donc pris en compte sans rien définir dans le shell. En revanche elle ne charge **pas** les variables de l'environnement EAS hébergé (`EXPO_PUBLIC_*`, `EAS_PROJECT_ID`) : c'est pourquoi `EAS_PROJECT_ID` se définit dans le shell. Aucun profil EAS n'est alors défini (`EAS_BUILD_PROFILE` absent), le garde-fou ne contrôle donc que la variante et les `EXPO_PUBLIC_*` du shell. Pour être certain, ajouter `$env:APP_VARIANT = "staging"` avant la commande (même valeur que celle du profil).
 
 Vérifier la configuration résolue (variables factices non production pour staging) :

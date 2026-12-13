@@ -47,6 +47,7 @@ const PROD_ENV: Record<string, string> = {
   EXPO_PUBLIC_API_BASE_URL: "https://izymoto.com",
   EXPO_PUBLIC_FIREBASE_API_KEY: "fake-key",
   EXPO_PUBLIC_FIREBASE_AUTH_DOMAIN: "izymoto.firebaseapp.com",
+  EXPO_PUBLIC_FIREBASE_STORAGE_BUCKET: "izymoto.firebasestorage.app",
   EXPO_PUBLIC_FIREBASE_PROJECT_ID: "izymoto",
   EXPO_PUBLIC_FIREBASE_APP_ID: "1:1:web:1",
   EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID: "web.apps.googleusercontent.com",
@@ -58,6 +59,8 @@ const STAGING_ENV: Record<string, string> = {
   EAS_BUILD_PROFILE: "preview",
   EXPO_PUBLIC_API_BASE_URL: "https://izymoto-staging.vercel.app",
   EXPO_PUBLIC_FIREBASE_PROJECT_ID: "izymoto-staging-1dec9",
+  EXPO_PUBLIC_FIREBASE_AUTH_DOMAIN: "izymoto-staging-1dec9.firebaseapp.com",
+  EXPO_PUBLIC_FIREBASE_STORAGE_BUCKET: "izymoto-staging-1dec9.firebasestorage.app",
 };
 const KEYS = [...new Set([...Object.keys(PROD_ENV), "GOOGLE_SERVICES_JSON"])];
 
@@ -151,6 +154,14 @@ describe("app.config : refus des mélanges", () => {
     expect(() => build({ ...STAGING_ENV, EAS_BUILD_PROFILE: "production" })).toThrow(/incompatible/);
     expect(() => build({ ...STAGING_ENV, EXPO_PUBLIC_FIREBASE_PROJECT_ID: "izymoto" })).toThrow(/projet Firebase de production/);
     expect(() => build({ ...STAGING_ENV, EXPO_PUBLIC_API_BASE_URL: "https://izymoto.com" })).toThrow(/serveur de production/);
+  });
+  it("staging avec domaine d'authentification ou stockage de production", () => {
+    expect(() => build({ ...STAGING_ENV, EXPO_PUBLIC_FIREBASE_AUTH_DOMAIN: "izymoto.firebaseapp.com" })).toThrow(/domaine d'authentification de production/);
+    expect(() => build({ ...STAGING_ENV, EXPO_PUBLIC_FIREBASE_STORAGE_BUCKET: "izymoto.appspot.com" })).toThrow(/stockage de production/);
+  });
+  it("prod avec domaine d'authentification ou stockage de test", () => {
+    expect(() => build({ ...PROD_ENV, EXPO_PUBLIC_FIREBASE_AUTH_DOMAIN: "izymoto-staging-1dec9.firebaseapp.com" })).toThrow(/prod exige le domaine/);
+    expect(() => build({ ...PROD_ENV, EXPO_PUBLIC_FIREBASE_STORAGE_BUCKET: "izymoto-staging-1dec9.firebasestorage.app" })).toThrow(/prod exige le stockage/);
   });
   it("prod + autre profil ou variables de test", () => {
     expect(() => build({ ...PROD_ENV, EAS_BUILD_PROFILE: "preview" })).toThrow(/incompatible/);

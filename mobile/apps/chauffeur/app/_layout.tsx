@@ -187,6 +187,8 @@ export default function RootLayout() {
     channel: Updates.channel,
     firebaseProjectId: firebaseConfig.projectId,
     apiBaseUrl: apiBaseUrlRaw,
+    authDomain: firebaseConfig.authDomain,
+    storageBucket: firebaseConfig.storageBucket,
   });
   if (forbidden.length > 0) {
     return (

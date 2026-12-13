@@ -10,6 +10,8 @@ export function assertNonProductionConfig(input: GuardInput): void;
 
 export type AppVariant = "staging" | "prod";
 export interface VariantGuardInput extends GuardInput {
+  authDomain?: string | null;
+  storageBucket?: string | null;
   variant: string | null | undefined;
 }
 export function resolveAppVariant(input: { variant?: string | null; profile?: string | null }): AppVariant;

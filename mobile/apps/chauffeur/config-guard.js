@@ -10,7 +10,16 @@ const GUARDED_PROFILES = ["preview", "development"];
 
 const normalize = (value) => String(value ?? "").trim().toLowerCase();
 
-/** Vrai si l'URL vise izymoto.com ou un de ses sous-domaines (schéma, port, chemin, requête, point final ignorés). */
+const isProductionHost = (hostname) => {
+  const host = String(hostname).toLowerCase().replace(/\.+$/, "");
+  return host === PRODUCTION_DOMAIN || host.endsWith(`.${PRODUCTION_DOMAIN}`);
+};
+
+/**
+ * Vrai si l'URL vise izymoto.com ou un de ses sous-domaines (schéma, port, chemin, requête, point final ignorés).
+ * URL illisible (port invalide, schéma mal formé...) : vrai aussi, par prudence. Les formes « http:izymoto.com »
+ * et « https:/izymoto.com » sont lues une seconde fois sans leur schéma.
+ */
 function targetsProductionHost(raw) {
   const value = String(raw ?? "").trim();
   if (!value) return false;
@@ -18,11 +27,24 @@ function targetsProductionHost(raw) {
   try {
     hostname = new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(value) ? value : `https://${value}`).hostname;
   } catch {
-    return false;
+    return true;
   }
-  const host = hostname.toLowerCase().replace(/\.+$/, "");
-  return host === PRODUCTION_DOMAIN || host.endsWith(`.${PRODUCTION_DOMAIN}`);
+  if (isProductionHost(hostname)) return true;
+  const withoutScheme = /^[a-z][a-z0-9+.-]*:\/*(.*)$/i.exec(value)?.[1];
+  if (withoutScheme) {
+    try {
+      if (isProductionHost(new URL(`https://${withoutScheme}`).hostname)) return true;
+    } catch {
+      return true;
+    }
+  }
+  return false;
 }
+
+// Valeurs Firebase propres au projet de production (configuration publique, aucun secret).
+const PRODUCTION_AUTH_DOMAINS = ["izymoto.firebaseapp.com", "izymoto.web.app"];
+const PRODUCTION_STORAGE_BUCKETS = ["izymoto.appspot.com", "izymoto.firebasestorage.app"];
+const normalizeHost = (value) => normalize(value).replace(/^[a-z][a-z0-9+.-]*:\/\//, "").replace(/\/.*$/, "").replace(/\.+$/, "");
 
 /**
  * Liste des problèmes (vide si la configuration est acceptable). Le profil de compilation ET le canal
@@ -87,7 +109,7 @@ function resolveAppVariant({ variant, profile }) {
  * Problèmes de cohérence variante / profil / canal / environnement (liste vide si tout concorde).
  * Utilisé à la configuration (app.config.ts) et au lancement de l'appli.
  */
-function variantConfigProblems({ variant, profile, channel, firebaseProjectId, apiBaseUrl }) {
+function variantConfigProblems({ variant, profile, channel, firebaseProjectId, apiBaseUrl, authDomain, storageBucket }) {
   const problems = [];
   const v = normalize(variant);
   if (!VARIANTS.includes(v)) {
@@ -112,7 +134,20 @@ function variantConfigProblems({ variant, profile, channel, firebaseProjectId, a
     if (targetsProductionHost(apiBaseUrl)) {
       problems.push(`la variante staging vise le serveur de production (EXPO_PUBLIC_API_BASE_URL sur ${PRODUCTION_DOMAIN})`);
     }
+    if (PRODUCTION_AUTH_DOMAINS.includes(normalizeHost(authDomain))) {
+      problems.push(`la variante staging vise le domaine d'authentification de production (EXPO_PUBLIC_FIREBASE_AUTH_DOMAIN = « ${String(authDomain).trim()} »)`);
+    }
+    if (PRODUCTION_STORAGE_BUCKETS.includes(normalizeHost(storageBucket))) {
+      problems.push(`la variante staging vise le stockage de production (EXPO_PUBLIC_FIREBASE_STORAGE_BUCKET = « ${String(storageBucket).trim()} »)`);
+    }
   } else {
+    if (!PRODUCTION_AUTH_DOMAINS.includes(normalizeHost(authDomain))) {
+      problems.push(`la variante prod exige le domaine d'authentification du projet « ${PRODUCTION_FIREBASE_PROJECT} » (EXPO_PUBLIC_FIREBASE_AUTH_DOMAIN = « ${String(authDomain ?? "")} »)`);
+    }
+    // Le stockage n'est pas obligatoire : absent toléré, présent il doit être celui de la production.
+    if (normalize(storageBucket) !== "" && !PRODUCTION_STORAGE_BUCKETS.includes(normalizeHost(storageBucket))) {
+      problems.push(`la variante prod exige le stockage du projet « ${PRODUCTION_FIREBASE_PROJECT} » (EXPO_PUBLIC_FIREBASE_STORAGE_BUCKET = « ${String(storageBucket).trim()} »)`);
+    }
     if (normalize(firebaseProjectId) !== PRODUCTION_FIREBASE_PROJECT) {
       problems.push(`la variante prod exige le projet Firebase « ${PRODUCTION_FIREBASE_PROJECT} » (EXPO_PUBLIC_FIREBASE_PROJECT_ID = « ${String(firebaseProjectId ?? "")} »)`);
     }
