@@ -58,7 +58,7 @@ describe("configuration des documents", () => {
 
   it("Android : micro, galerie entière, vidéos et stockage bloqués ; la localisation en arrière-plan aussi", () => {
     const blocked = config.android?.blockedPermissions ?? [];
-    for (const p of ["RECORD_AUDIO", "READ_MEDIA_IMAGES", "READ_MEDIA_VIDEO", "READ_EXTERNAL_STORAGE", "WRITE_EXTERNAL_STORAGE", "ACCESS_BACKGROUND_LOCATION"]) {
+    for (const p of ["RECORD_AUDIO", "READ_MEDIA_IMAGES", "READ_MEDIA_VIDEO", "READ_MEDIA_VISUAL_USER_SELECTED", "READ_EXTERNAL_STORAGE", "WRITE_EXTERNAL_STORAGE", "ACCESS_BACKGROUND_LOCATION"]) {
       expect(blocked).toContain(`android.permission.${p}`);
     }
     // CAMERA est la seule permission ajoutée par le lot : elle ne doit pas être bloquée.

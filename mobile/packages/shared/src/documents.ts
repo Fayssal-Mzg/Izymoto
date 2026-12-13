@@ -169,10 +169,17 @@ export function checkLocalFile(kind: DocKind, contentType: unknown, size: unknow
 
 // --- Envoi : adresse et en-têtes imposés par le serveur -----------------------------------------
 
-// Le dépôt ne part QUE vers Google Cloud Storage, en HTTPS. Le « / » qui suit l'hôte exclut
-// `storage.googleapis.com.evil`, `storage.googleapis.com@evil`, le port et les identifiants.
-const UPLOAD_URL_RE = /^https:\/\/storage\.googleapis\.com\/[^\s\\#]+$/;
-export const isAllowedUploadUrl = (url: unknown): url is string => typeof url === "string" && url.length <= 4096 && UPLOAD_URL_RE.test(url);
+// Le dépôt et la lecture ne vont QUE vers le bucket Firebase de l'appli, en HTTPS. Format émis par le serveur
+// (@google-cloud/storage v4, sans option « virtualHostedStyle » ni « cname ») : https://storage.googleapis.com/<bucket>/<objet>?….
+// Le « / » qui suit l'hôte exclut `storage.googleapis.com.evil`, `storage.googleapis.com@evil`, le port et les
+// identifiants ; le bucket absent ou mal formé refuse tout.
+const BUCKET_RE = /^[a-z0-9][a-z0-9._-]{1,220}$/;
+const URL_REST_RE = /^[^\s\\#]+$/;
+export function isAllowedUploadUrl(url: unknown, bucket: unknown): url is string {
+  if (typeof url !== "string" || url.length > 4096 || typeof bucket !== "string" || !BUCKET_RE.test(bucket)) return false;
+  const prefix = `https://storage.googleapis.com/${bucket}/`;
+  return url.startsWith(prefix) && url.length > prefix.length && URL_REST_RE.test(url.slice(prefix.length));
+}
 
 const RANGE_RE = /^\d{1,12},\d{1,12}$/;
 
@@ -200,7 +207,7 @@ export const MSG_DOC_GENERIC = "Le document n'a pas pu être traité. Vérifiez 
 
 // Erreur détectée par l'appli elle-même (le message est déjà en français, prêt à afficher).
 export class DocumentFlowError extends Error {
-  constructor(public code: "LOCAL_FILE" | "PUT_FAILED" | "UPLOAD_REFUSED" | "BAD_SERVER_ANSWER", message: string) {
+  constructor(public code: "LOCAL_FILE" | "PUT_FAILED" | "UPLOAD_REFUSED" | "BAD_SERVER_ANSWER" | "PREVIEW_FAILED", message: string) {
     super(message);
     this.name = "DocumentFlowError";
   }

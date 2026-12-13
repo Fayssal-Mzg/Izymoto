@@ -1,6 +1,6 @@
 import { apiPost } from "./apiClient";
-import { apiBaseUrlRaw } from "./config";
-import { deleteDocumentFile, fetchDocumentReadUrl, uploadDocumentFile, type DocumentFile, type UploadDeps, type UploadFetch } from "./documentUpload";
+import { apiBaseUrlRaw, firebaseConfig } from "./config";
+import { deleteDocumentFile, fetchDocumentPreview, fetchDocumentReadUrl, uploadDocumentFile, type BlobLike, type DocumentFile, type UploadDeps, type UploadFetch } from "./documentUpload";
 import type { DocKind } from "./documents";
 import { getFirebaseAuth } from "./firebase";
 import { RIDE_ACTION_PATH, type RideAction } from "./rides";
@@ -33,8 +33,11 @@ const documentDeps = (): UploadDeps => ({
   baseUrl: apiBaseUrlRaw ?? "",
   getIdToken: freshIdToken,
   fetchImpl: fetch as unknown as UploadFetch,
+  storageBucket: firebaseConfig.storageBucket,
 });
 
 export const uploadDocument = (file: DocumentFile): Promise<void> => uploadDocumentFile(documentDeps(), file);
 export const deleteDocument = (kind: DocKind): Promise<void> => deleteDocumentFile(documentDeps(), kind);
 export const getDocumentReadUrl = (kind: DocKind): Promise<string> => fetchDocumentReadUrl(documentDeps(), kind);
+export const getDocumentPreview = (kind: DocKind, toDataUrl: (blob: BlobLike) => Promise<string>): Promise<string> =>
+  fetchDocumentPreview(documentDeps(), kind, toDataUrl);

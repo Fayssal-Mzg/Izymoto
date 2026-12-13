@@ -163,7 +163,7 @@ describe("uploadHeaders", () => {
 
 describe("isAllowedUploadUrl", () => {
   it("https vers storage.googleapis.com seulement", () => {
-    expect(isAllowedUploadUrl(GOOD)).toBe(true);
+    expect(isAllowedUploadUrl(GOOD, "bucket")).toBe(true);
     for (const u of [
       "http://storage.googleapis.com/b/o",
       "https://evil.com/b/o",
@@ -188,7 +188,7 @@ describe("isAllowedUploadUrl", () => {
       42,
       {},
     ]) {
-      expect(isAllowedUploadUrl(u)).toBe(false);
+      expect(isAllowedUploadUrl(u, "bucket")).toBe(false);
     }
   });
 });

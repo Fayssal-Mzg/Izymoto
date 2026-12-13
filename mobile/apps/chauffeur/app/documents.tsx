@@ -7,6 +7,7 @@ import {
   deleteDocument,
   documentErrorMessage,
   documentRows,
+  getDocumentPreview,
   getDocumentReadUrl,
   requiredProgress,
   uploadDocument,
@@ -17,7 +18,8 @@ import {
 import { useDriverDocuments } from "../src/hooks";
 import { pickDocument, recoverPendingPhoto, type PickResult } from "../src/documentPicking";
 import { useSession } from "../src/session";
-import { withTemporaryFilesCleared } from "../src/tempFiles";
+import { blobToDataUrl } from "../src/blobToDataUrl";
+import { clearTemporaryFiles, withTemporaryFilesCleared } from "../src/tempFiles";
 import { Body, Button, Card, Chip, ErrorText, Heading, Loading, Screen, Title, colors } from "../src/ui";
 
 // « Mes documents » (lot M3c) : dépôt, remplacement (compte en attente), suppression (en attente) et
@@ -43,6 +45,8 @@ function DocumentsContent({ uid, status }: { uid: string; status: string }) {
   const [openSources, setOpenSources] = useState<DocKind | null>(null);
   const [preview, setPreview] = useState<{ uri: string; label: string } | null>(null);
   const [previewFailed, setPreviewFailed] = useState(false);
+  // Aperçu libéré au démontage de l'écran.
+  useEffect(() => () => setPreview(null), []);
   // Un seul dépôt à la fois par type, même si l'on touche très vite.
   const inFlight = useRef<Set<DocKind>>(new Set());
 
@@ -103,12 +107,20 @@ function DocumentsContent({ uid, status }: { uid: string; status: string }) {
   useEffect(() => {
     let cancelled = false;
     void recoverPendingPhoto().then(async (found) => {
-      if (cancelled || !found) return;
+      if (!found) return;
+      if (cancelled) {
+        if (found !== "lost" && found.result.status === "ok") await clearTemporaryFiles(found.result.file.temp);
+        return;
+      }
       if (found === "lost") {
         Alert.alert("Photo non récupérée", "L'appli a été fermée pendant la prise de photo. Reprenez la photo du document.");
         return;
       }
-      if (inFlight.current.has(found.kind)) return;
+      if (inFlight.current.has(found.kind)) {
+        // Photo récupérée mais non envoyée : ses fichiers temporaires ne doivent pas rester.
+        if (found.result.status === "ok") await clearTemporaryFiles(found.result.file.temp);
+        return;
+      }
       inFlight.current.add(found.kind);
       setBusyFor(found.kind, "upload");
       try {
@@ -135,11 +147,12 @@ function DocumentsContent({ uid, status }: { uid: string; status: string }) {
       setBusyFor(row.kind, "view");
       try {
         // Lien signé de 5 minutes demandé à l'instant du toucher, utilisé tout de suite, jamais conservé.
-        const url = await getDocumentReadUrl(row.kind);
-        if (isPdf) await Linking.openURL(url);
+        if (isPdf) await Linking.openURL(await getDocumentReadUrl(row.kind));
         else {
+          // Image : téléchargée en mémoire et affichée en data URI (aucun cache d'images sur le disque).
+          const uri = await getDocumentPreview(row.kind, blobToDataUrl);
           setPreviewFailed(false);
-          setPreview({ uri: url, label: row.label });
+          setPreview({ uri, label: row.label });
         }
       } catch (e) {
         notify(row.kind, { tone: "error", text: documentErrorMessage(e) });
@@ -250,10 +263,10 @@ function DocumentsContent({ uid, status }: { uid: string; status: string }) {
         <View style={{ flex: 1, backgroundColor: colors.navy, padding: 16, gap: 12, justifyContent: "center" }}>
           {preview ? <Text style={{ color: colors.white, fontSize: 18, fontWeight: "700" }}>{preview.label}</Text> : null}
           {preview && !previewFailed ? (
-            // `cache: "reload"` (iOS) : l'aperçu ne réutilise pas une image déjà gardée ; le lien expire en 5 minutes.
+            // Data URI en mémoire : libérée à la fermeture de l'aperçu et au démontage de l'écran.
             <Image
               accessibilityLabel={preview.label}
-              source={{ uri: preview.uri, cache: "reload" }}
+              source={{ uri: preview.uri }}
               resizeMode="contain"
               style={{ flex: 1, width: "100%" }}
               onError={() => setPreviewFailed(true)}

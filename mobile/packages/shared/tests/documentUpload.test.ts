@@ -48,7 +48,7 @@ function setup(opts: { size?: number; slot?: unknown; putOk?: boolean; putThrows
     return json(200, { ok: true });
   };
   const tokens = { n: 0 };
-  const deps: UploadDeps = { baseUrl: BASE, getIdToken: async () => `tok${++tokens.n}`, fetchImpl };
+  const deps: UploadDeps = { baseUrl: BASE, getIdToken: async () => `tok${++tokens.n}`, fetchImpl, storageBucket: "bucket" };
   return { calls, deps, closed };
 }
 

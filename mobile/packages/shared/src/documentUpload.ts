@@ -1,6 +1,7 @@
 import { ApiError, apiRequest, type ApiRequest } from "./apiClient";
 import {
   DocumentFlowError,
+  MAX_DOC_BYTES,
   MSG_PUT_FAILED,
   MSG_UPLOAD_REFUSED,
   checkLocalFile,
@@ -36,6 +37,8 @@ export interface UploadDeps {
   baseUrl: string;
   getIdToken: () => Promise<string>;
   fetchImpl: UploadFetch;
+  // Bucket Firebase de l'appli (EXPO_PUBLIC_FIREBASE_STORAGE_BUCKET) : seules ses URL signées sont suivies.
+  storageBucket: string | undefined;
 }
 
 export interface DocumentFile {
@@ -74,7 +77,7 @@ export async function uploadDocumentFile(deps: UploadDeps, file: DocumentFile): 
     });
     if (!isSlot(slot)) throw new DocumentFlowError("BAD_SERVER_ANSWER", MSG_UPLOAD_REFUSED);
     const headers = uploadHeaders(slot.headers, file.contentType);
-    if (!isAllowedUploadUrl(slot.url) || !headers) throw new DocumentFlowError("UPLOAD_REFUSED", MSG_UPLOAD_REFUSED);
+    if (!isAllowedUploadUrl(slot.url, deps.storageBucket) || !headers) throw new DocumentFlowError("UPLOAD_REFUSED", MSG_UPLOAD_REFUSED);
 
     let put: UploadResponse;
     try {
@@ -105,6 +108,30 @@ export async function fetchDocumentReadUrl(deps: UploadDeps, kind: DocKind): Pro
   if (!isDocKind(kind)) throw new DocumentFlowError("LOCAL_FILE", "Type de document inconnu.");
   const res = await call<{ url?: unknown }>(deps, "GET", `/api/driver/documents/${kind}`);
   // Même exigence que pour le dépôt : HTTPS vers Google Cloud Storage uniquement.
-  if (typeof res.url !== "string" || !isAllowedUploadUrl(res.url)) throw new DocumentFlowError("BAD_SERVER_ANSWER", "Le document n'a pas pu être ouvert. Réessayez.");
+  if (typeof res.url !== "string" || !isAllowedUploadUrl(res.url, deps.storageBucket)) throw new DocumentFlowError("BAD_SERVER_ANSWER", "Le document n'a pas pu être ouvert. Réessayez.");
   return res.url;
+}
+
+export const MSG_PREVIEW_FAILED = "Cet aperçu n'a pas pu être affiché. Réessayez.";
+
+// Aperçu d'une image : le lien signé est téléchargé EN MÉMOIRE (sans jeton, l'URL signée suffit, aucune réponse mise en cache
+// par l'appli) puis converti en data URI, affichée telle quelle : ni Fresco ni le cache d'images du système ne gardent
+// la pièce d'identité sur le disque. L'appelant libère la data URI à la fermeture de l'aperçu. Tout échec : message
+// générique, jamais l'URL. `toDataUrl` est injecté (FileReader.readAsDataURL côté appli).
+export async function fetchDocumentPreview(deps: UploadDeps, kind: DocKind, toDataUrl: (blob: BlobLike) => Promise<string>): Promise<string> {
+  const url = await fetchDocumentReadUrl(deps, kind);
+  let blob: BlobLike | null = null;
+  try {
+    const res = await deps.fetchImpl(url, { method: "GET" });
+    if (!res.ok) throw new Error("http");
+    blob = await res.blob();
+    if (blob.size <= 0 || blob.size > MAX_DOC_BYTES) throw new Error("size");
+    const dataUri = await toDataUrl(blob);
+    if (typeof dataUri !== "string" || !/^data:image\/[a-z0-9.+-]+;base64,/i.test(dataUri)) throw new Error("type");
+    return dataUri;
+  } catch {
+    throw new DocumentFlowError("PREVIEW_FAILED", MSG_PREVIEW_FAILED);
+  } finally {
+    blob?.close?.();
+  }
 }

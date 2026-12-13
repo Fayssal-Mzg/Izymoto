@@ -28,7 +28,7 @@ function make(step: Step = () => undefined, size = 1000) {
     if (url.endsWith("/upload-url")) return { ok: true, status: 200, json: async () => SLOT, blob: async () => ({ size: 0 }) };
     return { ok: true, status: 200, json: async () => ({ ok: true }), blob: async () => ({ size: 0 }) };
   };
-  const deps: UploadDeps = { baseUrl: BASE, getIdToken: async () => TOKEN, fetchImpl };
+  const deps: UploadDeps = { baseUrl: BASE, getIdToken: async () => TOKEN, fetchImpl, storageBucket: "bucket" };
   return { calls, deps };
 }
 
