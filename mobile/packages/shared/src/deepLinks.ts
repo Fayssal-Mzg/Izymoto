@@ -6,9 +6,11 @@
 // fragment ne sont jamais lus : aucun jeton ne peut transiter par un lien.
 
 export const HOME_PATH = "/";
+export const MY_RIDES_PATH = "/mes-courses";
 
 const BOOKING_ID_RE = /^[A-Za-z0-9_-]{1,200}$/;
-const CUSTOM_SCHEME = "izymoto-chauffeur";
+// Le schéma `-staging` n'est enregistré que par la variante staging de l'appli ; même liste blanche.
+const CUSTOM_SCHEMES = ["izymoto-chauffeur", "izymoto-chauffeur-staging"];
 const UNIVERSAL_HOSTS = ["izymoto.com"];
 
 export const isValidBookingId = (value: unknown): value is string =>
@@ -62,7 +64,7 @@ export function parseDeepLink(url: unknown): string {
     if (!segments || segments[0] !== "chauffeur" || segments[1] === "inscription") return HOME_PATH;
     return routeOf(segments);
   }
-  if (scheme === CUSTOM_SCHEME) {
+  if (CUSTOM_SCHEMES.includes(scheme)) {
     // izymoto-chauffeur://course/ID : « course » est alors l'hôte du lien.
     const segments = segmentsOf(`${authority}/${pathPart}`);
     return segments ? routeOf(segments) : HOME_PATH;
@@ -70,11 +72,14 @@ export function parseDeepLink(url: unknown): string {
   return HOME_PATH;
 }
 
-// Données d'une notification (`{ type, bookingId }`, lot 2.3) -> chemin interne.
-// Seule la notification « nouvelle course » ouvre une course ; le reste ouvre l'accueil.
+// Données d'une notification (`{ type, bookingId }`, lots 2.3 et M3f) -> chemin interne.
+// « Nouvelle course » et « rappel avant départ » ouvrent la course ; « course annulée » ouvre « Mes
+// courses » (la course y figure « Annulée ») ; le reste ouvre l'accueil. Aucun toucher ne déclenche d'action.
 export function pathFromNotificationData(data: unknown): string {
   if (typeof data !== "object" || data === null) return HOME_PATH;
   const { type, bookingId } = data as { type?: unknown; bookingId?: unknown };
-  if (type === "ride_available" && isValidBookingId(bookingId)) return coursePath(bookingId);
+  if (!isValidBookingId(bookingId)) return HOME_PATH;
+  if (type === "ride_available" || type === "ride_reminder") return coursePath(bookingId);
+  if (type === "ride_cancelled") return MY_RIDES_PATH;
   return HOME_PATH;
 }

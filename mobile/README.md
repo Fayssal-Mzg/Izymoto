@@ -40,12 +40,97 @@ Une compilation `production` échoue si une variable obligatoire manque (`app.co
 
 Les profils `development` et `preview` de `eas.json` doivent viser le **staging** : projet Firebase de staging (ex. `izymoto-staging-1dec9`) et serveur de prévisualisation / staging, jamais la production. Le profil `production` vise `izymoto` et `https://izymoto.com`.
 
-Garde-fou (`apps/chauffeur/config-guard.js`, appelé par `app.config.ts`) : une compilation de profil `preview` ou `development` **échoue** si `EXPO_PUBLIC_FIREBASE_PROJECT_ID` vaut `izymoto` ou si `EXPO_PUBLIC_API_BASE_URL` vaut `https://izymoto.com` (ou `https://www.izymoto.com`). Le message nomme la variable en cause. L'appli relit le même contrôle au lancement (profil mémorisé dans la configuration compilée) et affiche « Configuration refusée » au lieu de démarrer. C'est le miroir de la garde `production` (variables obligatoires, URL exacte). Il ne protège pas une mise à jour JavaScript publiée à la main avec les mauvaises variables : vérifier l'environnement EAS avant `eas update`.
+Garde-fou (`apps/chauffeur/config-guard.js`, appelé par `app.config.ts`) : une compilation de profil `preview` ou `development` **échoue** si `EXPO_PUBLIC_FIREBASE_PROJECT_ID` vaut `izymoto` ou si `EXPO_PUBLIC_API_BASE_URL` vaut `https://izymoto.com` (ou `https://www.izymoto.com`). Le message nomme la variable en cause. Depuis le lot « variante staging », ce contrôle est étendu (variante, profil, canal) : voir « Variante staging » ci-dessous. L'appli relit le même contrôle au lancement (profil mémorisé dans la configuration compilée) et affiche « Configuration refusée » au lieu de démarrer. C'est le miroir de la garde `production` (variables obligatoires, URL exacte). Il ne protège pas une mise à jour JavaScript publiée à la main avec les mauvaises variables : vérifier l'environnement EAS avant `eas update`.
 
 Pour tester :
 1. Déclarer les variables EAS `development` et `preview` avec les valeurs de staging (voir plus haut).
 2. Amorcer le staging : `npm run seed:staging` (voir l'en-tête de `scripts/seed-staging.mjs` ; refuse tout projet qui n'est pas un staging ou un émulateur). Le script crée des comptes fictifs, des réservations, `ridePool` (réservations `awaiting_driver`) et l'historique `driverRides` du chauffeur de test, avec les mêmes fonctions que le serveur (`lib/rides/pool.ts`). Node 22.18 ou plus requis pour cette partie.
 3. Compiler `preview` (voir « Étapes EAS ») et se connecter avec le compte `chauffeur` du seed.
+
+## Build unique staging (M3c, M3e, M3f et variante staging)
+
+Un seul build de prévisualisation regroupe les lots M3, M3b, M3c (documents), M3d, M3e (gains), M3f (annulation, rappel) et la variante staging. À lancer depuis le dossier `mobile/apps/chauffeur` de la branche `lot/M3-build-staging` :
+
+```powershell
+npx eas-cli build --profile preview --platform android
+```
+
+Le profil `preview` fixe `APP_VARIANT=staging` : appli `com.izymoto.chauffeur.staging`, schéma `izymoto-chauffeur-staging` (même liste blanche de liens que la production), aucun lien https izymoto.com. Les variables EAS `preview` doivent viser le staging (voir « Tester sur staging » et « Variante staging »).
+
+**Pas d'`eas update` pour l'instant** (décision de Fayssal : tant que la signature des mises à jour n'est pas en place). Les scripts `npm run update:preview` et `npm run update:production` restent dans le dépôt mais **ne doivent pas être utilisés** ; tout changement passe par un nouveau build.
+
+## Variante staging
+
+Raison : Firebase refuse qu'une même combinaison package + empreinte SHA-1 soit déclarée dans deux projets ; `com.izymoto.chauffeur` est enregistré en production. Les profils `development` et `preview` produisent donc une appli **distincte**, installable à côté de celle de production. `APP_VARIANT` (dans `env` de chaque profil de `eas.json`) choisit l'identité ; `app.config.ts` la lit.
+
+| | `staging` (profils `preview`, `development`) | `prod` (profil `production`) |
+| --- | --- | --- |
+| Android `package` / iOS `bundleIdentifier` | `com.izymoto.chauffeur.staging` | `com.izymoto.chauffeur` |
+| Nom affiché | `Izymoto Chauffeur (staging)` | `Izymoto Chauffeur` |
+| Schéma | `izymoto-chauffeur-staging` | `izymoto-chauffeur` |
+| Liens https izymoto.com (intent filters Android `autoVerify`, `associatedDomains` iOS) | **aucun** (sinon l'appli de test revendiquerait les liens de production) | oui |
+| `slug`, projet EAS (`EAS_PROJECT_ID`), permissions, plugins, `allowBackup: false`, `google-services.json` (`GOOGLE_SERVICES_JSON`) | identiques | identiques |
+
+Garde-fou (`config-guard.js`, `assertVariantConfig`) : la configuration est refusée (message en français) si
+- un profil EAS est défini sans `APP_VARIANT` valide (`staging` ou `prod`) ;
+- `production` n'a pas la variante `prod`, ou `preview` / `development` n'ont pas la variante `staging` ;
+- `staging` vise le projet Firebase `izymoto` ou un serveur `izymoto.com` / `*.izymoto.com` ;
+- `prod` n'a pas le projet Firebase `izymoto` et `EXPO_PUBLIC_API_BASE_URL` exactement `https://izymoto.com`.
+
+Le même contrôle est refait au lancement de l'appli (variante et profil mémorisés dans la configuration compilée, canal de mises à jour `Updates.channel`) : écran « Configuration refusée » au lieu de démarrer.
+
+Défaut hors EAS (`expo start` local, tests, `expo prebuild` à la main) : sans `APP_VARIANT` ni profil, la variante est **staging**. C'est le choix le plus sûr : un binaire compilé à la main ne peut ni prendre l'identité de production ni revendiquer ses liens. Conséquence : avec des variables de production dans le shell, la configuration est refusée ; pour viser la production à la main, définir `APP_VARIANT=prod` ET les variables de production. `eas update` n'ayant pas de profil de compilation : définir `APP_VARIANT` (ex. `$env:APP_VARIANT="prod"` pour un `eas update` du canal `production`).
+
+À déclarer côté Firebase / Google / Apple pour `com.izymoto.chauffeur.staging` (rien n'est fait par le code), dans le projet Firebase **staging** :
+- Android : application avec ce package et les empreintes SHA-1 / SHA-256 de la clé de signature staging (ci-dessous) ; télécharger son `google-services.json` et le déclarer en variable EAS de type fichier `GOOGLE_SERVICES_JSON` pour `development` et `preview`.
+- Connexion Google : client OAuth **Android** (package + SHA-1) ; client OAuth **iOS** dont l'identifiant de bundle est `com.izymoto.chauffeur.staging` : `EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID` en staging doit être ce client (le schéma d'URL de retour `com.googleusercontent.apps.<id>` en est déduit par `app.config.ts`) ; le client web de staging reste `EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID`.
+- Connexion Apple : identifiant d'appli Apple Developer `com.izymoto.chauffeur.staging` (Sign in with Apple, Push Notifications), application iOS du même identifiant dans Firebase staging.
+- Liens universels : aucun en staging. Un lien `izymoto-chauffeur-staging://course/<id>` ouvre la même liste blanche de chemins (`packages/shared/src/deepLinks.ts`).
+- Les notifications (jeton Expo, clé FCM / APNs) se rattachent à ce package / identifiant : configurer FCM (`google-services.json`) et la clé APNs d'EAS pour le nouvel identifiant.
+
+Clé de signature Android de `com.izymoto.chauffeur.staging` et empreintes (PowerShell, depuis `mobile/apps/chauffeur`). Le dépôt n'est pas lié à un compte : se connecter d'abord à l'organisation IZYMOTO.
+
+```powershell
+npx eas-cli login
+$env:EAS_PROJECT_ID = "<identifiant du projet EAS>"   # ce que `eas init` a donné ; sans lui la config n'a pas de projectId
+npx eas-cli credentials -p android
+# Menu : choisir le profil « preview »
+#   -> « Keystore: Manage everything needed to build your project »
+#   -> « Set up a new keystore » (accepter de le générer sur les serveurs d'EAS)
+# Relancer la commande et choisir de nouveau « preview » : les identifiants affichés comprennent
+# « SHA1 Fingerprint » et « SHA256 Fingerprint » (à déclarer dans l'appli Android de Firebase staging).
+```
+
+Alternative locale (clé que vous conservez vous-même ; ne jamais la committer, `*.jks` est ignoré) :
+
+```powershell
+keytool -genkeypair -v -storetype JKS -keystore izymoto-staging.jks -alias izymoto-staging -keyalg RSA -keysize 2048 -validity 10000
+keytool -list -v -keystore izymoto-staging.jks -alias izymoto-staging   # lit SHA1 et SHA256
+```
+Cette clé locale ne signe les compilations EAS que si elle est importée dans EAS (`eas credentials`, « credentials.json ») ; préférer la clé générée par EAS ci-dessus.
+
+Contrôles Firebase supplémentaires : en staging, le domaine d'authentification (`EXPO_PUBLIC_FIREBASE_AUTH_DOMAIN` = `izymoto.firebaseapp.com` ou `izymoto.web.app`) et le stockage (`EXPO_PUBLIC_FIREBASE_STORAGE_BUCKET` = `izymoto.appspot.com` ou `izymoto.firebasestorage.app`) de production sont refusés ; en prod, le domaine d'authentification doit être l'un des deux de production et le stockage, s'il est renseigné, l'un des deux de production (casse, espaces, schéma ignorés). Une URL de serveur illisible (`https://izymoto.com:99999`, `http:izymoto.com`, `https:/izymoto.com`) est refusée en staging. Au lancement, la configuration Firebase embarquée est contrôlée de la même façon.
+
+Mises à jour JavaScript (`eas update`) : ne jamais lancer `eas update` à la main. Utiliser, depuis `mobile/apps/chauffeur` :
+
+```powershell
+npm run update:preview -- --message "texte"      # APP_VARIANT=staging, --channel preview, --environment preview
+npm run update:production -- --message "texte"   # APP_VARIANT=prod, --channel production, --environment production
+```
+(`scripts/eas-update.mjs`, sans dépendance, compatible PowerShell : il définit `APP_VARIANT` puis lance `npx eas-cli update`, et refuse `--channel`, `--branch` et `--environment` passés en plus.) Lu dans eas-cli 28.3.1 : `eas update` ne définit aucun indicateur propre à la mise à jour dans l'environnement de `app.config.ts` ; seul `EXPO_NO_DOTENV=1` est posé, et il l'est aussi par `eas credentials` et `eas build`, donc inutilisable pour détecter une mise à jour. Sans le script, `APP_VARIANT` absent donne la variante staging, et le garde-fou refuse alors la configuration si l'environnement est celui de la production. Le profil de compilation (`EAS_BUILD_PROFILE`) est absent pendant `eas update`.
+
+Identifiant natif : le contrôle au lancement ne compare pas la variante à l'identifiant natif de l'appli, car `expo-constants` ne l'expose pas (`expoConfig` vient du manifeste, donc d'une mise à jour OTA) et `expo-application` n'est pas une dépendance directe de l'appli (l'ajouter demande un accord).
+
+Résolution de la configuration par `eas credentials` (lu dans le code d'eas-cli 28.3.1, sans connexion à EAS) : la commande choisit le profil (menu interactif, pas d'option `--profile`), puis évalue `app.config.ts` avec l'`env` de ce profil de `eas.json` : `APP_VARIANT=staging` est donc pris en compte sans rien définir dans le shell. En revanche elle ne charge **pas** les variables de l'environnement EAS hébergé (`EXPO_PUBLIC_*`, `EAS_PROJECT_ID`) : c'est pourquoi `EAS_PROJECT_ID` se définit dans le shell. Aucun profil EAS n'est alors défini (`EAS_BUILD_PROFILE` absent), le garde-fou ne contrôle donc que la variante et les `EXPO_PUBLIC_*` du shell. Pour être certain, ajouter `$env:APP_VARIANT = "staging"` avant la commande (même valeur que celle du profil).
+
+Vérifier la configuration résolue (variables factices non production pour staging) :
+
+```powershell
+$env:APP_VARIANT = "staging"
+$env:EXPO_PUBLIC_FIREBASE_PROJECT_ID = "izymoto-staging-1dec9"
+$env:EXPO_PUBLIC_API_BASE_URL = "https://izymoto-staging.vercel.app"
+npx expo config --type public --json     # attendu : package / bundleIdentifier ...staging, scheme izymoto-chauffeur-staging, pas d'intentFilters ni associatedDomains
+```
 
 ## Fonctionnement de l'appli Chauffeur (lot M3)
 
@@ -88,6 +173,14 @@ Pour tester :
 - **Accessibilité** : montants lus en toutes lettres (« 412 euros et 80 centimes »), IBAN lu « masqué ».
 - **Aucune dépendance, aucun module natif, aucun changement de configuration** : une mise à jour JavaScript (EAS Update) suffit.
 - **Tester sur staging** (jamais en production) : 1 course `completed` (80,00 €), 1 `completed_by_driver` (40,00 €), 1 `cancelled`, 1 `completed_by_driver` avec paiement `failed`, 1 `in_progress` → « Semaine » : total 120,00 €, encaissés 80,00 €, en attente 40,00 €, la course en échec « non comptée », l'annulée et l'en cours absentes. Vérifier : chaque part = `driverShareCents` de `driverRides` ; bornes de semaine (course le dimanche 23:59 et le lundi 00:00) ; › grisée sur la période en cours ; mention visible dans tous les états (vide, chargement, erreur) ; IBAN masqué ou « Non renseigné » ; « Contacter Izymoto » ouvre l'Aide ; compte `pending` sans accès ; `izymoto-chauffeur://gains` ouvre l'accueil ; mode avion : l'écran reste lisible (chargement tant que rien n'est en cache) et se met à jour au retour du réseau ; aucune écriture Firestore (console Firebase) ; aucun IBAN complet dans `adb logcat` / la console Metro.
+
+## Annulation et rappel avant départ (lot M3f, D-023)
+- **Course annulée** : notification envoyée par le serveur au chauffeur assigné (libellés fixes, date et heure seulement). Toucher la notification ouvre « Mes courses » (la course y figure « Annulée ») ; reçue appli ouverte, elle retire aussi le rappel local de la course. Aucune action n'est déclenchée.
+- **Rappel** : notification locale programmée sur le téléphone, 60 min avant le départ d'une course assignée (`packages/shared/src/reminders.ts`, fonctions pures). Contenu construit uniquement à partir de l'identifiant de course et de la date de départ (heure de Paris) : « Course dans 60 min / Départ prévu à 14 h 30. » ; `data` = `{ type: "ride_reminder", bookingId }`. Toucher le rappel ouvre la course, sans rien accepter ni démarrer.
+- **Synchronisation** : à chaque changement de mes courses, au retour au premier plan et à l'octroi de la permission. 20 rappels au plus ; une course à moins de 61 min du départ n'a pas de rappel. Rien n'est programmé sans la permission de notifications. Seules les notifications programmées dont l'identifiant commence par `ride_reminder:` sont lues ou annulées.
+- **Annulation de tous les rappels** : déconnexion, déconnexion forcée, suppression du compte et compte non actif (suspendu, refusé, en attente).
+- **Limites** : sur Android, sans permission « alarmes exactes » (non demandée), le rappel peut arriver avec quelques minutes de décalage. Une course annulée appli fermée garde son rappel jusqu'à la prochaine ouverture (la notification « Course annulée » arrive avant ; l'écran indique « Cette course n'est plus disponible »).
+- **Livraison** : aucune mise à jour à distance (`eas update`) tant que la signature expo-updates n'est pas en place ; le lot part dans le prochain build preview (variante staging). Aucune nouvelle permission, aucun changement natif.
 
 ## Étapes EAS pour Fayssal (rien n'est lancé par le code)
 

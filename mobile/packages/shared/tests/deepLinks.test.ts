@@ -48,6 +48,13 @@ describe("parseDeepLink — liens universels", () => {
 });
 
 describe("parseDeepLink — schéma de l'appli", () => {
+  it("accepte le schéma de la variante staging, même liste blanche", () => {
+    expect(parseDeepLink(`izymoto-chauffeur-staging://course/${ID}`)).toBe(`/course/${ID}`);
+    expect(parseDeepLink("izymoto-chauffeur-staging://profil")).toBe("/profil");
+    expect(parseDeepLink("izymoto-chauffeur-staging://inconnu")).toBe("/");
+    expect(parseDeepLink("izymoto-chauffeur-stagingx://profil")).toBe("/");
+  });
+
   it("accepte izymoto-chauffeur://", () => {
     expect(parseDeepLink("izymoto-chauffeur://")).toBe("/");
     expect(parseDeepLink("izymoto-chauffeur:///")).toBe("/");

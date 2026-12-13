@@ -58,7 +58,7 @@ describe("configuration des documents", () => {
 
   it("Android : micro, galerie entière, vidéos et stockage bloqués ; la localisation en arrière-plan aussi", () => {
     const blocked = config.android?.blockedPermissions ?? [];
-    for (const p of ["RECORD_AUDIO", "READ_MEDIA_IMAGES", "READ_MEDIA_VIDEO", "READ_MEDIA_VISUAL_USER_SELECTED", "READ_EXTERNAL_STORAGE", "WRITE_EXTERNAL_STORAGE", "ACCESS_BACKGROUND_LOCATION"]) {
+    for (const p of ["RECORD_AUDIO", "READ_MEDIA_IMAGES", "READ_MEDIA_VIDEO", "READ_MEDIA_VISUAL_USER_SELECTED", "READ_EXTERNAL_STORAGE", "WRITE_EXTERNAL_STORAGE", "ACCESS_BACKGROUND_LOCATION", "SYSTEM_ALERT_WINDOW"]) {
       expect(blocked).toContain(`android.permission.${p}`);
     }
     // CAMERA est la seule permission ajoutée par le lot : elle ne doit pas être bloquée.
@@ -75,5 +75,143 @@ describe("configuration des documents", () => {
       });
     }
     expect(config.ios?.privacyManifests?.NSPrivacyTracking).toBe(false);
+  });
+});
+
+// --- Variantes staging / prod (lot M3-variant-staging) ---------------------------------------------------------
+const PROD_ENV: Record<string, string> = {
+  APP_VARIANT: "prod",
+  EAS_BUILD_PROFILE: "production",
+  EAS_PROJECT_ID: "00000000-0000-0000-0000-000000000000",
+  EXPO_PUBLIC_API_BASE_URL: "https://izymoto.com",
+  EXPO_PUBLIC_FIREBASE_API_KEY: "fake-key",
+  EXPO_PUBLIC_FIREBASE_AUTH_DOMAIN: "izymoto.firebaseapp.com",
+  EXPO_PUBLIC_FIREBASE_STORAGE_BUCKET: "izymoto.firebasestorage.app",
+  EXPO_PUBLIC_FIREBASE_PROJECT_ID: "izymoto",
+  EXPO_PUBLIC_FIREBASE_APP_ID: "1:1:web:1",
+  EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID: "web.apps.googleusercontent.com",
+  EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID: "ios123.apps.googleusercontent.com",
+};
+const STAGING_ENV: Record<string, string> = {
+  ...PROD_ENV,
+  APP_VARIANT: "staging",
+  EAS_BUILD_PROFILE: "preview",
+  EXPO_PUBLIC_API_BASE_URL: "https://izymoto-staging.vercel.app",
+  EXPO_PUBLIC_FIREBASE_PROJECT_ID: "izymoto-staging-1dec9",
+  EXPO_PUBLIC_FIREBASE_AUTH_DOMAIN: "izymoto-staging-1dec9.firebaseapp.com",
+  EXPO_PUBLIC_FIREBASE_STORAGE_BUCKET: "izymoto-staging-1dec9.firebasestorage.app",
+};
+const KEYS = [...new Set([...Object.keys(PROD_ENV), "GOOGLE_SERVICES_JSON"])];
+
+function build(env: Record<string, string | undefined>) {
+  const saved = Object.fromEntries(KEYS.map((k) => [k, process.env[k]]));
+  try {
+    for (const k of KEYS) {
+      const v = env[k];
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+    return appConfig({ config: {} } as never);
+  } finally {
+    for (const k of KEYS) {
+      if (saved[k] === undefined) delete process.env[k];
+      else process.env[k] = saved[k];
+    }
+  }
+}
+
+describe("variante prod : identité de production inchangée", () => {
+  const prod = build(PROD_ENV);
+  it("champs clés", () => {
+    expect(prod.name).toBe("Izymoto Chauffeur");
+    expect(prod.slug).toBe("izymoto-chauffeur");
+    expect(prod.scheme).toBe("izymoto-chauffeur");
+    expect(prod.android?.package).toBe("com.izymoto.chauffeur");
+    expect(prod.ios?.bundleIdentifier).toBe("com.izymoto.chauffeur");
+    expect(prod.ios?.associatedDomains).toEqual(["applinks:izymoto.com"]);
+    const filters = prod.android?.intentFilters ?? [];
+    expect(filters).toHaveLength(1);
+    expect(filters[0]?.autoVerify).toBe(true);
+    const data = [filters[0]?.data ?? []].flat();
+    expect(data.every((d) => d.scheme === "https" && d.host === "izymoto.com")).toBe(true);
+    expect(prod.android?.allowBackup).toBe(false);
+    expect(prod.android?.blockedPermissions).toEqual(
+      ["ACCESS_BACKGROUND_LOCATION", "RECORD_AUDIO", "READ_MEDIA_IMAGES", "READ_MEDIA_VIDEO", "READ_MEDIA_VISUAL_USER_SELECTED", "READ_EXTERNAL_STORAGE", "WRITE_EXTERNAL_STORAGE", "SYSTEM_ALERT_WINDOW"].map((p) => `android.permission.${p}`),
+    );
+    expect((prod.extra as { appVariant: string }).appVariant).toBe("prod");
+  });
+});
+
+describe("variante staging : identité distincte, reste identique", () => {
+  const prod = build(PROD_ENV);
+  const staging = build(STAGING_ENV);
+  it("identifiants, nom et schéma", () => {
+    expect(staging.name).toBe("Izymoto Chauffeur (staging)");
+    expect(staging.slug).toBe("izymoto-chauffeur");
+    expect(staging.scheme).toBe("izymoto-chauffeur-staging");
+    expect(staging.android?.package).toBe("com.izymoto.chauffeur.staging");
+    expect(staging.ios?.bundleIdentifier).toBe("com.izymoto.chauffeur.staging");
+    expect((staging.extra as { appVariant: string }).appVariant).toBe("staging");
+  });
+  it("aucun lien https izymoto.com : pas d'intentFilters, pas de associatedDomains", () => {
+    expect(staging.android?.intentFilters).toBeUndefined();
+    expect(staging.ios?.associatedDomains).toBeUndefined();
+    expect(JSON.stringify(staging)).not.toMatch(/applinks|autoVerify/);
+  });
+  it("tout le reste est identique à la production (plugins, permissions, manifeste, projet EAS)", () => {
+    const expected = structuredClone(prod) as typeof prod;
+    expected.name = staging.name;
+    expected.scheme = staging.scheme;
+    expected.android = { ...expected.android, package: "com.izymoto.chauffeur.staging" };
+    delete expected.android.intentFilters;
+    expected.ios = { ...expected.ios, bundleIdentifier: "com.izymoto.chauffeur.staging" };
+    delete expected.ios.associatedDomains;
+    expected.extra = { ...expected.extra, buildProfile: "preview", appVariant: "staging" };
+    expect(staging).toEqual(expected);
+  });
+  it("googleServicesFile (GOOGLE_SERVICES_JSON) transmis dans les deux variantes", () => {
+    expect(build({ ...STAGING_ENV, GOOGLE_SERVICES_JSON: "/tmp/g.json" }).android?.googleServicesFile).toBe("/tmp/g.json");
+    expect(build({ ...PROD_ENV, GOOGLE_SERVICES_JSON: "/tmp/g.json" }).android?.googleServicesFile).toBe("/tmp/g.json");
+  });
+});
+
+describe("app.config : refus des mélanges", () => {
+  it("profil EAS sans APP_VARIANT", () => {
+    for (const profile of ["production", "preview", "development"]) {
+      expect(() => build({ ...STAGING_ENV, EAS_BUILD_PROFILE: profile, APP_VARIANT: undefined })).toThrow(/APP_VARIANT est obligatoire/);
+    }
+  });
+  it("APP_VARIANT invalide", () => {
+    expect(() => build({ ...STAGING_ENV, APP_VARIANT: "production" })).toThrow(/invalide/);
+  });
+  it("hors EAS : variante absente = staging (défaut sûr)", () => {
+    const c = build({ APP_VARIANT: undefined, EAS_BUILD_PROFILE: undefined });
+    expect(c.android?.package).toBe("com.izymoto.chauffeur.staging");
+  });
+  it("hors EAS : défaut staging + environnement de production = refus", () => {
+    expect(() => build({ ...PROD_ENV, APP_VARIANT: undefined, EAS_BUILD_PROFILE: undefined })).toThrow(/staging vise/);
+  });
+  it("staging + production (profil, projet Firebase ou serveur)", () => {
+    expect(() => build({ ...STAGING_ENV, EAS_BUILD_PROFILE: "production" })).toThrow(/incompatible/);
+    expect(() => build({ ...STAGING_ENV, EXPO_PUBLIC_FIREBASE_PROJECT_ID: "izymoto" })).toThrow(/projet Firebase de production/);
+    expect(() => build({ ...STAGING_ENV, EXPO_PUBLIC_API_BASE_URL: "https://izymoto.com" })).toThrow(/serveur de production/);
+  });
+  it("staging avec domaine d'authentification ou stockage de production", () => {
+    expect(() => build({ ...STAGING_ENV, EXPO_PUBLIC_FIREBASE_AUTH_DOMAIN: "izymoto.firebaseapp.com" })).toThrow(/domaine d'authentification de production/);
+    expect(() => build({ ...STAGING_ENV, EXPO_PUBLIC_FIREBASE_STORAGE_BUCKET: "izymoto.appspot.com" })).toThrow(/stockage de production/);
+  });
+  it("prod avec domaine d'authentification ou stockage de test", () => {
+    expect(() => build({ ...PROD_ENV, EXPO_PUBLIC_FIREBASE_AUTH_DOMAIN: "izymoto-staging-1dec9.firebaseapp.com" })).toThrow(/prod exige le domaine/);
+    expect(() => build({ ...PROD_ENV, EXPO_PUBLIC_FIREBASE_STORAGE_BUCKET: "izymoto-staging-1dec9.firebasestorage.app" })).toThrow(/prod exige le stockage/);
+  });
+  it("prod + autre profil ou variables de test", () => {
+    expect(() => build({ ...PROD_ENV, EAS_BUILD_PROFILE: "preview" })).toThrow(/incompatible/);
+    expect(() => build({ ...PROD_ENV, EAS_BUILD_PROFILE: "development" })).toThrow(/incompatible/);
+    expect(() => build({ ...PROD_ENV, EXPO_PUBLIC_FIREBASE_PROJECT_ID: "izymoto-staging-1dec9" })).toThrow(/prod exige le projet/);
+    expect(() => build({ ...PROD_ENV, EXPO_PUBLIC_API_BASE_URL: "https://izymoto-staging.vercel.app" })).toThrow(/prod exige EXPO_PUBLIC_API_BASE_URL/);
+  });
+  it("production avec variante staging, preview/development avec variante prod", () => {
+    expect(() => build({ ...PROD_ENV, APP_VARIANT: "staging" })).toThrow(/incompatible|staging vise/);
+    expect(() => build({ ...STAGING_ENV, APP_VARIANT: "prod" })).toThrow(/incompatible/);
   });
 });

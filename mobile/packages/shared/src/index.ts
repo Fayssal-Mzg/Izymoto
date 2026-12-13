@@ -21,3 +21,4 @@ export * from "./documents";
 export * from "./earnings";
 export * from "./documentUpload";
 export * from "./tempFiles";
+export * from "./reminders";
