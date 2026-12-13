@@ -18,6 +18,7 @@ import {
 } from "./rides";
 import { hydrateTrackedBooking, type TrackedBooking } from "./location";
 import { hydrateDriverDocuments, type DriverDocuments } from "./documents";
+import { hydratePayoutAccount, type PayoutAccount } from "./earnings";
 
 // Écoutes temps réel (lot M3), en LECTURE SEULE ; les règles Firestore décident de ce qui est
 // lisible. Chaque fonction renvoie la fonction d'arrêt de l'écoute. Les erreurs sont transmises
@@ -35,6 +36,18 @@ export function subscribeDriverDocuments(uid: string, onData: (documents: Driver
     doc(getFirebaseDb(), "drivers", uid),
     (snap) => onData(hydrateDriverDocuments(snap.data()?.documents)),
     onError
+  );
+}
+
+// Compte de versement (lot M3e) : même fiche `drivers/{uid}`, mais seul l'IBAN MASQUÉ en sort (`{ ibanMasked }`).
+// L'IBAN complet reste dans cette fonction : ni état, ni journal, ni erreur. Ouverte seulement sur l'écran
+// « Mes gains ». LECTURE SEULE.
+export function subscribeDriverPayoutAccount(uid: string, onData: (account: PayoutAccount) => void, onError: (e: unknown) => void): Unsubscribe {
+  return onSnapshot(
+    doc(getFirebaseDb(), "drivers", uid),
+    (snap) => onData(hydratePayoutAccount(snap.data())),
+    // Seul le code d'erreur est transmis : jamais l'objet du SDK.
+    (error) => onError({ code: typeof error?.code === "string" ? error.code : "unknown" })
   );
 }
 

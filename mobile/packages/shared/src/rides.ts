@@ -49,6 +49,8 @@ export interface HistoryRide {
   arriveeZone: string;
   prix: number;
   driverShareCents: number | null;
+  // Statut du paiement écrit par le serveur (null si absent) ; sert au calcul des gains estimés (M3e).
+  paymentStatus: string | null;
   reservationDate: Date | null;
   createdAt: Date | null;
 }
@@ -131,7 +133,9 @@ export function hydrateHistoryRide(id: string, data: unknown): HistoryRide {
     departZone: str(d.departZone),
     arriveeZone: str(d.arriveeZone),
     prix,
-    driverShareCents: num(d.driverShareCents),
+    // Part retenue seulement si c'est un nombre entier de centimes ≥ 0 : sinon illisible (null), jamais recalculée.
+    driverShareCents: typeof d.driverShareCents === "number" && Number.isSafeInteger(d.driverShareCents) && d.driverShareCents >= 0 ? d.driverShareCents : null,
+    paymentStatus: typeof d.paymentStatus === "string" && d.paymentStatus !== "" ? d.paymentStatus : null,
     reservationDate: toDate(d.reservationDate),
     createdAt: toDate(d.createdAt),
   };

@@ -18,5 +18,6 @@ export * from "./pushVerify";
 export * from "./rides";
 export * from "./location";
 export * from "./documents";
+export * from "./earnings";
 export * from "./documentUpload";
 export * from "./tempFiles";
