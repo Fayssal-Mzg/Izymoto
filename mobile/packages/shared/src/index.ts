@@ -17,3 +17,5 @@ export * from "./navigation";
 export * from "./pushVerify";
 export * from "./rides";
 export * from "./location";
+export * from "./documents";
+export * from "./documentUpload";

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ApiError, apiPost, buildApiRequest, normalizeBaseUrl, type FetchLike } from "../src/apiClient";
+import { ApiError, apiPost, apiRequest, buildApiRequest, normalizeBaseUrl, type FetchLike } from "../src/apiClient";
 
 const BASE = "https://izymoto.com";
 
@@ -79,5 +79,50 @@ describe("apiPost", () => {
     };
     await apiPost(BASE, "/api/push/register", "abc", { app: "chauffeur" }, spy);
     expect(seen).toEqual({ url: "https://izymoto.com/api/push/register", headers: expect.objectContaining({ Authorization: "Bearer abc" }) });
+  });
+});
+
+describe("apiRequest : GET et DELETE (lot M3c)", () => {
+  const spy = () => {
+    const seen: { url: string; init: { method: string; headers: Record<string, string>; body?: string } }[] = [];
+    const impl: FetchLike = async (url, init) => {
+      seen.push({ url, init });
+      return { ok: true, status: 200, json: async () => ({ url: "https://storage.googleapis.com/b/o" }) };
+    };
+    return { seen, impl };
+  };
+
+  it("GET : méthode GET, jeton, jamais de corps ni de Content-Type (même si un corps est passé)", async () => {
+    const { seen, impl } = spy();
+    await apiRequest(BASE, "GET", "/api/driver/documents/rib", "tok", { kind: "rib" }, impl);
+    expect(seen[0]?.url).toBe("https://izymoto.com/api/driver/documents/rib");
+    expect(seen[0]?.init.method).toBe("GET");
+    expect(seen[0]?.init.headers).toEqual({ Authorization: "Bearer tok" });
+    expect(seen[0]?.init.body).toBeUndefined();
+  });
+
+  it("DELETE : méthode DELETE, jeton, corps JSON", async () => {
+    const { seen, impl } = spy();
+    await apiRequest(BASE, "DELETE", "/api/driver/documents", "tok", { kind: "rib" }, impl);
+    expect(seen[0]?.init.method).toBe("DELETE");
+    expect(seen[0]?.init.headers.Authorization).toBe("Bearer tok");
+    expect(seen[0]?.init.headers["Content-Type"]).toBe("application/json");
+    expect(JSON.parse(seen[0]?.init.body ?? "")).toEqual({ kind: "rib" });
+  });
+
+  it("apiPost reste en POST ; chemin et jeton toujours exigés", async () => {
+    const { seen, impl } = spy();
+    await apiPost(BASE, "/api/driver/availability", "tok", { availability: "online" }, impl);
+    expect(seen[0]?.init.method).toBe("POST");
+    await expect(apiRequest(BASE, "GET", "/api/../x", "tok", undefined, impl)).rejects.toThrow();
+    await expect(apiRequest(BASE, "DELETE", "/api/driver/documents", "", undefined, impl)).rejects.toThrow();
+    expect(seen).toHaveLength(1);
+  });
+
+  it("les erreurs gardent statut et code", async () => {
+    const failing: FetchLike = async () => ({ ok: false, status: 409, json: async () => ({ error: "x", code: "DOC_LOCKED" }) });
+    const error = await apiRequest(BASE, "DELETE", "/api/driver/documents", "t", { kind: "rib" }, failing).catch((e) => e);
+    expect(error).toBeInstanceOf(ApiError);
+    expect([error.status, error.code]).toEqual([409, "DOC_LOCKED"]);
   });
 });

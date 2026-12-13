@@ -17,6 +17,7 @@ import {
   type PoolRide,
 } from "./rides";
 import { hydrateTrackedBooking, type TrackedBooking } from "./location";
+import { hydrateDriverDocuments, type DriverDocuments } from "./documents";
 
 // Écoutes temps réel (lot M3), en LECTURE SEULE ; les règles Firestore décident de ce qui est
 // lisible. Chaque fonction renvoie la fonction d'arrêt de l'écoute. Les erreurs sont transmises
@@ -25,6 +26,16 @@ import { hydrateTrackedBooking, type TrackedBooking } from "./location";
 export interface DriverLive {
   status: string | null;
   availability: "online" | "offline";
+}
+
+// Documents déposés (lot M3c) : même fiche `drivers/{uid}` que `subscribeDriver`, mais seule la liste des
+// documents est lue ; ouverte seulement sur l'écran « Mes documents ». Le chemin Storage n'en sort jamais.
+export function subscribeDriverDocuments(uid: string, onData: (documents: DriverDocuments) => void, onError: (e: unknown) => void): Unsubscribe {
+  return onSnapshot(
+    doc(getFirebaseDb(), "drivers", uid),
+    (snap) => onData(hydrateDriverDocuments(snap.data()?.documents)),
+    onError
+  );
 }
 
 // Fiche `drivers/{uid}` : suspension, refus ou changement de disponibilité vus en quelques secondes.

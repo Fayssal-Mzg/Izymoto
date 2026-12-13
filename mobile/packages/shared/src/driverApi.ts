@@ -1,5 +1,7 @@
 import { apiPost } from "./apiClient";
 import { apiBaseUrlRaw } from "./config";
+import { deleteDocumentFile, fetchDocumentReadUrl, uploadDocumentFile, type DocumentFile, type UploadDeps, type UploadFetch } from "./documentUpload";
+import type { DocKind } from "./documents";
 import { getFirebaseAuth } from "./firebase";
 import { RIDE_ACTION_PATH, type RideAction } from "./rides";
 
@@ -24,3 +26,15 @@ export async function runRideAction(action: RideAction, bookingId: string, reaso
     ...(action === "release" ? { reason } : {}),
   });
 }
+
+// Documents du chauffeur (lot M3c, D-021) : dépôt par URL signée, suppression (fiche en attente) et lecture
+// signée de 5 min, toujours par les routes /api/driver/documents* avec le jeton Firebase.
+const documentDeps = (): UploadDeps => ({
+  baseUrl: apiBaseUrlRaw ?? "",
+  getIdToken: freshIdToken,
+  fetchImpl: fetch as unknown as UploadFetch,
+});
+
+export const uploadDocument = (file: DocumentFile): Promise<void> => uploadDocumentFile(documentDeps(), file);
+export const deleteDocument = (kind: DocKind): Promise<void> => deleteDocumentFile(documentDeps(), kind);
+export const getDocumentReadUrl = (kind: DocKind): Promise<string> => fetchDocumentReadUrl(documentDeps(), kind);
