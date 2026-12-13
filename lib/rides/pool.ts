@@ -155,13 +155,16 @@ export function syncDriverHistoryInTx(
 // Pour les écritures hors transaction (webhook, finalisations) : relit la course et
 // met le pool et l'historique du chauffeur à jour de façon atomique.
 // Renvoie le chauffeur à prévenir (lot M3f) si la course qui lui était attribuée vient d'être
-// annulée : l'état « avant » est l'entrée de son historique (`driverRides`), lue dans la
-// transaction avant toute écriture.
-export async function refreshRidePool(bookingId: string): Promise<{ cancelledDriverUid: string | null; booking: DocumentData | undefined }> {
+// annulée. L'état « avant » du webhook n'existe plus (le webhook écrit la course directement) :
+// il est tiré de l'entrée de l'historique du chauffeur (`driverRides`), lue dans la
+// transaction avant toute écriture. Seule la date de la course est renvoyée (pour le texte).
+export async function refreshRidePool(
+  bookingId: string
+): Promise<{ cancelledDriverUid: string | null; reservationDate: unknown }> {
   const db = getAdminFirestore();
-  let outcome: { cancelledDriverUid: string | null; booking: DocumentData | undefined } = { cancelledDriverUid: null, booking: undefined };
+  let outcome: { cancelledDriverUid: string | null; reservationDate: unknown } = { cancelledDriverUid: null, reservationDate: undefined };
   await db.runTransaction(async (tx) => {
-    outcome = { cancelledDriverUid: null, booking: undefined }; // nouvelle tentative : repartir de zéro
+    outcome = { cancelledDriverUid: null, reservationDate: undefined }; // nouvelle tentative : repartir de zéro
     const snap = await tx.get(db.collection("bookings").doc(bookingId));
     const after = snap.data();
     const driverId = typeof after?.driverId === "string" && after.driverId ? after.driverId : null;
@@ -172,28 +175,54 @@ export async function refreshRidePool(bookingId: string): Promise<{ cancelledDri
     syncRideTrackingInTx(tx, bookingId, undefined, after);
     outcome = {
       cancelledDriverUid: driverId ? driverCancellationOf({ driverId, status: entry?.status }, after) : null,
-      booking: after,
+      reservationDate: after?.reservationDate,
     };
   });
   return outcome;
 }
 
+// Durée maximale accordée à la notification d'annulation dans le traitement d'un webhook.
+export const CANCEL_NOTIFY_BUDGET_MS = 4000;
+
 // Variante qui n'échoue jamais : la course et le paiement priment ; un écart du
 // pool est rattrapé par reconcileRidePool (tâche quotidienne).
 // Signature publique inchangée. Prévient le chauffeur d'une course annulée (lot M3f) ;
 // import dynamique de lib/push/events (qui importe ce module) pour éviter le cycle.
+// Toute la notification (import, réservation de clé, lecture des appareils, envoi) est bornée à
+// CANCEL_NOTIFY_BUDGET_MS : au dépassement on rend la main sans lever. Choix assumé : si la clé
+// anti-doublon `ride_cancelled:{course}:{chauffeur}` a été réservée mais que l'envoi n'a pas abouti,
+// elle reste (on préfère une notification manquante à un doublon) ; la suite abandonnée peut encore
+// aboutir ou libérer la clé d'elle-même, sans effet sur la réponse du webhook.
+// La clé n'expire jamais : annuler, rétablir puis réannuler la même course au même chauffeur ne
+// produit qu'une seule notification.
 export async function refreshRidePoolSafe(...bookingIds: Array<string | null | undefined>): Promise<void> {
   for (const id of bookingIds) {
     if (!id) continue;
     try {
-      const { cancelledDriverUid, booking } = await refreshRidePool(id);
-      if (cancelledDriverUid) {
-        const { notifyDriverRideCancelled } = await import("@/lib/push/events");
-        await notifyDriverRideCancelled(id, cancelledDriverUid, booking);
-      }
+      const { cancelledDriverUid, reservationDate } = await refreshRidePool(id);
+      if (cancelledDriverUid) await notifyWithinBudget(id, cancelledDriverUid, reservationDate);
     } catch (err) {
       console.error(`[ridePool] synchronisation impossible pour ${id}:`, err);
     }
+  }
+}
+
+async function notifyWithinBudget(bookingId: string, driverUid: string, reservationDate: unknown): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const work = (async () => {
+    const { notifyDriverRideCancelled } = await import("@/lib/push/events");
+    await notifyDriverRideCancelled(bookingId, driverUid, { reservationDate });
+  })().catch((err) => console.error(`[ridePool] notification d'annulation impossible pour ${bookingId}:`, err));
+  const budget = new Promise<void>((resolve) => {
+    timer = setTimeout(() => {
+      console.error(`[ridePool] notification d'annulation abandonnée après ${CANCEL_NOTIFY_BUDGET_MS} ms pour ${bookingId}`);
+      resolve();
+    }, CANCEL_NOTIFY_BUDGET_MS);
+  });
+  try {
+    await Promise.race([work, budget]);
+  } finally {
+    if (timer) clearTimeout(timer);
   }
 }
 

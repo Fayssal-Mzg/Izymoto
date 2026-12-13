@@ -39,7 +39,7 @@ const MOIS = ["janv.", "févr.", "mars", "avr.", "mai", "juin", "juil.", "août"
 const RIDE_LABEL = `${RIDE_AT.getUTCDate()} ${MOIS[RIDE_AT.getUTCMonth()]} ${new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/Paris", hour: "2-digit", hourCycle: "h23" }).format(RIDE_AT)} h 30`;
 
 // ---------------------------------------------------------------- Expo simulé
-type ExpoMode = "ok" | "down" | "notRegistered";
+type ExpoMode = "ok" | "down" | "notRegistered" | "hang";
 const realFetch = globalThis.fetch;
 let expoMode: ExpoMode = "ok";
 let expoCalls: Array<{ url: string; body: any }> = [];
@@ -48,6 +48,7 @@ function installExpo() {
     const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
     if (!url.startsWith("https://exp.host/")) return realFetch(input, init);
     expoCalls.push({ url, body: JSON.parse(init.body) });
+    if (expoMode === "hang") return new Promise(() => undefined); // ne répond jamais, ignore le signal
     if (expoMode === "down") throw new TypeError("fetch failed");
     const tickets = (JSON.parse(init.body) as unknown[]).map((_, i) =>
       expoMode === "notRegistered"
@@ -330,6 +331,23 @@ describe("refreshRidePoolSafe / reconcileRidePool", () => {
     await expect(refreshRidePoolSafe(undefined, null, "b1", "inconnue")).resolves.toBeUndefined();
     err.mockRestore();
   });
+
+  it("Expo muet : refreshRidePoolSafe rend la main en ~4 s, sans lever ; le webhook répond 200", async () => {
+    const d = await mkDriver("hang");
+    await seedAssigned("b1", d.uid, { paymentId: "pi_1" });
+    expoMode = "hang";
+    const err = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const t0 = Date.now();
+    const res = await send("payment_intent.canceled", { id: "pi_1", metadata: {} });
+    const elapsed = Date.now() - t0;
+    err.mockRestore();
+    expect(res.status).toBe(200);
+    expect(elapsed).toBeLessThan(4500);
+    expect(elapsed).toBeGreaterThanOrEqual(3500);
+    expect((await db().collection("bookings").doc("b1").get()).data()!.status).toBe("cancelled");
+    // Clé réservée, envoi non abouti : on préfère l'absence de notification au doublon.
+    expect(await keys()).toEqual([`ride_cancelled:b1:${d.uid}`]);
+  }, 15000);
 
   it("refreshRidePool renvoie le chauffeur à prévenir seulement si l'historique était assigned/in_progress", async () => {
     const d = await mkDriver("ret");
