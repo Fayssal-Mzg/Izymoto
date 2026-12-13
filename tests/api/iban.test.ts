@@ -91,11 +91,23 @@ describe("maskIban", () => {
 });
 
 describe("QA : normalisation, longueur par pays, titulaire Unicode", () => {
-  it("minuscules + espaces ASCII normalisés ; espace insécable, tabulation, saut de ligne et espaces Unicode refusés (ASCII seulement)", () => {
+  it("minuscules + espaces ASCII normalisés ; espaces insécables acceptés ; tabulation, saut de ligne et autres espaces Unicode refusés", () => {
     expect(validateIban("fr76 3000 6000 0112 3456 7890 189")).toEqual({ ok: true, iban: FR, country: "FR" });
-    for (const sep of ["\u00A0", "\u202F", "\u2009", "\t", "\n", "\u200B", "\u3000"]) {
+    for (const sep of ["\u00A0", "\u202F", "\u2009"]) {
+      expect(validateIban(`FR76${sep}3000600001123456789${sep}0189`)).toEqual({ ok: true, iban: FR, country: "FR" });
+    }
+    for (const sep of ["\t", "\n", "\u200B", "\u3000"]) {
       expect(validateIban(`FR76${sep}3000600001123456789${sep}0189`)).toEqual({ ok: false, code: "INVALID_IBAN" });
     }
+  });
+
+  it("caractères dont la mise en majuscules donne de l'ASCII (ß, ı, ſ, ﬁ) refusés, IBAN et BIC", () => {
+    for (const c of ["ß", "ı", "ſ", "ﬁ"]) {
+      expect(validateIban(`FR76${c}0006000011234567890189`).ok).toBe(false);
+      expect(validateIban(`${c}R7630006000011234567890189`).ok).toBe(false);
+      expect(normalizeBic(`AGRI${c}RPP`)).toBeNull();
+    }
+    expect(normalizeBic("AGRI\u00A0FRPP")).toBe("AGRIFRPP");
   });
 
   it("pays SEPA avec une longueur fausse (±1) : INVALID_IBAN, pas COUNTRY_NOT_ALLOWED", () => {

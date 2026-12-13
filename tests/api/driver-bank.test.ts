@@ -180,6 +180,19 @@ describe("POST /api/driver/bank", () => {
     for (const part of SECRET_PARTS) expect(dump).not.toContain(part);
   });
 
+  it("connexion récente aussi exigée pour un compte actif sans IBAN, ou avec un IBAN non textuel (première saisie réservée aux comptes pending sans IBAN)", async () => {
+    const active = await mkDriver("activefirst", { status: "active" });
+    const res = await setBank(active, OLD, valid());
+    expect(res.status).toBe(401);
+    expect((await res.json()).code).toBe("RECENT_LOGIN_REQUIRED");
+    const odd = await mkDriver("oddiban", { bank: { iban: 12345, bic: "", accountHolder: "" } });
+    expect((await setBank(odd, OLD, valid())).status).toBe(401);
+    expect((await driverDoc(odd.uid)).bank.iban).toBe(12345);
+    expect(await allAudits()).toHaveLength(0);
+    expect((await setBank(odd, RECENT, valid())).status).toBe(200);
+    expect((await setBank(active, RECENT, valid())).status).toBe(200);
+  });
+
   it("envoi identique : changed false, rien d'écrit, pas de journal, pas d'e-mail (même avec une connexion ancienne)", async () => {
     const me = await mkDriver("same", { bank: { iban: FR, bic: "AGRIFRPP", accountHolder: HOLDER } });
     const res = await setBank(me, OLD, valid());

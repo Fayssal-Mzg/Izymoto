@@ -23,6 +23,7 @@ import {
 } from "lucide-react";
 import AdminLayout from "../../components/AdminLayout";
 import DriverBankAdmin from "../../components/DriverBankAdmin";
+import { maskIban } from "@/lib/drivers/iban";
 import {
   getDriverProfile,
   approveDriver,
@@ -332,7 +333,8 @@ function DriverDetail() {
       <Section icon={CreditCard} title="Coordonnées bancaires">
         <DriverBankAdmin
           uid={driver.uid}
-          storedIban={driver.bank.iban}
+          storedIbanMasked={maskIban(driver.bank.iban)}
+          hasStoredIban={Boolean(driver.bank.iban)}
           bic={driver.bank.bic}
           accountHolder={driver.bank.accountHolder}
         />

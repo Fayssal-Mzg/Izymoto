@@ -112,7 +112,12 @@ service cloud.firestore {
     match /drivers/{uid} {
       allow read: if isAdmin() || (isSignedIn() && request.auth.uid == uid);
 
-      allow create: if isAdmin()
+      // `bank` vide et pas de quota, pour tout le monde (admin compris) : sinon supprimer puis recréer la fiche
+      // contournerait la route journalisée.
+      allow create: if request.resource.data.get('bank', {'iban': '', 'bic': '', 'accountHolder': ''})
+                         == {'iban': '', 'bic': '', 'accountHolder': ''}
+        && !request.resource.data.keys().hasAny(['bankChangeQuota'])
+        && (isAdmin()
         || (isSignedIn() && request.auth.uid == uid
             && request.resource.data.keys().hasOnly([
                  'uid', 'email', 'status', 'availability',
@@ -126,18 +131,16 @@ service cloud.firestore {
             && request.resource.data.get('uid', uid) == uid
             && request.resource.data.get('email', '') == request.auth.token.get('email', '')
             && request.resource.data.get('documents', {}) == {}
-            && request.resource.data.get('bank', {'iban': '', 'bic': '', 'accountHolder': ''})
-                 == {'iban': '', 'bic': '', 'accountHolder': ''}
             && request.resource.data.get('status', '') == 'pending'
             && request.resource.data.get('availability', 'offline') == 'offline'
             && request.resource.data.get('acceptedAt', null) == null
             && request.resource.data.get('rejectedAt', null) == null
             && request.resource.data.get('rejectionReason', '') == ''
             && request.resource.data.get('stats', {'totalRides': 0, 'totalEarningsCents': 0})
-                 == {'totalRides': 0, 'totalEarningsCents': 0});
+                 == {'totalRides': 0, 'totalEarningsCents': 0}));
 
       allow update: if (isAdmin()
-            && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['bank']))
+            && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['bank', 'bankChangeQuota']))
         || (isSignedIn() && request.auth.uid == uid
             && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
                  'updatedAt',

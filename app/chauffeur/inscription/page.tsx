@@ -235,7 +235,13 @@ export default function DriverSignupPage() {
     } else if (STEPS[stepIdx].id === "bank") {
       // Les coordonnées bancaires passent par la route serveur (validation, journal, e-mail).
       // Champ IBAN laissé vide avec un IBAN déjà enregistré : on le conserve.
-      if (form.iban.trim() === "" && savedIbanMasked) return;
+      if (form.iban.trim() === "" && savedIbanMasked) {
+        const same = (a: string, b: string) => a.replace(/\s/g, "").toUpperCase() === b.replace(/\s/g, "").toUpperCase();
+        if (driver && (!same(form.bic, driver.bank.bic) || form.accountHolder.trim() !== driver.bank.accountHolder.trim())) {
+          throw new Error("Pour modifier le BIC ou le titulaire, saisissez de nouveau l'IBAN.");
+        }
+        return;
+      }
       try {
         const res = await driverBankApi.setDriverBank({ iban: form.iban, bic: form.bic, accountHolder: form.accountHolder });
         setSavedIbanMasked(res.bank.ibanMasked);

@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { getAuth } from "firebase/auth";
 import { AlertCircle, Eye, Loader2, Pencil } from "lucide-react";
 import { driverBankApi, DriverApiClientError, type BankHistoryEntry } from "@/lib/firebase/drivers";
-import { maskIban, normalizeBic, normalizeHolder, validateIban } from "@/lib/drivers/iban";
+import { normalizeBic, normalizeHolder, validateIban } from "@/lib/drivers/iban";
 import { reauthenticate, usesPasswordProvider } from "@/lib/auth/reauthenticate";
 
 // Coordonnées bancaires côté admin : IBAN masqué par défaut ; l'affichage complet et la modification
@@ -18,7 +18,7 @@ const ACTIONS: Record<string, string> = {
 
 const input = "w-full px-3 py-2 border border-gray-300 rounded-md text-sm";
 
-export default function DriverBankAdmin({ uid, storedIban, bic, accountHolder }: { uid: string; storedIban: string; bic: string; accountHolder: string }) {
+export default function DriverBankAdmin({ uid, storedIbanMasked, hasStoredIban, bic, accountHolder }: { uid: string; storedIbanMasked: string | null; hasStoredIban: boolean; bic: string; accountHolder: string }) {
   const [clear, setClear] = useState<{ iban: string; bic: string; accountHolder: string } | null>(null);
   const [history, setHistory] = useState<BankHistoryEntry[] | null>(null);
   const [editing, setEditing] = useState(false);
@@ -121,7 +121,7 @@ export default function DriverBankAdmin({ uid, storedIban, bic, accountHolder }:
       <div>
         <div className="text-[10px] uppercase tracking-wider text-gray-500 mb-0.5">IBAN</div>
         <div className="text-sm font-mono text-gray-900 break-words">
-          {clear ? clear.iban || "—" : (maskIban(storedIban) ?? "—")}
+          {clear ? clear.iban || "—" : (storedIbanMasked ?? "—")}
         </div>
       </div>
       <div>
@@ -131,7 +131,7 @@ export default function DriverBankAdmin({ uid, storedIban, bic, accountHolder }:
 
       {!editing && (
         <div className="flex flex-wrap gap-2">
-          {!clear && storedIban && (
+          {!clear && hasStoredIban && (
             <button type="button" onClick={reveal} disabled={busy} className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-white border border-gray-200 hover:border-amber-400 text-xs font-semibold rounded-md">
               {busy ? <Loader2 className="h-3 w-3 animate-spin" /> : <Eye className="h-3 w-3" />}
               Afficher l'IBAN complet (consultation journalisée)

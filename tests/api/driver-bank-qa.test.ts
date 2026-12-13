@@ -136,9 +136,9 @@ describe("QA : normalisation côté route", () => {
     expect((await driverDoc(d.uid)).bank).toMatchObject({ iban: FR, bic: BIC });
   });
 
-  it("espaces insécables / Unicode dans l'IBAN : 400 INVALID_IBAN, rien écrit ni journalisé ni compté (ASCII seulement, voir rapport)", async () => {
+  it("espaces insécables acceptés (copier-coller) ; tabulation et Unicode refusés : 400 INVALID_IBAN, rien écrit ni journalisé ni compté", async () => {
     const d = await mkDriver("nbsp");
-    for (const sep of ["\u00A0", "\u202F", "\t"]) {
+    for (const sep of ["\t", "\u200B", "\u3000"]) {
       const res = await post(d, body(`FR76${sep}3000${sep}6000${sep}0112${sep}3456${sep}7890${sep}189`));
       expect(res.status).toBe(400);
       expect((await res.json()).code).toBe("INVALID_IBAN");
@@ -146,6 +146,9 @@ describe("QA : normalisation côté route", () => {
     expect((await driverDoc(d.uid)).bank.iban).toBe("");
     expect((await driverDoc(d.uid)).bankChangeQuota).toBeUndefined();
     expect(await audits()).toHaveLength(0);
+    const ok = await mkDriver("nbspok");
+    expect((await post(ok, body(`FR76\u00A03000\u202F6000\u20090112 3456 7890 189`))).status).toBe(200);
+    expect((await driverDoc(ok.uid)).bank.iban).toBe(FR);
   });
 
   it("pays SEPA de longueur fausse : 400 INVALID_IBAN ; titulaire emoji ou RTL : 400 INVALID_HOLDER ; rien d'écrit", async () => {

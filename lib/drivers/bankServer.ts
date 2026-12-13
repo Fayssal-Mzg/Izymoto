@@ -129,7 +129,11 @@ export async function setDriverBank(
     if (prevIban === clean.iban && prevBic === clean.bic && prevHolder === clean.accountHolder) {
       return { changed: false as const, email: null, prevMasked, updatedAt: prevUpdatedAt, firstName: "" };
     }
-    if (prevIban !== "" && !opts.recent) {
+    // Première saisie sans reconnexion : réservée aux comptes « pending » sans IBAN. Un champ IBAN existant,
+    // de n'importe quel type, compte comme IBAN enregistré.
+    const rawIban = driver.bank?.iban;
+    const hasIban = rawIban !== undefined && rawIban !== null && rawIban !== "";
+    if (!opts.recent && (status !== "pending" || hasIban)) {
       throw new DriverApiError(401, "RECENT_LOGIN_REQUIRED", "Reconnexion requise");
     }
 
@@ -161,7 +165,7 @@ export async function setDriverBank(
         to: { ibanMasked: maskIban(clean.iban), country: clean.country },
         bicChanged: prevBic !== clean.bic,
         holderChanged: prevHolder !== clean.accountHolder,
-        firstEntry: prevIban === "",
+        firstEntry: !hasIban,
         ...(reason ? { reason } : {}),
         ...(shared ? { ibanSharedWithOtherDriver: true } : {}),
       },

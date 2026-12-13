@@ -26,11 +26,18 @@ function mod97(iban: string): number {
   return rest;
 }
 
+// Espaces insécables (copier-coller depuis un PDF) ramenés à l'espace ; tout caractère hors ASCII imprimable
+// est ensuite refusé AVANT la mise en majuscules (ß, ı, ſ, ﬁ se changeraient en lettres ASCII).
+const normalizeSpaces = (v: string) => v.replace(/[\u00A0\u202F\u2009]/g, " ");
+const isPrintableAscii = (v: string) => !/[^\x20-\x7E]/.test(v);
+
 export function validateIban(value: unknown): IbanResult {
   if (typeof value !== "string" || value.length === 0 || value.length > MAX_RAW_LENGTH) {
     return { ok: false, code: "INVALID_IBAN" };
   }
-  const iban = value.replace(/ /g, "").toUpperCase();
+  const spaced = normalizeSpaces(value);
+  if (!isPrintableAscii(spaced)) return { ok: false, code: "INVALID_IBAN" };
+  const iban = spaced.replace(/ /g, "").toUpperCase();
   if (!/^[A-Z]{2}[0-9]{2}[A-Z0-9]{11,30}$/.test(iban)) return { ok: false, code: "INVALID_IBAN" };
   const country = iban.slice(0, 2);
   const expected = SEPA_IBAN_LENGTH[country];
@@ -46,7 +53,9 @@ export function validateIban(value: unknown): IbanResult {
 export function normalizeBic(value: unknown): string | null {
   if (value === undefined || value === null) return "";
   if (typeof value !== "string" || value.length > MAX_RAW_LENGTH) return null;
-  const bic = value.replace(/ /g, "").toUpperCase();
+  const spaced = normalizeSpaces(value);
+  if (!isPrintableAscii(spaced)) return null;
+  const bic = spaced.replace(/ /g, "").toUpperCase();
   if (bic === "") return "";
   return /^[A-Z]{4}[A-Z]{2}[A-Z0-9]{2}([A-Z0-9]{3})?$/.test(bic) ? bic : null;
 }

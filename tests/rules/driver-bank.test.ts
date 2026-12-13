@@ -161,9 +161,9 @@ describe("QA : quota, suppression/recréation, set complet", () => {
     await assertSucceeds(ref.set({ ...current, firstName: "Admin édite" }));
   });
 
-  it("admin : bankChangeQuota (non bancaire) reste écrivable, mais pas via un update qui touche aussi bank", async () => {
+  it("admin : bankChangeQuota n'est plus écrivable depuis le client (comportement volontairement changé), ni avec bank", async () => {
     const ref = as.admin().firestore().collection("drivers").doc(UID.driver);
-    await assertSucceeds(ref.update({ bankChangeQuota: { windowStart: 1, count: 0 } }));
+    await assertFails(ref.update({ bankChangeQuota: { windowStart: 1, count: 0 } }));
     await assertFails(ref.update({ bankChangeQuota: { windowStart: 1, count: 0 }, "bank.bic": "COBADEFF" }));
   });
 
@@ -171,16 +171,19 @@ describe("QA : quota, suppression/recréation, set complet", () => {
   // `isAdmin() || ...`, donc l'admin peut contourner la route journalisée en supprimant la fiche puis en la
   // recréant avec un autre bank (ou en créant la fiche d'un uid sans fiche). `it.fails` : le test passe tant que
   // le trou existe ; il échouera (signal) le jour où la règle est corrigée -> retirer alors `.fails`.
-  it.fails("BUG : admin crée la fiche d'un uid sans fiche avec un bank rempli (contournement du journal)", async () => {
+  it("admin create avec bank rempli refusé (uid sans fiche) ; bank vide ou absent accepté", async () => {
     await assertFails(
       as.admin().firestore().collection("drivers").doc("ghostDriver").set({ uid: "ghostDriver", status: "active", bank: NEW_BANK })
     );
+    await assertSucceeds(as.admin().firestore().collection("drivers").doc("ghostDriver").set({ uid: "ghostDriver", status: "active" }));
   });
 
-  it.fails("BUG : admin supprime la fiche puis la recrée avec un autre IBAN (contournement du journal)", async () => {
+  it("admin delete puis create avec bank rempli ou bankChangeQuota refusé", async () => {
     const ref = as.admin().firestore().collection("drivers").doc(UID.driver);
     const current = (await ref.get()).data()!;
     await assertSucceeds(ref.delete());
     await assertFails(ref.set({ ...current, bank: NEW_BANK }));
+    await assertFails(ref.set({ ...current, bankChangeQuota: { windowStart: 0, count: 0 } }));
+    await assertSucceeds(ref.set({ ...current, bank: EMPTY_BANK }));
   });
 });
