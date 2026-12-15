@@ -387,14 +387,25 @@ export async function approveDriver(uid: string): Promise<void> {
   });
 }
 
+// D-031 : le refus remet users/{uid}.role à « client » (le candidat refusé peut utiliser l'appli Client).
+// Fiche et profil partent dans un même lot : en cas d'échec, rien n'est écrit. Un admin ou un autre
+// rôle que « driver » n'est jamais modifié.
 export async function rejectDriver(uid: string, reason: string): Promise<void> {
-  await updateDoc(doc(db, "drivers", uid), {
+  const userRef = doc(db, "users", uid);
+  const userSnap = await getDoc(userRef);
+  const u = userSnap.exists() ? userSnap.data() : null;
+  const batch = writeBatch(db);
+  batch.update(doc(db, "drivers", uid), {
     status: "rejected",
     rejectedAt: Timestamp.now(),
     rejectionReason: reason,
     availability: "offline",
     updatedAt: serverTimestamp(),
   });
+  if (u && u.role === "driver" && u.isAdmin !== true) {
+    batch.set(userRef, { role: "client", updatedAt: serverTimestamp() }, { merge: true });
+  }
+  await batch.commit();
 }
 
 export async function suspendDriver(uid: string, reason: string): Promise<void> {
@@ -406,10 +417,19 @@ export async function suspendDriver(uid: string, reason: string): Promise<void> 
   });
 }
 
+// Réactivation : un refusé repasse « driver » (son rôle avait été remis à « client » au refus).
 export async function reinstateDriver(uid: string): Promise<void> {
-  await updateDoc(doc(db, "drivers", uid), {
+  const userRef = doc(db, "users", uid);
+  const userSnap = await getDoc(userRef);
+  const u = userSnap.exists() ? userSnap.data() : null;
+  const batch = writeBatch(db);
+  batch.update(doc(db, "drivers", uid), {
     status: "active",
     rejectionReason: "",
     updatedAt: serverTimestamp(),
   });
+  if (u && u.role === "client" && u.isAdmin !== true) {
+    batch.set(userRef, { role: "driver", updatedAt: serverTimestamp() }, { merge: true });
+  }
+  await batch.commit();
 }
