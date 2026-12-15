@@ -134,30 +134,31 @@ export default function DriverSignupPage() {
     }
   }, [driver]);
 
-  // Cas où l'utilisateur est déjà connecté (compte client existant) mais n'a
-  // pas encore de fiche drivers/{uid} : on bascule son role à "driver" et on
-  // crée la fiche pending vide, puis on saute l'étape Compte.
-  useEffect(() => {
-    if (authLoading || driverLoading) return;
-    if (!user || driver) return;
-    let cancelled = false;
-    (async () => {
-      try {
-        await createDriverAccount(
-          user.uid,
-          user.email ?? "",
-          { updatedAt: serverTimestamp() },
-          true
-        );
-        if (!cancelled && stepIdx === 0) setStepIdx(1);
-      } catch (err) {
-        console.error("[wizard] bootstrap driver fiche:", err);
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [user, driver, authLoading, driverLoading]);
+  // Utilisateur déjà connecté (compte client) sans fiche drivers/{uid} : rien n'est écrit
+  // à l'ouverture de la page. La bascule en candidat chauffeur se fait au clic de confirmation.
+  const [joining, setJoining] = useState(false);
+  // Compte créé dans cette page : le lot de signUpAsDriver crée déjà la fiche, on n'affiche pas la confirmation.
+  const [accountCreated, setAccountCreated] = useState(false);
+
+  const becomeDriver = async () => {
+    if (!user) return;
+    setError(null);
+    try {
+      setJoining(true);
+      await createDriverAccount(
+        user.uid,
+        user.email ?? "",
+        { updatedAt: serverTimestamp() },
+        true
+      );
+      setStepIdx(1);
+    } catch (err) {
+      console.error("[wizard] création de la fiche chauffeur:", err);
+      setError("Impossible de créer votre dossier chauffeur. Réessayez.");
+    } finally {
+      setJoining(false);
+    }
+  };
 
   // Si statut déjà actif → vers dashboard
   useEffect(() => {
@@ -187,6 +188,7 @@ export default function DriverSignupPage() {
       setSubmitting(true);
       const newUser = await signUpAsDriver(form.email, form.password);
       // La fiche pending vide est créée par signUpAsDriver (même lot que users/{uid})
+      setAccountCreated(true);
       setStepIdx(1);
     } catch (err: any) {
       console.error("[signup driver]", err);
@@ -342,6 +344,42 @@ export default function DriverSignupPage() {
     return (
       <div className="min-h-screen flex items-center justify-center bg-slate-950">
         <Loader2 className="h-8 w-8 animate-spin text-amber-400" />
+      </div>
+    );
+  }
+
+  // Connecté sans fiche : confirmation explicite avant d'écrire quoi que ce soit.
+  if (user && !driver && !driverLoading && !submitting && !accountCreated) {
+    return (
+      <div className="min-h-screen bg-slate-950 text-slate-100 flex items-center justify-center p-4">
+        <div className="max-w-md w-full bg-slate-900 border border-slate-800 rounded-2xl p-8 text-center">
+          <h1 className="text-xl font-bold text-amber-400 mb-2">
+            Devenir chauffeur Izymoto
+          </h1>
+          <p className="text-sm text-slate-300 mb-6">
+            Vous êtes connecté avec {user.email}. Votre compte deviendra un
+            compte chauffeur et un dossier de candidature sera créé, à
+            compléter ensuite (identité, moto, documents).
+          </p>
+          {error && (
+            <div className="mb-4 flex items-start gap-2 p-3 bg-red-500/10 border border-red-500/30 rounded-md text-sm text-red-300 text-left">
+              <AlertCircle className="h-4 w-4 mt-0.5 flex-shrink-0" />
+              <span>{error}</span>
+            </div>
+          )}
+          <button
+            type="button"
+            onClick={becomeDriver}
+            disabled={joining}
+            className="inline-flex items-center justify-center gap-2 w-full px-5 py-3 bg-amber-400 text-black font-semibold rounded-md hover:bg-amber-300 transition-colors disabled:opacity-60"
+          >
+            {joining ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
+            Devenir chauffeur
+          </button>
+          <Link href="/" className="block mt-4 text-sm text-slate-400 hover:text-slate-200">
+            Annuler
+          </Link>
+        </div>
       </div>
     );
   }
