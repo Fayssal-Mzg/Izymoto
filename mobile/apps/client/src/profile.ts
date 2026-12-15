@@ -70,10 +70,13 @@ export type ClientGate =
 
 const str = (value: unknown): string => (typeof value === "string" ? value.trim() : "");
 
-// `data` : contenu de `users/{uid}` (undefined si le document n'existe pas).
-export function resolveClientGate(data: Record<string, unknown> | null | undefined): ClientGate {
+// `data` : contenu de `users/{uid}` (undefined si le document n'existe pas). `driverExists` : une fiche
+// `drivers/{uid}` existe (D-003 : une fiche chauffeur, quel que soit son statut, exclut l'appli Client).
+export function resolveClientGate(data: Record<string, unknown> | null | undefined, driverExists = false): ClientGate {
+  if (driverExists) return { kind: "not-client", reason: "driver" };
   if (!data) return { kind: "needs-profile", exists: false, displayName: "", phoneNumber: "" };
-  if (data.isAdmin === true) return { kind: "not-client", reason: "admin" };
+  // Prudence : seules les valeurs `false`, `null` et absente laissent passer ; toute autre valeur (true, "true", 1…) exclut.
+  if (data.isAdmin !== undefined && data.isAdmin !== null && data.isAdmin !== false) return { kind: "not-client", reason: "admin" };
   const role = data.role;
   if (role === "driver") return { kind: "not-client", reason: "driver" };
   // Rôle absent = client (comme `get('role', 'client')` dans les règles) ; toute autre valeur est refusée.

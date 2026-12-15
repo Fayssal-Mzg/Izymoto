@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { View } from "react-native";
 import { getFirebaseAuth } from "@izymoto/shared";
-import { saveClientProfile } from "../src/clientProfile";
+import { NotClientError, saveClientProfile } from "../src/clientProfile";
 import { FRENCH_PHONE_ERROR, normalizeFrenchPhone } from "../src/phone";
 import { joinName, splitName } from "../src/profile";
 import { useSession } from "../src/session";
@@ -42,6 +42,11 @@ export default function CompleterProfil() {
       await refresh();
     } catch (e) {
       console.warn("Enregistrement du profil impossible", e);
+      // Compte chauffeur ou admin découvert à l'écriture : la session relit le profil et ferme l'accès.
+      if (e instanceof NotClientError) {
+        await refresh();
+        return;
+      }
       setError("Votre profil n'a pas pu être enregistré. Vérifiez votre connexion et réessayez.");
     } finally {
       setBusy(false);
@@ -68,7 +73,7 @@ export default function CompleterProfil() {
       <View style={{ gap: 12 }}>
         <Button label="Continuer" onPress={() => void submit()} loading={busy} />
       </View>
-      <AccountActions allowDelete={false} />
+      <AccountActions />
     </Screen>
   );
 }

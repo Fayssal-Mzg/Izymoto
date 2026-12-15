@@ -105,8 +105,8 @@ describe("garde-fou D-003 hostile", () => {
   it("isAdmin true => admin, même avec role client", () => {
     expect(resolveClientGate({ isAdmin: true, role: "client", displayName: "A B", phoneNumber: "+33612345678" })).toEqual({ kind: "not-client", reason: "admin" });
   });
-  it.fails("BUG (durcissement, faible) isAdmin chaîne/nombre : le garde-fou laisse passer (les règles, elles, exigent == true)", () => {
-    for (const v of ["true", "TRUE", 1, "1", "yes"]) {
+  it("isAdmin chaîne/nombre/tout sauf false/null/absent : refusé (durcissement)", () => {
+    for (const v of ["true", "TRUE", 1, "1", "yes", 0, "", "false", {}, []]) {
       nc(resolveClientGate({ isAdmin: v, role: "client", displayName: "Ada L", phoneNumber: "+33612345678" }));
     }
   });
@@ -115,7 +115,7 @@ describe("garde-fou D-003 hostile", () => {
     expect(resolveClientGate({ role: null, displayName: "Ada L", phoneNumber: "+33612345678" }).kind).toBe("active");
   });
   it("isAdmin false / null / undefined : client", () => {
-    for (const v of [false, null, undefined, 0]) {
+    for (const v of [false, null, undefined]) {
       expect(resolveClientGate({ isAdmin: v, role: "client", displayName: "Ada L", phoneNumber: "+33612345678" }).kind).toBe("active");
     }
   });

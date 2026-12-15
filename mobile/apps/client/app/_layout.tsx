@@ -7,7 +7,6 @@ import * as Updates from "expo-updates";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import {
   apiBaseUrlRaw,
-  configureForegroundNotifications,
   firebaseConfig,
   getPushPermission,
   handlePushVerifyNotification,
@@ -20,11 +19,12 @@ import {
 } from "@izymoto/shared";
 import { variantConfigProblems } from "../config-guard";
 import { SessionProvider, useSession } from "../src/session";
+import { configureClientNotifications } from "../src/notifications";
 import { takePendingPath } from "../src/pending";
 import { PUSH_INTRO_KEY, PUSH_RESYNC_MIN_GAP_MS } from "../src/constants";
 import { Body, Screen, Title, colors } from "../src/ui";
 
-configureForegroundNotifications();
+configureClientNotifications();
 
 // Notifications : enregistrement silencieux (`app: "client"`) si la permission est déjà accordée (au lancement,
 // au retour au premier plan et au changement de jeton), écran d'explication sinon (jamais la fenêtre système en

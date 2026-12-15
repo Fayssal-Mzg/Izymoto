@@ -86,8 +86,13 @@ describe("compte chauffeur ou admin refusé (D-003)", () => {
     expect(resolveClientGate({ role: "superuser" })).toEqual({ kind: "not-client", reason: "other" });
     expect(resolveClientGate({ role: 7 })).toEqual({ kind: "not-client", reason: "other" });
   });
-  it("isAdmin « truthy » mais non booléen : pas admin (les règles testent == true)", () => {
-    expect(resolveClientGate({ role: "client", isAdmin: "true", displayName: "X", phoneNumber: "+33612345678" }).kind).toBe("active");
+  it("isAdmin non booléen (ex. « true ») : exclu par prudence", () => {
+    expect(resolveClientGate({ role: "client", isAdmin: "true", displayName: "X", phoneNumber: "+33612345678" })).toEqual({ kind: "not-client", reason: "admin" });
+  });
+  it("fiche drivers/{uid} présente : exclu, même avec un profil client complet ou absent", () => {
+    expect(resolveClientGate({ role: "client", displayName: "X", phoneNumber: "+33612345678" }, true)).toEqual({ kind: "not-client", reason: "driver" });
+    expect(resolveClientGate(undefined, true)).toEqual({ kind: "not-client", reason: "driver" });
+    expect(resolveClientGate({ role: "client", displayName: "X", phoneNumber: "+33612345678" }, false).kind).toBe("active");
   });
 });
 

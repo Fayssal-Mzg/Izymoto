@@ -1,14 +1,15 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { AppState } from "react-native";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { onAuthStateChanged, type User } from "firebase/auth";
 import {
   clearPushVerification,
   getFirebaseAuth,
-  setNotificationsVisible,
   signOutEverywhere,
   unregisterFromPush,
 } from "@izymoto/shared";
 import { loadClientGate } from "./clientProfile";
+import { setNotificationAccount } from "./notifications";
 import { PUSH_INTRO_KEY, WELCOME_SEEN_KEY } from "./constants";
 import type { ClientGate } from "./profile";
 
@@ -49,7 +50,6 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     // Changement d'utilisateur (ou déconnexion) : plus aucune vérification d'appareil n'est attendue.
     if ((user?.uid ?? null) !== lastUid.current) clearPushVerification();
     lastUid.current = user?.uid ?? null;
-    setNotificationsVisible(user !== null);
     if (!user) {
       const seen = await AsyncStorage.getItem(WELCOME_SEEN_KEY).catch(() => null);
       if (current === generation.current) setSession({ status: "signedOut", welcomeSeen: seen === "1" });
@@ -68,6 +68,33 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   }, []);
 
   useEffect(() => onAuthStateChanged(getFirebaseAuth(), (user) => void resolve(user)), [resolve]);
+
+  // Notifications affichées seulement pour un compte client actif (session prête, profil complet).
+  const activeUid = session.status === "ready" && session.gate.kind === "active" ? session.user.uid : null;
+  useEffect(() => {
+    setNotificationAccount(activeUid);
+    return () => setNotificationAccount(null);
+  }, [activeUid]);
+
+  // Retour au premier plan : la décision client / pas client est relue (un compte devenu chauffeur ou admin
+  // perd l'accès). Relecture silencieuse (sans écran de chargement) ; une erreur de lecture ne change rien.
+  const readyUid = session.status === "ready" ? session.user.uid : null;
+  useEffect(() => {
+    if (!readyUid) return;
+    const subscription = AppState.addEventListener("change", (state) => {
+      if (state !== "active") return;
+      void loadClientGate(readyUid)
+        .then((gate) =>
+          setSession((current) =>
+            current.status === "ready" && current.user.uid === readyUid && JSON.stringify(current.gate) !== JSON.stringify(gate)
+              ? { ...current, gate }
+              : current
+          )
+        )
+        .catch((error) => console.warn("Relecture du profil impossible", error));
+    });
+    return () => subscription.remove();
+  }, [readyUid]);
 
   const refresh = useCallback(async () => {
     await resolve(getFirebaseAuth().currentUser);
