@@ -5,10 +5,11 @@ Code des applis Expo / React Native (D-015, D-018). Dossier **autonome** : son p
 ```
 mobile/
   apps/chauffeur/     appli Chauffeur (com.izymoto.chauffeur, schéma izymoto-chauffeur://)
+  apps/client/        appli Client, socle M4b1 (com.izymoto.client, schéma izymoto-client://)
   packages/shared/    Firebase, connexion, client API, notifications, liens profonds
   vitest.config.ts    tests des fonctions pures de packages/shared (D-009)
 ```
-`apps/client` arrivera au lot M4 sur le même socle.
+`apps/client` est le socle de l'appli Client (lot M4b1, D-029) ; la commande dans l'appli arrive avec M4c.
 
 ## Commandes (depuis `mobile/`)
 
@@ -210,8 +211,33 @@ Prérequis pour que la révocation fonctionne (sinon elle renvoie `failed`) :
 
 À vérifier sur iPhone réel (non vérifiable sans appareil) : la requête REST renvoie 200 pour un code issu de la connexion native, et l'appli disparaît de « Identifiant Apple → Se connecter avec Apple » (le champ `redirectUri` que la documentation Google exige pour `CODE` n'est pas envoyé ; si Google répond 400 à cause de lui, la révocation restera `failed` et il faudra revoir le corps).
 
+## Appli Client (M4b1, D-029)
+
+Paquet `@izymoto/client` (`mobile/apps/client`), même organisation que le Chauffeur : `APP_VARIANT`, garde-fou (`config-guard.js`), Expo Router, SDK JavaScript `firebase`. Aucune modification de `packages/shared` ni de l'appli Chauffeur.
+
+| | `staging` (profils `preview`, `development`) | `prod` (profil `production`) |
+| --- | --- | --- |
+| Android `package` / iOS `bundleIdentifier` | `com.izymoto.client.staging` | `com.izymoto.client` |
+| Nom affiché | `Izymoto (staging)` | `Izymoto` |
+| Schéma | `izymoto-client-staging` | `izymoto-client` |
+
+- **À créer côté Expo (organisation IZYMOTO)** : projet `izymoto-client` (slug `izymoto-client`, owner `izymoto`) ; son identifiant est `EAS_PROJECT_ID` (variable d'environnement, jamais dans le dépôt). Variables EAS `development`, `preview` et `production` du projet : mêmes noms que le tableau « Variables attendues » ; staging = projet Firebase de staging et serveur de staging, jamais la production. Aucun `eas init` n'est lancé par le code.
+- **Identifiants staging à déclarer** (rien n'est fait par le code), dans le projet Firebase **staging** : application Android `com.izymoto.client.staging` (SHA-1 / SHA-256 de la clé de signature staging, `google-services.json` en variable EAS de type fichier `GOOGLE_SERVICES_JSON`) ; client OAuth Google Android et client OAuth **iOS** de bundle `com.izymoto.client.staging` (`EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID`) ; identifiant Apple Developer `com.izymoto.client.staging` (Sign in with Apple, Push Notifications).
+- **Liens** : schémas de l'appli seulement (`apps/client/src/deepLinks.ts`, liste blanche : accueil, `compte`, `aide`). Aucun lien universel ni `intentFilters` izymoto.com, en staging comme en production, dans ce lot : ils arriveront avec la confirmation 3-D Secure (M4c) et demandent des fichiers côté site.
+- **Permissions Android** : ni position, ni appareil photo, ni micro, ni fichiers (bloqués dans `app.config.ts`). La position viendra avec la commande (M4c).
+- **Profil** : `users/{uid}` créé par le SDK Firestore avec exactement les clés autorisées par `firestore.rules` (`role: "client"`, `isAdmin: false`) ; téléphone saisi au format français (+33), **non vérifié** : la vérification par SMS est le lot M4b2. Un compte `role: "driver"` ou `isAdmin: true` n'utilise pas l'appli (écran d'information + déconnexion, aucune écriture).
+
+```bash
+cd mobile/apps/client
+npx expo config --type public --json     # avec APP_VARIANT et variables de staging factices (voir « Variante staging »)
+npx expo export --platform android       # vérifie que le bundle compile (sans EAS)
+cd ../.. && npx vitest run apps/client   # tests de l'appli Client
+```
+
+Compilation de test (lancée par Fayssal, pas par le code) : `cd mobile/apps/client && eas build --profile preview --platform android` (APK staging).
+
 ## Règles de l'appli
 
-- Le serveur est la source de vérité : aucune logique de prix, de paiement, de statut ni de rôle dans l'appli ; l'appli ne crée ni ne modifie aucun profil (`users`, `drivers`).
+- Le serveur est la source de vérité : aucune logique de prix, de paiement, de statut ni de rôle dans l'appli ; l'appli Chauffeur ne crée ni ne modifie aucun profil (`users`, `drivers`) ; l'appli Client ne crée que son propre `users/{uid}` (role client), dans la liste blanche des règles Firestore.
 - Toute écriture passe par une route de izymoto.com avec `Authorization: Bearer <jeton Firebase>` ; aucun identifiant de compte dans les corps de requête.
 - Liens profonds : liste blanche (`packages/shared/src/deepLinks.ts`), `bookingId` validé, chemin inconnu → accueil, jamais d'action déclenchée.
