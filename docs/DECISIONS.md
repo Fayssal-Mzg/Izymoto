@@ -258,6 +258,21 @@ La modification du profil (identité, moto) dans l'appli et l'affichage de l'ét
 - Ajouts serveur identifiés : devis instantané avec itinéraire, carte enregistrée par défaut, fiche chauffeur publique sur la course, photo de profil chauffeur, annulation client, lien de partage, notes, reçus et factures PDF, lieux enregistrés (règles). Lots révisés : M4a1, M4a2, M3g, M4b à M4g, M5.
 - Le code de M4 démarre après la mise en production de l'appli Chauffeur ; pas de modification du serveur, des règles ni du tunnel de paiement d'ici là (D-025).
 
+## D-028 — Appli Client : réponses de Fayssal sur prix, annulation, notes, paiement (2026-12-15)
+**Date** : 2026-12-15 · **Statut** : validée (réponses de Fayssal ; détail et conséquences : plan M4, section 7)
+
+- Promesse commerciale : « **moto premium grand tourisme** », sans citer de modèle ; vrai modèle et plaque affichés après acceptation.
+- **Supplément priorité de 20 €** gardé pour un départ immédiat, **paramétrable** côté serveur (montant, désactivation) ; même prix sur le site et dans l'appli.
+- Hors forfait : **prix ferme** affiché et **commande directe** ; devis réservé aux cas spéciaux (longue distance, mise à disposition, entreprises).
+- **Annulation client** : immédiate gratuite 5 min après l'acceptation puis 10 € ; programmée gratuite jusqu'à 1 h avant puis 50 % du prix ; client absent : frais après 10 min d'attente sur place ; montants et délais **paramétrables**. Part du chauffeur : **proposée** à 80 % (à valider).
+- Appel : **numéro masqué** prévu (Twilio), vrai numéro en v1.
+- **Encaissement automatique** en fin de course avec reçu immédiat ; l'admin garde corriger / rembourser.
+- Factures : en attente du comptable ; M4f en dépend.
+- Partage du trajet : moto, plaque, heure d'arrivée, prénom du chauffeur, sans le nom du client, expiration en fin de course.
+- Notes : moyenne sur les dernières courses visible du chauffeur sans l'auteur ; tout visible de l'admin ; avis Google proposé après 5 étoiles (`https://g.page/r/Cdn8LqQQF9TKEBM/review`) ; note des clients plus tard.
+- **Vérification du téléphone par SMS** obligatoire à l'inscription (service à choisir).
+- Rien n'est codé avant la mise en production de l'appli Chauffeur (D-025).
+
 ---
 
 ## Qui voit quoi (référence d'isolation)

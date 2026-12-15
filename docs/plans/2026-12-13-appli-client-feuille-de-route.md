@@ -1,6 +1,6 @@
 # Appli Client — cadrage et feuille de route (lot M4-0)
 
-Date : 2026-12-13, révisé le 2026-12-15 (vision ergonomique, D-027) · Statut : **validé par Fayssal (porte 1, 2026-12-13, voir D-025)** — démarrage après la mise en production de l'appli Chauffeur · Cadre : D-005, D-015, D-017, D-018 ; plan `2026-10-13-applis-mobiles.md` (lot M4).
+Date : 2026-12-13, révisé le 2026-12-15 (vision ergonomique D-027, réponses D-028) · Statut : **validé par Fayssal (porte 1, 2026-12-13, voir D-025)** — démarrage après la mise en production de l'appli Chauffeur · Cadre : D-005, D-015, D-017, D-018 ; plan `2026-10-13-applis-mobiles.md` (lot M4).
 Rédigé sur `lot/M4-cadrage-client`, reporté sur `lot/M3-recette`. Aucun code, aucune règle, aucun déploiement.
 
 ## 1. Fonctions client du site (état au 2026-12-13)
@@ -99,6 +99,50 @@ La vision ajoute du serveur : la fiche chauffeur publique, l'annulation, le part
 
 Ordre : M4a1 et M4a2 (serveur, utiles aussi au site) → M3g → M4b → M4c → M4d → M4e → M4f → M4g → M5. Tout démarre après la mise en production de l'appli Chauffeur (D-025).
 
-## 7. Questions ouvertes
+## 7. Décisions du 2026-12-15 (D-028) et conséquences
 
-Réponses de la porte 1 du 2026-12-13 : D-025. Questions ouvertes après la vision du 2026-12-15 : voir le rapport et D-027.
+**Paramètres serveur.** Le supplément priorité, les frais et délais d'annulation et le seuil « longue distance » vivent dans **un document de configuration lu par le serveur** (par ex. `settings/pricing`, écrit par l'admin seulement). Le prix affiché par l'appli et par le site vient du **devis serveur** : changer un montant ne demande ni nouvelle version de l'appli ni nouveau déploiement, et le site et l'appli restent au même prix. `lib/pricing` (paquet partagé, test de parité) garde la formule ; ses constantes réglables passent dans cette configuration.
+
+| Sujet | Décision | Conséquence technique (lot) |
+| --- | --- | --- |
+| Gold Wing | Promettre une « **moto premium grand tourisme** », sans modèle ; après acceptation, afficher le **vrai modèle et la plaque** déclarés par le chauffeur | Textes du site et de l'appli ; fiche chauffeur publique (M4a2) |
+| Supplément priorité | **20 €** pour un départ immédiat, gardé pour l'instant ; **paramétrable** (montant, désactivation) ; même prix site et appli | Configuration serveur (M4a2) ; le site lit la même source |
+| Hors forfait | **Prix ferme** calculé et affiché, **commande directe**. Devis seulement pour les cas spéciaux : longue distance (seuil paramétrable), mise à disposition, entreprises | Le calcul hors forfait existe déjà (`DEVIS_QUOTE_OPTIONS`) mais le paiement est limité aux forfaits (`payableOnlyForfait: true`) → **ouvrir le paiement aux prix calculés** = tunnel de paiement (M4a1) |
+| Annulation client | Immédiate : **gratuite 5 min après l'acceptation**, puis **10 €**. Programmée : **gratuite jusqu'à 1 h avant**, puis **50 % du prix**. Client absent : frais après **10 min d'attente** du chauffeur sur place. Tout **paramétrable** | Route d'annulation client, encaissement partiel de l'empreinte, signalement « client absent » par le chauffeur après 10 min (bouton dans l'appli Chauffeur, M3g) (M4a1 + M4a2) |
+| Part chauffeur des frais | **Proposée** : 80 % pour le chauffeur, 20 % pour Izymoto, comme une course (même `commissionRate`) ; frais « client absent » = 50 % du prix (au moins 10 €) | À valider par Fayssal ; écrit dans `driverRides` comme une course (« Mes gains ») |
+| Appel | **Numéro masqué** prévu (Twilio) ; **vrai numéro en v1** en attendant | Lot dédié « appel masqué » après la v1 ; coût ci-dessous |
+| Encaissement | **Automatique en fin de course**, reçu envoyé tout de suite ; l'admin garde corriger / rembourser | Encaissement à « terminée par le chauffeur » (M4a1) ; route de remboursement admin ; tunnel de paiement, après la mise en production Chauffeur |
+| Factures | Question au comptable (liste ci-dessous) ; **M4f attend sa réponse** | — |
+| Partage du trajet | Moto, **plaque**, heure d'arrivée, prénom du chauffeur ; sans le nom du client ; expire en fin de course | Lien à jeton + page web publique (M4a2) |
+| Notes | Le chauffeur voit sa **moyenne sur ses dernières courses**, sans savoir qui a noté ; l'admin voit tout ; après **5 étoiles**, proposer l'avis Google `https://g.page/r/Cdn8LqQQF9TKEBM/review`. Note des clients par les chauffeurs : plus tard | Collection `ratings` (route serveur), moyenne calculée par le serveur sur les N dernières notes (N paramétrable, proposé 50) ; affichage dans l'appli Chauffeur (M3g) |
+| Téléphone | **Vérification par SMS obligatoire** à l'inscription | Service à choisir (ci-dessous) ; numéro marqué « vérifié » par le serveur seulement |
+
+**Coûts estimés** (tarifs publics, décembre 2026, à vérifier au moment de l'ouverture) :
+- **SMS de vérification** : Firebase Authentication (Identity Platform) ≈ **0,06 à 0,08 $ par SMS** vers la France, 10 SMS gratuits par jour ; Twilio Verify ≈ 0,05 $ par vérification réussie **plus** le SMS (≈ 0,08 $). Exemple : 500 inscriptions par mois → ≈ **25 à 45 $ / mois** avec Firebase, ≈ 65 $ avec Twilio.
+- **Appel masqué (Twilio)** : numéro français ≈ **1,35 $ / mois** (2 à 5 numéros suffisent au départ) ; chaque appel ≈ **0,05 $ / min** (réception 0,01 $ + renvoi vers un mobile ≈ 0,04 $). Exemple : 1 000 courses par mois, un appel de 2 min sur deux → ≈ **50 $ / mois** + numéros. Les numéros français exigent un dossier réglementaire (adresse de la société).
+
+**Service SMS proposé** : **Firebase Authentication (vérification du téléphone)**, le moins cher et déjà dans notre projet (numéro rattaché au compte, région limitée à la France contre la fraude aux SMS). Contrainte : le SDK JavaScript utilisé par les applis ne sait pas envoyer le SMS sur mobile ; il faut un module natif (`@react-native-firebase/auth`, nouvelle dépendance à autoriser). Alternative sans nouvelle dépendance mobile : **Twilio Verify** appelé par une route serveur, qui marque le numéro vérifié ; un seul fournisseur avec l'appel masqué, mais environ deux fois plus cher.
+
+**Questions pour le comptable** (M4f) :
+1. Qui émet la facture au client : Izymoto (vendeur de la course, chauffeurs sous-traitants) ou chaque chauffeur (Izymoto intermédiaire) ?
+2. Si c'est le chauffeur : faut-il un **mandat de facturation** (Izymoto facture au nom et pour le compte du chauffeur) ? Quelles mentions (« facture émise par Izymoto au nom et pour le compte de… ») et quelle acceptation du chauffeur ?
+3. Chauffeurs en franchise de TVA (auto-entrepreneurs) : quelle TVA sur la course, et sur la commission d'Izymoto ?
+4. **TVA de 10 %** (transport de voyageurs) : s'applique-t-elle à toute la course, aux suppléments (priorité, attente) et aux **frais d'annulation** (indemnité hors TVA ou non) ?
+5. **Numérotation** : une série continue unique, une série par chauffeur, ou une série par canal (site, appli) ? Format conseillé ?
+6. **Mentions obligatoires** pour un client particulier et pour un client professionnel (SIREN, adresse, n° TVA intracommunautaire du client) ; reçu simple suffisant pour les particuliers ?
+7. Le **portefeuille et les forfaits prépayés** : facture à la recharge ou à chaque course ? Traitement du bonus de recharge ?
+8. **Comptes entreprise** : facture par course ou facture mensuelle récapitulative ?
+9. **Remboursement partiel ou total** : avoir obligatoire ? Numérotation des avoirs ?
+10. Prix affichés **TTC** dans l'appli et sur le site : correct pour une clientèle mixte particuliers et entreprises ?
+11. Facture électronique (réforme 2026-2027) : format et plateforme imposés pour les clients professionnels ?
+12. Durée et forme de conservation des factures (PDF suffisant ?).
+
+**Lots modifiés** :
+- **M4a1** (paiement) gagne : prix calculés payables hors forfait, encaissement automatique en fin de course, remboursement admin, encaissement partiel pour les frais d'annulation.
+- **M4a2** (course) gagne : configuration serveur paramétrable (lue aussi par le site), annulation avec frais, plaque dans le partage, moyenne des notes.
+- **M3g** (appli Chauffeur) gagne : bouton « client absent » après 10 min sur place, moyenne des notes.
+- **M4b** gagne : vérification du téléphone par SMS.
+- Nouveau lot **après la v1** : appel masqué (Twilio).
+- **M4f** attend la réponse du comptable.
+
+Réponses précédentes : D-025 (porte 1 du 2026-12-13), D-027 (vision).
