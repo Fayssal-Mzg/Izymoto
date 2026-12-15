@@ -251,6 +251,13 @@ Fin de l'écart : lot dédié qui déplace l'IBAN complet dans une collection li
 
 La modification du profil (identité, moto) dans l'appli et l'affichage de l'état « refusé » ou « suspendu » **avec son motif** ne font pas partie de la v1 de l'appli Chauffeur : lot dédié, plus tard. En attendant, l'appli affiche un message générique et renvoie vers le site et l'aide.
 
+## D-027 — Appli Client : ergonomie des applis VTC (vision du 2026-12-15)
+**Date** : 2026-12-15 · **Statut** : validée pour la vision (décision de Fayssal) ; ajouts serveur en attente de porte 1 (plan `docs/plans/2026-12-13-appli-client-feuille-de-route.md`, sections 4 à 6)
+
+- L'appli Client reprend les fonctions du site avec l'ergonomie d'Uber, Bolt ou G7 : accueil = carte plein écran et barre « Où allez-vous ? » ; lieux enregistrés, dernières adresses, raccourcis CDG / Orly / gares ; prix ferme, durée et un seul bouton « Commander », « maintenant / plus tard » sur le même écran ; paiement en un geste (Apple Pay, Google Pay, carte enregistrée par défaut) ; suivi de la moto, heure d'arrivée, carte chauffeur (photo, prénom, modèle, plaque), Appeler, Annuler, partage du trajet ; notifications à chaque étape ; note de 1 à 5 étoiles et reçu par e-mail ; Mes courses avec reçus et factures téléchargeables ; mise en avant de la Gold Wing, de l'équipement fourni et de la rapidité ; inscription courte (Apple, Google ou e-mail, puis téléphone).
+- Ajouts serveur identifiés : devis instantané avec itinéraire, carte enregistrée par défaut, fiche chauffeur publique sur la course, photo de profil chauffeur, annulation client, lien de partage, notes, reçus et factures PDF, lieux enregistrés (règles). Lots révisés : M4a1, M4a2, M3g, M4b à M4g, M5.
+- Le code de M4 démarre après la mise en production de l'appli Chauffeur ; pas de modification du serveur, des règles ni du tunnel de paiement d'ici là (D-025).
+
 ---
 
 ## Qui voit quoi (référence d'isolation)
