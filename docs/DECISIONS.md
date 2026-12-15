@@ -294,6 +294,15 @@ La modification du profil (identité, moto) dans l'appli et l'affichage de l'ét
 - **Vérification de l'e-mail** non bloquante : lien envoyé à la création du compte, commande possible tout de suite ; e-mail vérifié obligatoire seulement pour recevoir les **factures entreprise**.
 - **Notification d'annulation (M3f)** : à **fiabiliser avant la mise en production** de l'appli Chauffeur (solution proposée à Fayssal).
 
+## D-031 — Notification d'annulation fiabilisée, Vercel Pro, refus de candidature (2026-12-15)
+**Date** : 2026-12-15 · **Statut** : validée (décisions de Fayssal)
+
+- **`@vercel/functions`** autorisé (relances après la réponse avec `waitUntil`).
+- **Vercel Pro** : Fayssal passe le projet en Pro (usage commercial) avant le push du lot de fiabilisation ; tâche de rattrapage des notifications toutes les 5 minutes.
+- **Fiabilisation de la notification d'annulation (M3f)** avant la mise en production de l'appli Chauffeur : notification enregistrée dans `pushEvents` dans la même transaction que l'annulation, premier envoi immédiat (4 s max), relances après la réponse (2, 5, 15 s), rattrapage toutes les 5 min (5 tentatives max ou jusqu'à l'heure de départ).
+- **Candidat refusé** : la règle `role` reste telle quelle (D-030) ; le refus d'une candidature par l'admin remet automatiquement `users/{uid}.role` à `client` (côté serveur), pour que le compte puisse utiliser l'appli Client et le site comme client.
+- **Inscription chauffeur du site** : devenir candidat exige un clic explicite (« Devenir chauffeur ») ; ouvrir la page n'écrit plus rien.
+
 ---
 
 ## Qui voit quoi (référence d'isolation)
