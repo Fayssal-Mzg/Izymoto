@@ -6,6 +6,8 @@ import { useRouter } from "next/navigation";
 import { useAuth } from "@/contexts/AuthContext";
 import { useDriver } from "@/lib/hooks/useDriver";
 import { serverTimestamp } from "firebase/firestore";
+import { sendPasswordResetEmail } from "firebase/auth";
+import { auth } from "@/lib/firebaseConfig";
 import {
   createDriverAccount,
   updateDriverProfile,
@@ -90,16 +92,21 @@ const EMPTY_FORM: FormState = {
   accountHolder: "",
 };
 
+// Erreur dont le message est destiné à l'utilisateur (les autres erreurs restent génériques).
+class UserFacingError extends Error {}
+
 export default function DriverSignupPage() {
   const router = useRouter();
   const { user, signUpAsDriver, loading: authLoading } = useAuth();
-  const { driver, loading: driverLoading } = useDriver();
+  const { driver, loading: driverLoading, error: driverError } = useDriver();
 
   const [stepIdx, setStepIdx] = useState(0);
   const [form, setForm] = useState<FormState>(EMPTY_FORM);
   const [docs, setDocs] = useState<Partial<Record<DocKind, DriverDocument>>>({});
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [emailExists, setEmailExists] = useState(false);
+  const [resetNotice, setResetNotice] = useState<string | null>(null);
   // IBAN déjà enregistré (reprise du wizard) : seule la forme masquée est affichée, le champ reste vide.
   const [savedIbanMasked, setSavedIbanMasked] = useState<string | null>(null);
 
@@ -172,6 +179,8 @@ export default function DriverSignupPage() {
 
   const handleAccountStep = async () => {
     setError(null);
+    setEmailExists(false);
+    setResetNotice(null);
     if (!form.email || !form.password) {
       setError("Email et mot de passe requis.");
       return;
@@ -193,6 +202,7 @@ export default function DriverSignupPage() {
     } catch (err: any) {
       console.error("[signup driver]", err);
       if (err.code === "auth/email-already-in-use") {
+        setEmailExists(true);
         setError(
           "Cet email a déjà un compte. Connectez-vous d'abord avec ce compte."
         );
@@ -204,6 +214,15 @@ export default function DriverSignupPage() {
     } finally {
       setSubmitting(false);
     }
+  };
+
+  const handleForgotPassword = async () => {
+    try {
+      if (form.email) await sendPasswordResetEmail(auth, form.email.trim());
+    } catch (err) {
+      console.error("[reset password]", err);
+    }
+    setResetNotice("Si un compte existe, un e-mail vous a été envoyé.");
   };
 
   const persistStep = async () => {
@@ -238,7 +257,7 @@ export default function DriverSignupPage() {
       if (form.iban.trim() === "" && savedIbanMasked) {
         const same = (a: string, b: string) => a.replace(/\s/g, "").toUpperCase() === b.replace(/\s/g, "").toUpperCase();
         if (driver && (!same(form.bic, driver.bank.bic) || form.accountHolder.trim() !== driver.bank.accountHolder.trim())) {
-          throw new Error("Pour modifier le BIC ou le titulaire, saisissez de nouveau l'IBAN.");
+          throw new UserFacingError("Pour modifier le BIC ou le titulaire, saisissez de nouveau l'IBAN.");
         }
         return;
       }
@@ -248,7 +267,7 @@ export default function DriverSignupPage() {
         update({ iban: "" });
       } catch (err) {
         if (err instanceof DriverApiClientError && err.code === "RECENT_LOGIN_REQUIRED") {
-          throw new Error(
+          throw new UserFacingError(
             "Pour modifier un IBAN déjà enregistré, reconnectez-vous puis utilisez « Mon profil » > Coordonnées bancaires."
           );
         }
@@ -329,7 +348,11 @@ export default function DriverSignupPage() {
       await persistStep();
       setStepIdx((i) => Math.min(i + 1, STEPS.length - 1));
     } catch (err: any) {
-      setError(err.message || "Erreur lors de l'enregistrement.");
+      setError(
+        err instanceof UserFacingError || err instanceof DriverApiClientError
+          ? err.message
+          : "Erreur lors de l'enregistrement. Réessayez."
+      );
     } finally {
       setSubmitting(false);
     }
@@ -340,10 +363,38 @@ export default function DriverSignupPage() {
     setStepIdx((i) => Math.max(i - 1, 0));
   };
 
-  if (authLoading) {
+  if (authLoading || (user && driverLoading)) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-slate-950">
         <Loader2 className="h-8 w-8 animate-spin text-amber-400" />
+      </div>
+    );
+  }
+
+  if (user && driverError) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-slate-950 p-4">
+        <div className="max-w-md w-full flex items-start gap-2 p-4 bg-red-500/10 border border-red-500/30 rounded-md text-sm text-red-300">
+          <AlertCircle className="h-4 w-4 mt-0.5 flex-shrink-0" />
+          <span>Impossible de charger votre dossier. Réessayez.</span>
+        </div>
+      </div>
+    );
+  }
+
+  // Candidature refusée : aucune écriture ici, seul l'admin peut réactiver.
+  if (user && driver?.status === "rejected") {
+    return (
+      <div className="min-h-screen bg-slate-950 text-slate-100 flex items-center justify-center p-4">
+        <div className="max-w-md w-full bg-slate-900 border border-slate-800 rounded-2xl p-8 text-center">
+          <h1 className="text-xl font-bold text-amber-400 mb-3">Candidature non retenue</h1>
+          <p className="text-sm text-slate-300">
+            Votre candidature n&apos;a pas été retenue. Pour toute question :{" "}
+            <a href="mailto:contact@izymoto.com" className="text-amber-400 underline">
+              contact@izymoto.com
+            </a>
+          </p>
+        </div>
       </div>
     );
   }
@@ -491,6 +542,24 @@ export default function DriverSignupPage() {
             <div className="mb-5 flex items-start gap-2 p-3 bg-red-500/10 border border-red-500/30 rounded-md text-sm text-red-300">
               <AlertCircle className="h-4 w-4 mt-0.5 flex-shrink-0" />
               <span>{error}</span>
+            </div>
+          )}
+          {emailExists && (
+            <div className="mb-5 flex flex-wrap items-center gap-3">
+              <Link
+                href="/connexion"
+                className="px-4 py-2 bg-amber-400 text-black text-sm font-semibold rounded-md hover:bg-amber-300 transition-colors"
+              >
+                Se connecter
+              </Link>
+              <button
+                type="button"
+                onClick={handleForgotPassword}
+                className="px-4 py-2 border border-slate-700 text-sm text-slate-200 rounded-md hover:bg-slate-800 transition-colors"
+              >
+                Mot de passe oublié
+              </button>
+              {resetNotice && <span className="text-sm text-slate-300">{resetNotice}</span>}
             </div>
           )}
 

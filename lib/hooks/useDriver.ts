@@ -23,20 +23,26 @@ export function useDriver(): {
   isDriver: boolean;
   loading: boolean;
   hasFiche: boolean;
+  error: boolean;
 } {
   const { user, loading: authLoading } = useAuth();
   const [driver, setDriver] = useState<DriverProfile | null>(null);
   const [docLoading, setDocLoading] = useState(true);
   const [isDriver, setIsDriver] = useState(false);
+  const [error, setError] = useState(false);
 
   useEffect(() => {
     if (authLoading) return;
     if (!user) {
       setDriver(null);
       setIsDriver(false);
+      setError(false);
       setDocLoading(false);
       return;
     }
+
+    setDocLoading(true);
+    setError(false);
 
     const unsubUser = onSnapshot(
       doc(db, "users", user.uid),
@@ -112,6 +118,7 @@ export function useDriver(): {
       },
       (err) => {
         console.error("[useDriver] snapshot error:", err);
+        setError(true);
         setDocLoading(false);
       }
     );
@@ -127,5 +134,6 @@ export function useDriver(): {
     isDriver,
     loading: authLoading || docLoading,
     hasFiche: driver !== null,
+    error,
   };
 }
