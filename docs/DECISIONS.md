@@ -274,6 +274,15 @@ La modification du profil (identité, moto) dans l'appli et l'affichage de l'ét
 - **Vérification du téléphone par SMS** obligatoire à l'inscription, par **Firebase Authentication** ; dépendance **`@react-native-firebase/auth` autorisée** (2026-12-15). Envoi **limité aux numéros français** (règle de région SMS du projet Firebase) et **protection contre les abus** : nombre d'envois limité par numéro et par appareil (seuils paramétrables côté serveur), en plus de la vérification d'appareil de Firebase (Play Integrity / App Check).
 - Rien n'est codé avant la mise en production de l'appli Chauffeur (D-025).
 
+## D-029 — Calendrier : socle de l'appli Client (M4b) lancé tout de suite
+**Date** : 2026-12-15 · **Statut** : validée (décision de Fayssal, modifie le calendrier de D-025)
+
+- **M4b** (socle de l'appli Client) démarre **en parallèle de la recette Chauffeur**, sur la branche `lot/M4b-socle-client` partie de `lot/M3-recette`.
+- **Aucune modification du serveur, des règles Firebase ni du tunnel de paiement** : M4a1, M4a2, M4c et M4d restent après la mise en production de l'appli Chauffeur.
+- `packages/shared` : toute modification est **annoncée à Fayssal avant**, et l'appli Chauffeur et ses tests doivent rester intacts.
+- La **recette Chauffeur reste prioritaire** : un bug remonté passe avant M4b.
+- Découpage : **M4b1** (socle sans SMS : variantes staging/prod, garde-fou, connexion Apple / Google / e-mail, création du profil avec téléphone saisi, autorisations, notifications `app: "client"`, aide, compte, suppression) puis **M4b2** (vérification du téléphone par SMS, Firebase Authentication) ; M4b2 demande `@react-native-firebase/app` en plus de `@react-native-firebase/auth`, et les plafonds d'envoi par numéro et par appareil côté serveur attendent la fin du gel serveur.
+
 ---
 
 ## Qui voit quoi (référence d'isolation)
