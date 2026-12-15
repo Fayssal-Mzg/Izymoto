@@ -264,13 +264,14 @@ La modification du profil (identité, moto) dans l'appli et l'affichage de l'ét
 - Promesse commerciale : « **moto premium grand tourisme** », sans citer de modèle ; vrai modèle et plaque affichés après acceptation.
 - **Supplément priorité de 20 €** gardé pour un départ immédiat, **paramétrable** côté serveur (montant, désactivation) ; même prix sur le site et dans l'appli.
 - Hors forfait : **prix ferme** affiché et **commande directe** ; devis réservé aux cas spéciaux (longue distance, mise à disposition, entreprises).
-- **Annulation client** : immédiate gratuite 5 min après l'acceptation puis 10 € ; programmée gratuite jusqu'à 1 h avant puis 50 % du prix ; client absent : frais après 10 min d'attente sur place ; montants et délais **paramétrables**. Part du chauffeur : **proposée** à 80 % (à valider).
+- **Annulation client** : immédiate gratuite 5 min après l'acceptation puis 10 € ; programmée gratuite jusqu'à 1 h avant puis 50 % du prix ; client absent : frais après 10 min d'attente sur place ; montants et délais **paramétrables**. Part du chauffeur : **80 %** (Izymoto 20 %), visible dans « Mes gains » (validé le 2026-12-15).
 - Appel : **numéro masqué** prévu (Twilio), vrai numéro en v1.
 - **Encaissement automatique** en fin de course avec reçu immédiat ; l'admin garde corriger / rembourser.
 - Factures : en attente du comptable ; M4f en dépend.
 - Partage du trajet : moto, plaque, heure d'arrivée, prénom du chauffeur, sans le nom du client, expiration en fin de course.
 - Notes : moyenne sur les dernières courses visible du chauffeur sans l'auteur ; tout visible de l'admin ; avis Google proposé après 5 étoiles (`https://g.page/r/Cdn8LqQQF9TKEBM/review`) ; note des clients plus tard.
-- **Vérification du téléphone par SMS** obligatoire à l'inscription (service à choisir).
+- **Client absent** après 10 min d'attente sur place : frais de **50 % du prix, minimum 10 €**, même partage 80 / 20, déclenchés par un bouton « client absent » dans l'appli Chauffeur, actif seulement après 10 min sur place (validé le 2026-12-15).
+- **Vérification du téléphone par SMS** obligatoire à l'inscription, par **Firebase Authentication** ; dépendance **`@react-native-firebase/auth` autorisée** (2026-12-15). Envoi **limité aux numéros français** (règle de région SMS du projet Firebase) et **protection contre les abus** : nombre d'envois limité par numéro et par appareil (seuils paramétrables côté serveur), en plus de la vérification d'appareil de Firebase (Play Integrity / App Check).
 - Rien n'est codé avant la mise en production de l'appli Chauffeur (D-025).
 
 ---
