@@ -62,7 +62,7 @@ export function buildProfileUpdate<T>(changes: { phoneNumber?: string; displayNa
   };
 }
 
-// Situation d'un compte dans l'appli Client (D-003 : un compte chauffeur ou admin n'utilise pas cette appli).
+// Situation d'un compte dans l'appli Client (D-003 précisé par D-030 : exclus, les admins et les comptes dont la fiche chauffeur est active, en attente ou suspendue).
 export type ClientGate =
   | { kind: "needs-profile"; exists: boolean; displayName: string; phoneNumber: string }
   | { kind: "active"; displayName: string; phoneNumber: string }
@@ -70,17 +70,30 @@ export type ClientGate =
 
 const str = (value: unknown): string => (typeof value === "string" ? value.trim() : "");
 
-// `data` : contenu de `users/{uid}` (undefined si le document n'existe pas). `driverExists` : une fiche
-// `drivers/{uid}` existe (D-003 : une fiche chauffeur, quel que soit son statut, exclut l'appli Client).
-export function resolveClientGate(data: Record<string, unknown> | null | undefined, driverExists = false): ClientGate {
-  if (driverExists) return { kind: "not-client", reason: "driver" };
-  if (!data) return { kind: "needs-profile", exists: false, displayName: "", phoneNumber: "" };
+// Statuts de `drivers/{uid}` qui n'excluent PAS de l'appli Client (D-030, D-003 précisé) : un candidat refusé ou
+// une fiche supprimée peut devenir client. Tout autre statut exclut : `active`, `pending`, `suspended`, et, par
+// prudence, un statut inconnu, absent, mal typé ou illisible.
+const DRIVER_STATUSES_ALLOWED_AS_CLIENT = ["rejected", "deleted"];
+
+// `data` : contenu de `users/{uid}` (undefined si le document n'existe pas). `driverDoc` : contenu de
+// `drivers/{uid}` (undefined ou null si la fiche n'existe pas ; un objet, même vide, si elle existe).
+// Le champ `users.role` seul n'exclut plus un compte « driver » : un candidat refusé garde souvent `role: driver`
+// et les règles l'empêchent de revenir à `client`. Seule la fiche `drivers/{uid}` (et isAdmin) décide.
+export function resolveClientGate(
+  data: Record<string, unknown> | null | undefined,
+  driverDoc?: Record<string, unknown> | null
+): ClientGate {
   // Prudence : seules les valeurs `false`, `null` et absente laissent passer ; toute autre valeur (true, "true", 1…) exclut.
-  if (data.isAdmin !== undefined && data.isAdmin !== null && data.isAdmin !== false) return { kind: "not-client", reason: "admin" };
+  if (data && data.isAdmin !== undefined && data.isAdmin !== null && data.isAdmin !== false) return { kind: "not-client", reason: "admin" };
+  if (driverDoc !== undefined && driverDoc !== null) {
+    const status = driverDoc.status;
+    if (typeof status !== "string" || !DRIVER_STATUSES_ALLOWED_AS_CLIENT.includes(status)) return { kind: "not-client", reason: "driver" };
+  }
+  if (!data) return { kind: "needs-profile", exists: false, displayName: "", phoneNumber: "" };
   const role = data.role;
-  if (role === "driver") return { kind: "not-client", reason: "driver" };
-  // Rôle absent = client (comme `get('role', 'client')` dans les règles) ; toute autre valeur est refusée.
-  if (role !== undefined && role !== null && role !== "client") return { kind: "not-client", reason: "other" };
+  // Rôle absent = client (comme `get('role', 'client')` dans les règles) ; `driver` est toléré ici (voir ci-dessus,
+  // la fiche chauffeur a déjà été examinée) ; toute autre valeur est refusée.
+  if (role !== undefined && role !== null && role !== "client" && role !== "driver") return { kind: "not-client", reason: "other" };
   const displayName = str(data.displayName);
   const phoneNumber = str(data.phoneNumber);
   const complete = displayName.length > 0 && phoneNumber.replace(/\D/g, "").length >= 8;

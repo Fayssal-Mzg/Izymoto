@@ -1,6 +1,6 @@
 // QA M4b1 : cas hostiles sur les fonctions pures de l'appli Client.
 import { describe, expect, it } from "vitest";
-import { normalizeFrenchPhone, formatFrenchPhone } from "../src/phone";
+import { normalizePhone as normalizeFrenchPhone, formatPhone as formatFrenchPhone } from "../src/phone";
 import { joinName, resolveClientGate, splitName, validateNamePart, buildNewProfile, buildProfileUpdate } from "../src/profile";
 import { siteUrl } from "../src/links";
 import { parseClientDeepLink } from "../src/deepLinks";
@@ -10,13 +10,14 @@ describe("téléphone hostile", () => {
     const bad = [
       "",
       "06",
-      "0512345678", // fixe
-      "+33 5 12 34 56 78",
+      "0812345678", // numéro spécial
+      "+33 8 12 34 56 78",
       "+330612345678 ", // OK après trim : vérifié ci-dessous
       "+33 0 0 6 12 34 56 78",
       "+3306123456789",
       "06123456789",
-      "+44 7911 123456",
+      "+44 7911", // international trop court
+      "+1234567890123456", // 16 chiffres
       "0612345678\n0712345678",
       "06 12 34 56 78; DROP",
       "+33٦١٢٣٤٥٦٧٨", // chiffres arabes-indiques
@@ -133,7 +134,8 @@ describe("garde-fou D-003 hostile", () => {
     expect(resolveClientGate({})).toMatchObject({ kind: "needs-profile", exists: true });
   });
   it("prototype pollué ou clés inattendues sans effet", () => {
-    nc(resolveClientGate({ role: "driver", __proto__: { role: "client" } } as never));
+    nc(resolveClientGate({ role: "client", __proto__: { isAdmin: true } } as never, { status: "active" }));
+    expect(resolveClientGate({ role: "driver", displayName: "Ada L", phoneNumber: "+33612345678" }, { status: "rejected" }).kind).toBe("active");
     expect(resolveClientGate({ role: "client", driverStatus: "approved", displayName: "Ada L", phoneNumber: "+33612345678" }).kind).toBe("active");
   });
   it("buildNewProfile ignore toute tentative d'élévation et ne contient que des clés autorisées", () => {

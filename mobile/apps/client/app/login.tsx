@@ -12,6 +12,7 @@ import {
   signInWithEmail,
   signInWithGoogle,
 } from "@izymoto/shared";
+import { sendInitialVerificationLink } from "../src/emailVerification";
 import { Body, Button, ErrorText, Field, Screen, Title } from "../src/ui";
 
 type Mode = "login" | "signup" | "reset";
@@ -87,7 +88,9 @@ export default function Login() {
       return;
     }
     void run(async () => {
-      await createUserWithEmailAndPassword(getFirebaseAuth(), email.trim(), password);
+      const credential = await createUserWithEmailAndPassword(getFirebaseAuth(), email.trim(), password);
+      // Non bloquant (D-030) : le lien est envoyé, le client peut commander tout de suite.
+      await sendInitialVerificationLink(credential.user);
     }, signupErrorMessage);
   };
 

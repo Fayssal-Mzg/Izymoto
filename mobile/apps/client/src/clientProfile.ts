@@ -13,12 +13,19 @@ export class NotClientError extends Error {
   }
 }
 
+// Contenu de la fiche chauffeur : undefined si elle n'existe pas, objet (même vide) si elle existe.
+function driverDocOf(snap: { exists(): boolean; data(): unknown }): Record<string, unknown> | undefined {
+  if (!snap.exists()) return undefined;
+  const data = snap.data();
+  return typeof data === "object" && data !== null ? (data as Record<string, unknown>) : {};
+}
+
 // Situation du compte (D-003) : `users/{uid}` ET `drivers/{uid}` (lecture de soi-même autorisée par les règles).
 // Une erreur de lecture (réseau, droits) est propagée : jamais de décision ni de création sur une lecture incertaine.
 export async function loadClientGate(uid: string): Promise<ClientGate> {
   const db = getFirebaseDb();
   const [userSnap, driverSnap] = await Promise.all([getDoc(doc(db, "users", uid)), getDoc(doc(db, "drivers", uid))]);
-  return resolveClientGate(userSnap.exists() ? (userSnap.data() as Record<string, unknown>) : undefined, driverSnap.exists());
+  return resolveClientGate(userSnap.exists() ? (userSnap.data() as Record<string, unknown>) : undefined, driverDocOf(driverSnap));
 }
 
 // Crée le profil (premier passage) ou le complète (compte créé sur le site sans nom ou sans téléphone), dans une
@@ -31,7 +38,7 @@ export async function saveClientProfile(user: User, input: { displayName: string
   await runTransaction(db, async (tx) => {
     const snap = await tx.get(ref);
     const driverSnap = await tx.get(driverRef);
-    const gate = resolveClientGate(snap.exists() ? (snap.data() as Record<string, unknown>) : undefined, driverSnap.exists());
+    const gate = resolveClientGate(snap.exists() ? (snap.data() as Record<string, unknown>) : undefined, driverDocOf(driverSnap));
     if (gate.kind === "not-client") throw new NotClientError();
     if (!snap.exists()) {
       tx.set(

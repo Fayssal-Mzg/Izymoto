@@ -76,8 +76,8 @@ describe("mise à jour du profil", () => {
 });
 
 describe("compte chauffeur ou admin refusé (D-003)", () => {
-  it("role driver", () => {
-    expect(resolveClientGate({ role: "driver", displayName: "X", phoneNumber: "+33612345678" })).toEqual({ kind: "not-client", reason: "driver" });
+  it("role driver SEUL n'exclut plus (D-030) : seule la fiche drivers/{uid} décide", () => {
+    expect(resolveClientGate({ role: "driver", displayName: "X", phoneNumber: "+33612345678" }).kind).toBe("active");
   });
   it("isAdmin vrai, même avec role client", () => {
     expect(resolveClientGate({ role: "client", isAdmin: true, displayName: "X", phoneNumber: "+33612345678" })).toEqual({ kind: "not-client", reason: "admin" });
@@ -89,10 +89,31 @@ describe("compte chauffeur ou admin refusé (D-003)", () => {
   it("isAdmin non booléen (ex. « true ») : exclu par prudence", () => {
     expect(resolveClientGate({ role: "client", isAdmin: "true", displayName: "X", phoneNumber: "+33612345678" })).toEqual({ kind: "not-client", reason: "admin" });
   });
-  it("fiche drivers/{uid} présente : exclu, même avec un profil client complet ou absent", () => {
-    expect(resolveClientGate({ role: "client", displayName: "X", phoneNumber: "+33612345678" }, true)).toEqual({ kind: "not-client", reason: "driver" });
-    expect(resolveClientGate(undefined, true)).toEqual({ kind: "not-client", reason: "driver" });
-    expect(resolveClientGate({ role: "client", displayName: "X", phoneNumber: "+33612345678" }, false).kind).toBe("active");
+  it("fiche drivers/{uid} active, en attente ou suspendue : exclu, même avec un profil client complet ou absent", () => {
+    const profile = { role: "client", displayName: "X", phoneNumber: "+33612345678" };
+    for (const status of ["active", "pending", "suspended"]) {
+      expect(resolveClientGate(profile, { status }), status).toEqual({ kind: "not-client", reason: "driver" });
+      expect(resolveClientGate(undefined, { status }), status).toEqual({ kind: "not-client", reason: "driver" });
+      expect(resolveClientGate({ ...profile, role: "driver" }, { status }), status).toEqual({ kind: "not-client", reason: "driver" });
+    }
+  });
+  it("statut inconnu, absent, mal typé ou fiche vide : exclu par prudence", () => {
+    const profile = { role: "client", displayName: "X", phoneNumber: "+33612345678" };
+    for (const doc of [{}, { status: "approved" }, { status: "Rejected" }, { status: " rejected" }, { status: "" }, { status: null }, { status: 1 }, { status: ["rejected"] }]) {
+      expect(resolveClientGate(profile, doc), JSON.stringify(doc)).toEqual({ kind: "not-client", reason: "driver" });
+    }
+  });
+  it("candidat refusé ou fiche supprimée : peut devenir client, même avec users.role = driver", () => {
+    for (const status of ["rejected", "deleted"]) {
+      expect(resolveClientGate({ role: "driver", displayName: "X", phoneNumber: "+33612345678" }, { status }).kind, status).toBe("active");
+      expect(resolveClientGate({ role: "driver" }, { status }), status).toMatchObject({ kind: "needs-profile", exists: true });
+      expect(resolveClientGate(undefined, { status }), status).toMatchObject({ kind: "needs-profile", exists: false });
+    }
+  });
+  it("fiche absente : client, même avec users.role = driver ; admin reste exclu quoi que dise la fiche", () => {
+    expect(resolveClientGate({ role: "driver", displayName: "X", phoneNumber: "+33612345678" }, undefined).kind).toBe("active");
+    expect(resolveClientGate({ role: "client", displayName: "X", phoneNumber: "+33612345678" }, null).kind).toBe("active");
+    expect(resolveClientGate({ role: "driver", isAdmin: true }, { status: "rejected" })).toEqual({ kind: "not-client", reason: "admin" });
   });
 });
 

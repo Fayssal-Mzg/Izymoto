@@ -2,7 +2,8 @@ import { useState } from "react";
 import { View } from "react-native";
 import { getFirebaseAuth } from "@izymoto/shared";
 import { NotClientError, saveClientProfile } from "../src/clientProfile";
-import { FRENCH_PHONE_ERROR, normalizeFrenchPhone } from "../src/phone";
+import { DEFAULT_DIAL_CODE, PHONE_ERROR, normalizePhone } from "../src/phone";
+import { PhoneField } from "../src/PhoneField";
 import { joinName, splitName } from "../src/profile";
 import { useSession } from "../src/session";
 import { Body, Button, ErrorText, Field, Screen, Title } from "../src/ui";
@@ -18,6 +19,7 @@ export default function CompleterProfil() {
   const [firstName, setFirstName] = useState(initial.firstName);
   const [lastName, setLastName] = useState(initial.lastName);
   const [phone, setPhone] = useState(known?.phoneNumber ?? "");
+  const [dialCode, setDialCode] = useState(DEFAULT_DIAL_CODE);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -29,9 +31,9 @@ export default function CompleterProfil() {
       setError("Saisissez votre prénom et votre nom (lettres, espaces, tirets et apostrophes).");
       return;
     }
-    const phoneNumber = normalizeFrenchPhone(phone);
+    const phoneNumber = normalizePhone(phone, dialCode);
     if (!phoneNumber) {
-      setError(FRENCH_PHONE_ERROR);
+      setError(PHONE_ERROR);
       return;
     }
     setBusy(true);
@@ -59,16 +61,8 @@ export default function CompleterProfil() {
       <Body>Votre chauffeur utilisera votre numéro pour vous joindre pendant la course.</Body>
       <Field label="Prénom" value={firstName} onChangeText={setFirstName} autoComplete="given-name" textContentType="givenName" />
       <Field label="Nom" value={lastName} onChangeText={setLastName} autoComplete="family-name" textContentType="familyName" />
-      <Field
-        label="Téléphone mobile (France)"
-        value={phone}
-        onChangeText={setPhone}
-        placeholder="06 12 34 56 78"
-        keyboardType="phone-pad"
-        autoComplete="tel"
-        textContentType="telephoneNumber"
-      />
-      <Body muted>Le numéro est enregistré au format +33.</Body>
+      <PhoneField dialCode={dialCode} onDialCodeChange={setDialCode} phone={phone} onPhoneChange={setPhone} />
+      <Body muted>Le numéro est enregistré avec son indicatif (format international).</Body>
       <ErrorText>{error}</ErrorText>
       <View style={{ gap: 12 }}>
         <Button label="Continuer" onPress={() => void submit()} loading={busy} />
