@@ -5,10 +5,9 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useAuth } from "@/contexts/AuthContext";
 import { useDriver } from "@/lib/hooks/useDriver";
-import { db } from "@/lib/firebaseConfig";
-import { doc, setDoc, serverTimestamp } from "firebase/firestore";
+import { serverTimestamp } from "firebase/firestore";
 import {
-  createDriverProfile,
+  createDriverAccount,
   updateDriverProfile,
   driverBankApi,
   DriverApiClientError,
@@ -144,12 +143,12 @@ export default function DriverSignupPage() {
     let cancelled = false;
     (async () => {
       try {
-        await setDoc(
-          doc(db, "users", user.uid),
-          { role: "driver", updatedAt: serverTimestamp() },
-          { merge: true }
+        await createDriverAccount(
+          user.uid,
+          user.email ?? "",
+          { updatedAt: serverTimestamp() },
+          true
         );
-        await createDriverProfile(user.uid, user.email ?? "");
         if (!cancelled && stepIdx === 0) setStepIdx(1);
       } catch (err) {
         console.error("[wizard] bootstrap driver fiche:", err);
@@ -187,8 +186,7 @@ export default function DriverSignupPage() {
     try {
       setSubmitting(true);
       const newUser = await signUpAsDriver(form.email, form.password);
-      // Crée la fiche pending vide pour amorcer le wizard
-      await createDriverProfile(newUser.uid, newUser.email ?? form.email);
+      // La fiche pending vide est créée par signUpAsDriver (même lot que users/{uid})
       setStepIdx(1);
     } catch (err: any) {
       console.error("[signup driver]", err);

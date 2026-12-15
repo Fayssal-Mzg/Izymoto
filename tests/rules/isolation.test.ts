@@ -389,7 +389,8 @@ describe("users", () => {
 
   it("création saine (clés d'AuthContext) autorisée", async () => {
     await assertSucceeds(fresh("n1").set({ ...base("n1"), displayName: "N", photoURL: "", phoneNumber: "", createdAt: new Date(), lastLogin: new Date() }));
-    await assertSucceeds(fresh("n2").set({ ...base("n2"), role: "driver" }));
+    // role driver sans fiche : refusé (voir users-role-driver.test.ts pour le cas avec fiche)
+    await assertFails(fresh("n2").set({ ...base("n2"), role: "driver" }));
   });
   it("création refusée avec isAdmin true / role admin / companyId / companyRole / phoneVerified", async () => {
     await assertFails(fresh("a1").set({ ...base("a1"), isAdmin: true }));
@@ -429,8 +430,8 @@ describe("users", () => {
     await assertFails(as.memberA().firestore().collection("users").doc(UID.memberA).update({ companyId: COMPANY_B }));
     await assertFails(as.ownerA().firestore().collection("users").doc(UID.ownerA).update({ companyRole: "member" }));
   });
-  it("client -> driver autorisé (réserve : inscription chauffeur depuis un compte existant)", async () => {
-    await assertSucceeds(as.client2().firestore().collection("users").doc(UID.client2).update({ role: "driver", updatedAt: new Date() }));
+  it("client -> driver sans fiche refusé (avec fiche dans le même lot : users-role-driver.test.ts)", async () => {
+    await assertFails(as.client2().firestore().collection("users").doc(UID.client2).update({ role: "driver", updatedAt: new Date() }));
   });
   it("driver -> client refusé selon la règle", async () => {
     await assertFails(as.driver().firestore().collection("users").doc(UID.driver).update({ role: "client" }));

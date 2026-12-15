@@ -13,6 +13,7 @@ import {
   updateProfile,
 } from "firebase/auth";
 import { doc, setDoc, getDoc, serverTimestamp } from "firebase/firestore";
+import { createDriverAccount } from "@/lib/firebase/drivers";
 import {
   createContext,
   useContext,
@@ -110,8 +111,8 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
   };
 
   // Inscription chauffeur : crée l'utilisateur Firebase Auth + marque le rôle
-  // "driver" sur users/{uid}. La fiche drivers/{uid} est créée dans un second
-  // temps par le wizard (étapes infos + docs) avec status "pending".
+  // "driver" sur users/{uid} et crée la fiche drivers/{uid} "pending" dans le même
+  // lot (exigé par les règles) ; le wizard la complète ensuite (étapes infos + docs).
   const signUpAsDriver = async (
     email: string,
     password: string
@@ -123,10 +124,9 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     );
     const newUser = userCredential.user;
 
-    await setDoc(doc(db, "users", newUser.uid), {
+    await createDriverAccount(newUser.uid, newUser.email ?? email, {
       uid: newUser.uid,
       email: newUser.email,
-      role: "driver",
       createdAt: serverTimestamp(),
       lastLogin: serverTimestamp(),
       isAdmin: false,

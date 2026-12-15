@@ -66,9 +66,11 @@ service cloud.firestore {
     // create : soi-même, liste blanche de clés (AuthContext, useUserInformation),
     //          sans isAdmin/companyId/companyRole/phoneVerified ; role client ou driver
     //          (le rôle "driver" ne donne AUCUN droit : tout passe par drivers/{uid}.status
-    //          posé par l'admin).
+    //          posé par l'admin). role driver seulement si la fiche drivers/{uid} existe
+    //          après l'écriture (écriture groupée users + drivers).
     // update : soi-même, champs de profil seulement. role : uniquement client -> driver
-    //          (bascule de l'inscription chauffeur d'un compte existant). Jamais isAdmin,
+    //          (bascule de l'inscription chauffeur d'un compte existant), et seulement si
+    //          drivers/{uid} existe après l'écriture. Jamais isAdmin,
     //          companyId, companyRole, phoneVerified.
     // delete : admin seulement (ferme « suppression puis recréation »).
     match /users/{uid} {
@@ -83,7 +85,9 @@ service cloud.firestore {
                ])
             && request.resource.data.get('isAdmin', false) == false
             && request.resource.data.get('uid', uid) == uid
-            && request.resource.data.get('role', 'client') in ['client', 'driver']
+            && (request.resource.data.get('role', 'client') == 'client'
+                || (request.resource.data.get('role', 'client') == 'driver'
+                    && existsAfter(/databases/$(database)/documents/drivers/$(uid))))
             && request.resource.data.get('pendingReservation', {}).size() <= 20);
 
       allow update: if isAdmin()
@@ -94,7 +98,8 @@ service cloud.firestore {
                ])
             && (request.resource.data.get('role', null) == resource.data.get('role', null)
                 || (request.resource.data.get('role', null) == 'driver'
-                    && resource.data.get('role', 'client') == 'client'))
+                    && resource.data.get('role', 'client') == 'client'
+                    && existsAfter(/databases/$(database)/documents/drivers/$(uid))))
             && request.resource.data.get('pendingReservation', {}).size() <= 20);
 
       allow delete: if isAdmin();

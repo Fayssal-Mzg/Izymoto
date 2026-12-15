@@ -220,14 +220,12 @@ describe("écritures client restantes (réserve phase 2) et écritures chauffeur
     );
   });
 
-  it("inscription : marque users/{uid}.role = driver (merge) puis crée drivers/{uid}", async () => {
+  it("inscription : users/{uid}.role = driver (merge) + drivers/{uid} dans un même lot", async () => {
     const db = env.authenticatedContext(UID.client2, { email: "client2@test.dev" }).firestore();
-    await assertSucceeds(
-      db.collection("users").doc(UID.client2).set({ role: "driver", updatedAt: new Date() }, { merge: true })
-    );
-    await assertSucceeds(
-      db.collection("drivers").doc(UID.client2).set({ uid: UID.client2, email: "client2@test.dev", status: "pending", availability: "offline" })
-    );
+    const batch = db.batch();
+    batch.set(db.collection("users").doc(UID.client2), { role: "driver", updatedAt: new Date() }, { merge: true });
+    batch.set(db.collection("drivers").doc(UID.client2), { uid: UID.client2, email: "client2@test.dev", status: "pending", availability: "offline" });
+    await assertSucceeds(batch.commit());
   });
 
   it("client : ne marque plus phoneVerified:true lui-même (serveur uniquement)", async () => {
@@ -418,8 +416,8 @@ describe("resserrement du lot 0.5 (ex-todo)", () => {
     await assertFails(ref.update({ acceptedAt: new Date() }));
   });
 
-  it("rôle : client -> driver autorisé (réserve phase 2), client -> admin et driver -> client refusés", async () => {
-    await assertSucceeds(as.client2().firestore().collection("users").doc(UID.client2).update({ role: "driver" }));
+  it("rôle : client -> driver sans fiche refusé (avec fiche : users-role-driver.test.ts), client -> admin et driver -> client refusés", async () => {
+    await assertFails(as.client2().firestore().collection("users").doc(UID.client2).update({ role: "driver" }));
     await assertFails(as.client().firestore().collection("users").doc(UID.client).update({ role: "admin" }));
     await assertFails(as.driver().firestore().collection("users").doc(UID.driver).update({ role: "client" }));
   });

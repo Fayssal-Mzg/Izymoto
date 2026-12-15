@@ -7,6 +7,7 @@ import { db } from "@/lib/firebaseConfig";
 import {
   doc,
   setDoc,
+  writeBatch,
   getDoc,
   updateDoc,
   collection,
@@ -189,6 +190,26 @@ export async function createDriverProfile(
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
   });
+}
+
+// users/{uid} (role driver) + drivers/{uid} dans un même lot : les règles n'acceptent
+// role "driver" que si la fiche existe après l'écriture.
+export async function createDriverAccount(
+  uid: string,
+  email: string,
+  userData: Record<string, unknown>,
+  mergeUser = false
+): Promise<void> {
+  const batch = writeBatch(db);
+  batch.set(doc(db, "users", uid), { ...userData, role: "driver" }, { merge: mergeUser });
+  batch.set(doc(db, "drivers", uid), {
+    uid,
+    email,
+    ...EMPTY_DRIVER,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+  await batch.commit();
 }
 
 export async function getDriverProfile(uid: string): Promise<DriverProfile | null> {
