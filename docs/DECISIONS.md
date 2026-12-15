@@ -302,6 +302,9 @@ La modification du profil (identité, moto) dans l'appli et l'affichage de l'ét
 - **Fiabilisation de la notification d'annulation (M3f)** avant la mise en production de l'appli Chauffeur : notification enregistrée dans `pushEvents` dans la même transaction que l'annulation, premier envoi immédiat (4 s max), relances après la réponse (2, 5, 15 s), rattrapage toutes les 5 min (5 tentatives max ou jusqu'à l'heure de départ).
 - **Candidat refusé** : la règle `role` reste telle quelle (D-030) ; le refus d'une candidature par l'admin remet automatiquement `users/{uid}.role` à `client` (côté serveur), pour que le compte puisse utiliser l'appli Client et le site comme client.
 - **Inscription chauffeur du site** : devenir candidat exige un clic explicite (« Devenir chauffeur ») ; ouvrir la page n'écrit plus rien.
+- **Pas de recandidature automatique en v1** : seul l'admin réactive un candidat refusé ; `/chauffeur/inscription` affiche au refusé « Votre candidature n'a pas été retenue. Pour toute question : contact@izymoto.com ». La réactivation remet `role: driver`.
+- **« Cet e-mail a déjà un compte »** conservé à l'inscription, avec « Se connecter » et « Mot de passe oublié » (message neutre).
+- **Priorité** : après ce lot, plus de nouveau chantier avant la fin de la recette Chauffeur (la fiabilisation de la notification d'annulation attend, mais reste exigée avant la mise en production).
 
 ---
 
