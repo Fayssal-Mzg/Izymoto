@@ -283,6 +283,17 @@ La modification du profil (identité, moto) dans l'appli et l'affichage de l'ét
 - La **recette Chauffeur reste prioritaire** : un bug remonté passe avant M4b.
 - Découpage : **M4b1** (socle sans SMS : variantes staging/prod, garde-fou, connexion Apple / Google / e-mail, création du profil avec téléphone saisi, autorisations, notifications `app: "client"`, aide, compte, suppression) puis **M4b2** (vérification du téléphone par SMS, Firebase Authentication) ; M4b2 demande `@react-native-firebase/app` en plus de `@react-native-firebase/auth`, et les plafonds d'envoi par numéro et par appareil côté serveur attendent la fin du gel serveur.
 
+## D-030 — Réponses de Fayssal du 2026-12-15 (appli Client, règle role, notification d'annulation)
+**Date** : 2026-12-15 · **Statut** : validée (décisions de Fayssal)
+
+- **Téléphone** : numéros étrangers acceptés dans l'appli Client (clientèle internationale des hôtels). SMS de vérification limités à une liste de pays (Europe, Royaume-Uni, États-Unis, pays du Golfe, Maroc — liste exacte proposée à Fayssal), avec les plafonds anti-abus de D-028.
+- **Liens universels** de l'appli Client : en M4c.
+- **`@react-native-firebase/app`** autorisé (en plus de `@react-native-firebase/auth`, M4b2).
+- **D-003 précisé** : l'appli Client exclut seulement les comptes dont la fiche chauffeur est **active, en attente ou suspendue** (et les admins). Un **candidat refusé** (ou une fiche supprimée) peut devenir client.
+- **Règle `role`** : un client ne peut plus se donner lui-même `role: "driver"` sans fiche chauffeur ; resserrement des règles Firestore **avant la mise en production de l'appli Chauffeur** (faille de sécurité), avec relecture sécurité et tests sur l'émulateur.
+- **Vérification de l'e-mail** non bloquante : lien envoyé à la création du compte, commande possible tout de suite ; e-mail vérifié obligatoire seulement pour recevoir les **factures entreprise**.
+- **Notification d'annulation (M3f)** : à **fiabiliser avant la mise en production** de l'appli Chauffeur (solution proposée à Fayssal).
+
 ---
 
 ## Qui voit quoi (référence d'isolation)
