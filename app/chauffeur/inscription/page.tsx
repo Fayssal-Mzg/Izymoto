@@ -105,7 +105,9 @@ export default function DriverSignupPage() {
   const [docs, setDocs] = useState<Partial<Record<DocKind, DriverDocument>>>({});
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [emailExists, setEmailExists] = useState(false);
+  // Adresse ayant déclenché « email déjà utilisé » : seule destinataire de la réinitialisation.
+  const [existingEmail, setExistingEmail] = useState<string | null>(null);
+  const [resetCooldown, setResetCooldown] = useState(false);
   const [resetNotice, setResetNotice] = useState<string | null>(null);
   // IBAN déjà enregistré (reprise du wizard) : seule la forme masquée est affichée, le champ reste vide.
   const [savedIbanMasked, setSavedIbanMasked] = useState<string | null>(null);
@@ -179,7 +181,7 @@ export default function DriverSignupPage() {
 
   const handleAccountStep = async () => {
     setError(null);
-    setEmailExists(false);
+    setExistingEmail(null);
     setResetNotice(null);
     if (!form.email || !form.password) {
       setError("Email et mot de passe requis.");
@@ -202,7 +204,7 @@ export default function DriverSignupPage() {
     } catch (err: any) {
       console.error("[signup driver]", err);
       if (err.code === "auth/email-already-in-use") {
-        setEmailExists(true);
+        setExistingEmail(form.email.trim());
         setError(
           "Cet email a déjà un compte. Connectez-vous d'abord avec ce compte."
         );
@@ -217,8 +219,11 @@ export default function DriverSignupPage() {
   };
 
   const handleForgotPassword = async () => {
+    if (!existingEmail || resetCooldown) return;
+    setResetCooldown(true);
+    setTimeout(() => setResetCooldown(false), 60_000);
     try {
-      if (form.email) await sendPasswordResetEmail(auth, form.email.trim());
+      await sendPasswordResetEmail(auth, existingEmail);
     } catch (err) {
       console.error("[reset password]", err);
     }
@@ -544,7 +549,7 @@ export default function DriverSignupPage() {
               <span>{error}</span>
             </div>
           )}
-          {emailExists && (
+          {existingEmail && form.email.trim() === existingEmail && (
             <div className="mb-5 flex flex-wrap items-center gap-3">
               <Link
                 href="/connexion"
@@ -555,7 +560,8 @@ export default function DriverSignupPage() {
               <button
                 type="button"
                 onClick={handleForgotPassword}
-                className="px-4 py-2 border border-slate-700 text-sm text-slate-200 rounded-md hover:bg-slate-800 transition-colors"
+                disabled={resetCooldown}
+                className="px-4 py-2 border border-slate-700 text-sm text-slate-200 rounded-md hover:bg-slate-800 transition-colors disabled:opacity-50"
               >
                 Mot de passe oublié
               </button>
