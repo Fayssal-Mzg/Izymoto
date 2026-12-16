@@ -797,3 +797,65 @@ export async function removeCompanyMember(params: {
     return { sessionsRevoked: false };
   }
 }
+
+// ---------------------------------------------------------------------------
+// Remboursement d'une course payée par l'ENTREPRISE (annulation, client absent) : le solde de la
+// société est recrédité et le budget du membre est libéré (même période seulement). Idempotent via
+// `refundEventId` (docId du ledger). Jamais le portefeuille personnel.
+// ---------------------------------------------------------------------------
+export interface RefundCompanyForBookingParams {
+  companyId: string;
+  memberUid: string;
+  amountCents: number;
+  bookingId: string;
+  refundEventId: string;
+  /** Période (« AAAA-MM ») du débit initial : le budget n'est libéré que si elle est encore la période du membre. */
+  debitPeriod: string;
+  description?: string;
+}
+
+export async function refundCompanyWalletForBooking(
+  params: RefundCompanyForBookingParams
+): Promise<{ refunded: boolean; balanceAfterCents: number }> {
+  const { companyId, memberUid, amountCents, bookingId, refundEventId, debitPeriod, description } = params;
+  if (!Number.isFinite(amountCents) || amountCents <= 0) {
+    throw new WalletError("INVALID_AMOUNT", "amountCents doit être positif");
+  }
+  const db = getAdminFirestore();
+  const companyRef = db.collection(COMPANIES).doc(companyId);
+  const memberRef = companyRef.collection(MEMBERS).doc(memberUid);
+  const txRef = db.collection(WALLET_TX).doc(refundEventId);
+
+  return db.runTransaction(async (tx: Transaction) => {
+    const existing = await tx.get(txRef);
+    if (existing.exists) {
+      const e = existing.data() as { companyId?: string; balanceAfterCents: number };
+      if (e.companyId !== companyId) throw new WalletError("CONFLICT", "Opération déjà enregistrée");
+      return { refunded: false, balanceAfterCents: e.balanceAfterCents };
+    }
+    const companySnap = await tx.get(companyRef);
+    if (!companySnap.exists) throw new WalletError("WALLET_NOT_FOUND", "Société introuvable");
+    const memberSnap = await tx.get(memberRef);
+    const company = companySnap.data() as CompanyDoc;
+    const now = Timestamp.now();
+    const newBalance = (company.walletBalanceCents ?? 0) + amountCents;
+    tx.update(companyRef, { walletBalanceCents: newBalance, updatedAt: now });
+    if (memberSnap.exists) {
+      const m = memberSnap.data() as CompanyMemberDoc;
+      if (m.budgetPeriodKey === debitPeriod) {
+        tx.update(memberRef, { spentThisPeriodCents: Math.max(0, (m.spentThisPeriodCents ?? 0) - amountCents) });
+      }
+    }
+    tx.set(txRef, {
+      companyId,
+      actorUid: memberUid,
+      type: "refund",
+      amountCents,
+      balanceAfterCents: newBalance,
+      description: description || "Remboursement annulation course",
+      bookingId,
+      createdAt: now,
+    });
+    return { refunded: true, balanceAfterCents: newBalance };
+  });
+}

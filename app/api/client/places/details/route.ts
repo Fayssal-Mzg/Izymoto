@@ -10,5 +10,5 @@ export const POST = clientRoute(
     const body = await readJsonObject(request);
     return { place: await placeDetails(body.placeId, body.sessionToken) };
   },
-  { rate: { bucket: "details", max: 30, store: "memory" } }
+  { rate: { bucket: "details", max: 30 } }
 );

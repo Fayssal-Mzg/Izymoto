@@ -24,7 +24,7 @@ import { runRideAction } from "@/lib/rides/actions";
 import { resetMapsCachesForTests } from "@/lib/client/mapsCache";
 import { resetPricingConfigCache } from "@/lib/client/pricingConfig";
 import { futureParisDate, jsonRequest, resetEmulators } from "./helpers";
-import { db, installGoogleMock, mkClient, PLACES, POLY, seedDriver, type TestClient } from "./client-helpers";
+import { db, installGoogleMock, mkClient, PLACES, POLY, registerPlace, seedDriver, type TestClient } from "./client-helpers";
 import { freezeClock, installStripeFake, rawRequest, unfreezeClock } from "./client-hostile-helpers";
 
 let fake: ReturnType<typeof installStripeFake>;
@@ -40,7 +40,9 @@ beforeEach(async () => {
   stripeMock.paymentIntents.capture.mockResolvedValue({ status: "succeeded" });
   emailSend.mockResolvedValue({ data: { id: "m" }, error: null });
   delete process.env.GOOGLE_ROUTES_API_KEY;
-  delete process.env.GOOGLE_MAPS_SERVER_API_KEY;
+  process.env.GOOGLE_MAPS_SERVER_API_KEY = "cle-maps-factice";
+  routeMeters = 20000;
+  withRoutes();
   process.env.STRIPE_WEBHOOK_SECRET = "whsec_test";
 });
 afterEach(() => {
@@ -48,10 +50,11 @@ afterEach(() => {
   google?.restore();
   google = null;
   delete process.env.GOOGLE_ROUTES_API_KEY;
+  delete process.env.GOOGLE_MAPS_SERVER_API_KEY;
 });
 
 function withRoutes(handler?: Parameters<typeof installGoogleMock>[0]) {
-  process.env.GOOGLE_ROUTES_API_KEY = "cle-routes-factice";
+  google?.restore();
   google = installGoogleMock(
     handler ?? (() => new Response(JSON.stringify({ routes: [{ polyline: { encodedPolyline: POLY }, distanceMeters: routeMeters, duration: "1200s" }] }), { status: 200 }))
   );
@@ -297,7 +300,7 @@ describe("prix : parité avec le site, frontières et arrondis", () => {
   it("arrondis hors forfait : kilomètre à 100 m près, puis palier de 5 € ; somme du détail = total", async () => {
     withRoutes();
     const c = await mkClient("c");
-    const grid = [1000, 4999, 5000, 19_949, 19_950, 20_000, 20_049, 20_050, 20_800, 21_000, 33_333, 60_000, 79_949];
+    const grid = [11_000, 11_049, 11_050, 19_949, 19_950, 20_000, 20_049, 20_050, 20_800, 21_000, 33_333, 60_000, 79_949];
     for (const m of grid) {
       routeMeters = m;
       resetMapsCachesForTests();
@@ -355,26 +358,42 @@ describe("prix : parité avec le site, frontières et arrondis", () => {
       expect((await fp.json()).route).toBeNull();
     }
   });
-  it("coordonnées sans rapport avec l'adresse : refusé quand la zone est étroite (Orly, Roissy, La Défense)", async () => {
+  it("adresses et coordonnées envoyées par l'appli : jamais lues, le serveur relit placeId (Orly, Roissy, La Défense, Versailles)", async () => {
     const c = await mkClient("c");
-    const fakeOrly = { address: PLACES.orly.address, lat: PLACES.rivoli.lat, lng: PLACES.rivoli.lng };
+    const honest = await (await call(quoteRoute, c, quoteBody({ mode: "later", at: day }, { depart: PLACES.gareNord, arrivee: PLACES.orly }))).json();
+    const fakeOrly = { ...PLACES.orly, address: PLACES.rivoli.address, lat: PLACES.rivoli.lat, lng: PLACES.rivoli.lng };
     const r = await call(quoteRoute, c, quoteBody({ mode: "later", at: day }, { depart: PLACES.gareNord, arrivee: fakeOrly }));
-    expect(r.status).toBe(400);
-    expect((await r.json()).code).toBe("address_mismatch");
-    const fakeDef = { address: PLACES.defense.address, lat: PLACES.orly.lat, lng: PLACES.orly.lng };
-    expect((await (await call(quoteRoute, c, quoteBody({ mode: "later", at: day }, { depart: PLACES.gareNord, arrivee: fakeDef }))).json()).code).toBe("address_mismatch");
+    expect(r.status).toBe(200);
+    const j = await r.json();
+    expect(j.price.totalCents).toBe(honest.price.totalCents);
+    expect(j.arrivee).toEqual({ address: PLACES.orly.address, lat: PLACES.orly.lat, lng: PLACES.orly.lng });
+    // Sans référence serveur (adresse et coordonnées libres) : refusé.
+    for (const free of [{ address: PLACES.orly.address, lat: PLACES.orly.lat, lng: PLACES.orly.lng }, { placeId: 12 }, { placeId: "../x" }, { reverseId: "pas-un-uuid" }, { shortcutId: "inconnu" }, {}, null, "ChIJtest_orly"]) {
+      await resetRates();
+      const bad = await call(quoteRoute, c, quoteBody({ mode: "later", at: day }, { arrivee: free }));
+      expect(bad.status, JSON.stringify(free)).toBe(400);
+      expect((await bad.json()).code).toBe("invalid_address");
+    }
+    expect((await db().collection("clientQuotes").get()).size).toBe(2);
   });
-  it.fails("BUG hors forfait : la distance vient des coordonnées du client, tolérance de 110 km autour de Paris -> prix de 35 € pour un Versailles -> Nanterre (≈ 90 €)", async () => {
-    withRoutes((cl) => {
-      // Google ne voit que les coordonnées : 1 km entre deux points voisins de Nanterre.
-      return new Response(JSON.stringify({ routes: [{ polyline: { encodedPolyline: POLY }, distanceMeters: 1000, duration: "120s" }] }), { status: 200 });
-    });
+  it("hors forfait : les coordonnées viennent du serveur ; un point menti (Nanterre au lieu de Versailles) ne change pas le prix", async () => {
     const c = await mkClient("c");
-    const lie = { address: PLACES.versailles.address, lat: PLACES.nanterre.lat + 0.005, lng: PLACES.nanterre.lng + 0.005 };
+    const lie = { ...PLACES.versailles, lat: PLACES.nanterre.lat + 0.005, lng: PLACES.nanterre.lng + 0.005 };
     const res = await call(quoteRoute, c, quoteBody({ mode: "later", at: day }, { depart: lie, arrivee: PLACES.nanterre }));
-    // Attendu : refus (address_mismatch) ou prix cohérent avec Versailles -> Nanterre (≥ 80 €).
-    if (res.status === 200) expect((await res.json()).price.totalCents).toBeGreaterThanOrEqual(8000);
-    else expect((await res.json()).code).toBe("address_mismatch");
+    expect(res.status).toBe(200);
+    const j = await res.json();
+    expect(j.price.totalCents).toBeGreaterThanOrEqual(8000);
+    expect(j.depart.lat).toBe(PLACES.versailles.lat);
+  });
+  it("hors forfait : distance routière incohérente avec la ligne droite (1 km pour 13 km) -> 502 routes_failed, jamais un prix", async () => {
+    routeMeters = 1000;
+    const c = await mkClient("c");
+    const res = await call(quoteRoute, c, quoteBody({ mode: "later", at: day }, { depart: PLACES.versailles, arrivee: PLACES.nanterre }));
+    expect(res.status).toBe(502);
+    expect((await res.json()).code).toBe("routes_failed");
+    routeMeters = 90_000;
+    expect((await call(quoteRoute, c, quoteBody({ mode: "later", at: day }, { depart: PLACES.versailles, arrivee: PLACES.nanterre }))).status).toBe(502);
+    expect((await db().collection("clientQuotes").get()).size).toBe(0);
   });
 });
 
@@ -594,24 +613,25 @@ describe("finalisation : paiement, propriété, cohérence", () => {
     expect((await db().collection("ridePool").doc(f.bookingId).get()).exists).toBe(false);
     expect(emailSend).toHaveBeenCalledTimes(1);
   });
-  it.fails("BUG finalisation rejouée après annulation : la réponse annonce encore status « searching »", async () => {
+  it("finalisation rejouée après annulation : la réponse annonce « cancelled », pas « searching »", async () => {
     const c = await mkClient("c");
     const { o } = await ordered(c);
     fake.authorize(o.paymentIntentId);
     const f = await (await call(finalizeRoute, c, undefined, { id: o.orderId })).json();
     await cancelRoute(jsonRequest("/x", { token: c.token, body: {} }), { params: { id: f.bookingId } });
     const again = await (await call(finalizeRoute, c, undefined, { id: o.orderId })).json();
-    expect(again.status).not.toBe("searching");
+    expect(again.status).toBe("cancelled");
   });
-  it("e-mail de confirmation : tout texte saisi est échappé (note, nom, adresses)", async () => {
+  it("e-mail de confirmation : texte échappé (nom, adresses), et la note libre du client n'y figure pas", async () => {
     const c = await mkClient("c", { displayName: `<img src=x onerror=alert(1)> "Bob"` });
-    const q = await (await call(quoteRoute, c, quoteBody({ mode: "later", at: day }, { depart: { ...PLACES.rivoli, address: "10 Rue <b>gras</b>, 75001 Paris" } }))).json();
+    const q = await (await call(quoteRoute, c, quoteBody({ mode: "later", at: day }, { depart: registerPlace("gras", { ...PLACES.rivoli, address: "10 Rue <b>gras</b>, 75001 Paris" }) }))).json();
     const o = await (await call(orderRoute, c, { quoteId: q.quoteId, note: `<script>alert(1)</script>` })).json();
     fake.authorize(o.paymentIntentId);
     expect((await call(finalizeRoute, c, undefined, { id: o.orderId })).status).toBe(200);
     const html: string = emailSend.mock.calls[0][0].html;
     for (const raw of ["<script>", "<img src=x", "<b>gras</b>"]) expect(html).not.toContain(raw);
-    expect(html).toContain("&lt;script&gt;");
+    expect(html).toContain("&lt;b&gt;gras&lt;/b&gt;");
+    expect(html).not.toContain("script");
   });
   it("D-003 : un chauffeur au même téléphone (autre format) ne peut pas accepter la course d'un client", async () => {
     const c = await mkClient("c", { phoneNumber: "06 12 34 56 78" });

@@ -313,7 +313,11 @@ describe("client absent (chauffeur)", () => {
     const c = await mkClient("c");
     const d = await mkClient("drv");
     await seedDriver(d.uid);
-    await seedBooking("ns1", { userId: c.uid, driverId: d.uid, status: "assigned", prix: 100, driverAcceptedAt: ts(now() - 30 * MIN), ...(arrivedMinAgo !== null ? { driverArrivedAt: ts(now() - arrivedMinAgo * MIN) } : {}) });
+    await seedBooking("ns1", {
+      userId: c.uid, driverId: d.uid, status: "assigned", prix: 100, driverAcceptedAt: ts(now() - 30 * MIN), reservationDate: ts(now() - 40 * MIN),
+      departCoords: { lat: 48.8556, lng: 2.3606 }, ...(arrivedMinAgo !== null ? { driverArrivedAt: ts(now() - arrivedMinAgo * MIN) } : {}),
+    });
+    await db().collection("rideLocations").doc("ns1").set({ driverId: d.uid, lat: 48.8557, lng: 2.3607, ts: Timestamp.now() });
     return { c, d };
   }
   it("après 10 min sur place : 50 % du prix (10 € au moins), part chauffeur 80 %, client prévenu", async () => {
@@ -398,9 +402,9 @@ describe("partage du trajet", () => {
 describe("note de la course", () => {
   it("1 à 5, une seule fois ; 5 étoiles -> avis Google ; moyenne des N dernières, sans auteur côté chauffeur", async () => {
     const c = await mkClient("c");
-    await db().collection("settings").doc("pricing").set({ ratings: { windowSize: 3 } });
+    await db().collection("settings").doc("pricing").set({ ratings: { windowSize: 5 } });
     await seedDriver("drv1");
-    for (const id of ["r1", "r2", "r3", "r4"]) await seedBooking(id, { userId: c.uid, driverId: "drv1", status: "completed", paymentStatus: "captured" });
+    for (const id of ["r1", "r2", "r3", "r4", "r5", "r6"]) await seedBooking(id, { userId: c.uid, driverId: "drv1", status: "completed", paymentStatus: "captured" });
     const rate = (id: string, body: unknown) => req(ratingRoute, c, { id, body });
     const r1 = await json(await rate("r1", { stars: 5, comment: "Super" }));
     expect(r1).toEqual({ rated: true, stars: 5, suggestGoogleReview: true, googleReviewUrl: "https://g.page/r/Cdn8LqQQF9TKEBM/review" });
@@ -410,9 +414,16 @@ describe("note de la course", () => {
     expect((await json(await rate("r2", { stars: 4 }))).suggestGoogleReview).toBe(false);
     await rate("r3", { stars: 2 });
     await rate("r4", { stars: 1 });
+    // Moins de 5 notes : aucune moyenne publiée au chauffeur.
+    expect((await db().collection("drivers").doc("drv1").get()).data()!.rating).toBeUndefined();
+    await rate("r5", { stars: 3 });
+    await rate("r6", { stars: 4 });
     const d = (await db().collection("drivers").doc("drv1").get()).data()!;
-    expect(d.rating).toMatchObject({ recent: [4, 2, 1], count: 3, windowSize: 3 });
-    expect(d.rating.average).toBeCloseTo(2.33, 2);
+    expect(d.rating).toMatchObject({ count: 5, windowSize: 5 });
+    expect(d.rating.average).toBeCloseTo(2.8, 2);
+    // Notes individuelles : uniquement dans la collection serveur, jamais sur la fiche du chauffeur.
+    expect(d.rating.recent).toBeUndefined();
+    expect((await db().collection("driverRatingStats").doc("drv1").get()).data()!.recent).toEqual([4, 2, 1, 3, 4]);
     expect(JSON.stringify(d.rating)).not.toContain(c.uid);
     expect((await db().collection("ratings").doc("r1").get()).data()).toMatchObject({ userId: c.uid, driverId: "drv1", stars: 5, comment: "Super" });
     expect((await json(await get(detailRoute, c, "r1"))).ride.rating).toEqual({ stars: 5 });

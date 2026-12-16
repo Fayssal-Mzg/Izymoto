@@ -50,6 +50,7 @@ export function paymentStateOf(b: DocumentData): ClientPaymentState {
 const iso = (v: unknown): string | null => asTimestamp(v)?.toDate().toISOString() ?? null;
 const cents = (euros: unknown): number | null => (typeof euros === "number" && Number.isFinite(euros) ? Math.round(euros * 100) : null);
 
+const LIST_SCAN_MAX = 500;
 const finalStates = new Set<ClientRideStatus>(["completed", "cancelled"]);
 
 function summaryOf(id: string, b: DocumentData, status: ClientRideStatus, rated: boolean) {
@@ -77,7 +78,8 @@ export async function listRides(uid: string, scope: string | null, limitRaw: str
   if (!Number.isInteger(offset) || offset < 0 || offset > 100_000) return fail(400, "invalid_request", "Curseur invalide.");
 
   const db = getAdminFirestore();
-  const snap = await db.collection("bookings").where("userId", "==", uid).get();
+  // Lecture bornée : les 500 courses les plus récentes du compte au plus.
+  const snap = await db.collection("bookings").where("userId", "==", uid).orderBy("createdAt", "desc").limit(LIST_SCAN_MAX).get();
   const rows: Array<{ id: string; b: DocumentData; status: ClientRideStatus }> = [];
   for (const d of snap.docs) {
     const b = d.data();
@@ -105,7 +107,10 @@ export async function ownBooking(uid: string, id: unknown): Promise<{ id: string
 
 const ACTIVE_STATES = new Set<ClientRideStatus>(["accepted", "driver_en_route", "driver_arrived", "in_progress"]);
 
-async function driverCard(b: DocumentData, status: ClientRideStatus) {
+// Le numéro réel n'est donné qu'à partir de « en route », ou quand la fenêtre de suivi est ouverte.
+const PHONE_STATES = new Set<ClientRideStatus>(["driver_en_route", "driver_arrived", "in_progress"]);
+
+async function driverCard(b: DocumentData, status: ClientRideStatus, nowMs: number) {
   const driverId = typeof b.driverId === "string" && b.driverId ? b.driverId : null;
   if (!driverId || status === "cancelled" || status === "searching") return null;
   const d = (await getAdminFirestore().collection("drivers").doc(driverId).get()).data();
@@ -120,8 +125,8 @@ async function driverCard(b: DocumentData, status: ClientRideStatus) {
       color: String(d.moto?.color ?? ""),
       plate: String(d.moto?.plate ?? ""),
     },
-    // Numéro réel en v1 (D-028), uniquement pendant la course.
-    ...(ACTIVE_STATES.has(status) && typeof d.phone === "string" && d.phone ? { phone: d.phone } : {}),
+    // Numéro réel en v1 (D-028) : course active ET (chauffeur en route ou fenêtre de suivi ouverte).
+    ...(ACTIVE_STATES.has(status) && (PHONE_STATES.has(status) || isTrackingWindowOpen(b, nowMs)) && typeof d.phone === "string" && d.phone ? { phone: d.phone } : {}),
   };
 }
 
@@ -175,7 +180,7 @@ export async function rideDetail(uid: string, idRaw: unknown, nowMs: number = Da
   const { id, b } = await ownBooking(uid, idRaw);
   const status = clientStatusOf(b) as ClientRideStatus;
   const db = getAdminFirestore();
-  const [driver, ratingSnap] = await Promise.all([driverCard(b, status), status === "completed" ? db.collection("ratings").doc(id).get() : Promise.resolve(null)]);
+  const [driver, ratingSnap] = await Promise.all([driverCard(b, status, nowMs), status === "completed" ? db.collection("ratings").doc(id).get() : Promise.resolve(null)]);
   const tracking = ACTIVE_STATES.has(status) ? await trackingOf(id, b, nowMs) : null;
   const stars = ratingSnap?.data()?.stars;
   const c = b.cancellation as DocumentData | undefined;

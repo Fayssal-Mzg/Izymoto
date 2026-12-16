@@ -1,6 +1,7 @@
 import { fail } from "@/lib/client/route";
 import { isValidLatLng } from "@/lib/pricing";
 import { detailsCache } from "@/lib/client/mapsCache";
+import { consumeMapsBudget } from "@/lib/client/mapsBudget";
 
 // Recherche d'adresses par le serveur (Places API New) : la clé Google ne quitte jamais le
 // serveur. Clé : GOOGLE_MAPS_SERVER_API_KEY, à défaut GOOGLE_ROUTES_API_KEY.
@@ -57,6 +58,7 @@ export async function autocomplete(
     center = { lat: near.lat, lng: near.lng };
   }
   const key = mapsKey();
+  await consumeMapsBudget("autocomplete");
   const r = await googleJson(AUTOCOMPLETE_URL, {
     method: "POST",
     headers: {
@@ -121,15 +123,20 @@ export function normalizeAddress(formatted: string, postalCode: string | null): 
   return a.slice(0, 300);
 }
 
-export async function placeDetails(placeId: unknown, sessionToken: unknown): Promise<PlaceDetails> {
+// `sessionToken` : jeton de la saisie (route details) ; null quand le serveur relit un lieu déjà
+// choisi pour un devis (en général servi par le cache, sinon appel sans session).
+export async function placeDetails(placeId: unknown, sessionToken: unknown, opts: { sessionOptional?: boolean } = {}): Promise<PlaceDetails> {
   if (typeof placeId !== "string" || !PLACE_ID_RE.test(placeId)) return fail(400, "invalid_request", "Lieu invalide.");
-  if (typeof sessionToken !== "string" || !SESSION_TOKEN_RE.test(sessionToken)) {
+  const withSession = !(opts.sessionOptional && (sessionToken === undefined || sessionToken === null));
+  if (withSession && (typeof sessionToken !== "string" || !SESSION_TOKEN_RE.test(sessionToken))) {
     return fail(400, "invalid_request", "Jeton de session invalide.");
   }
   const hit = detailsCache.get(placeId);
   if (hit) return hit as PlaceDetails;
   const key = mapsKey();
-  const r = await googleJson(`${DETAILS_URL}${encodeURIComponent(placeId)}?languageCode=fr&regionCode=FR&sessionToken=${encodeURIComponent(sessionToken)}`, {
+  await consumeMapsBudget("details");
+  const sessionQuery = withSession ? `&sessionToken=${encodeURIComponent(sessionToken as string)}` : "";
+  const r = await googleJson(`${DETAILS_URL}${encodeURIComponent(placeId)}?languageCode=fr&regionCode=FR${sessionQuery}`, {
     method: "GET",
     headers: { "x-goog-api-key": key, "x-goog-fieldmask": "id,displayName,formattedAddress,location,addressComponents" },
   });

@@ -22,6 +22,19 @@ export class ClientApiError extends Error {
   }
 }
 
+// Clé Stripe de production interdite hors production (D-034) : une préproduction ne doit jamais
+// débiter de vraies cartes. Vérifié par toutes les routes /api/client/*, la route « client absent »
+// et le webhook pour les intentions de l'appli.
+export const liveStripeKeyOutsideProduction = (): boolean =>
+  (process.env.STRIPE_SECRET_KEY ?? "").startsWith("sk_live_") && process.env.VERCEL_ENV !== "production";
+
+export function assertStripeKeyAllowed(): void {
+  if (liveStripeKeyOutsideProduction()) {
+    console.error("[client] clé Stripe de production refusée hors production (VERCEL_ENV !== production).");
+    fail(503, "payment_unavailable", "Le service est momentanément indisponible.");
+  }
+}
+
 export const fail = (status: number, code: string, message: string, extra: Record<string, unknown> = {}): never => {
   throw new ClientApiError(status, code, message, extra);
 };
@@ -79,6 +92,7 @@ export function errorResponse(err: unknown, label: string): NextResponse {
 export function clientRoute<P = Record<string, string>>(label: string, handler: Handler<P>, options: RouteOptions = {}) {
   return async (request: Request, context?: { params: P }): Promise<NextResponse> => {
     try {
+      assertStripeKeyAllowed();
       const client = await authenticateClient(request);
       if (options.rate) {
         const { bucket, max, store } = options.rate;

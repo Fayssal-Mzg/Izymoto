@@ -1,6 +1,6 @@
 // Lot M4a (SENSIBLE) : commande depuis l'appli Client (prix recalculé, empreinte Stripe, finalisation).
 // Stripe et Resend simulés ; émulateurs Firestore/Auth demo-izymoto.
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const stripeMock = vi.hoisted(() => ({
   customers: { create: vi.fn() },
@@ -18,9 +18,14 @@ import { POST as finalizeRoute } from "@/app/api/client/orders/[id]/finalize/rou
 import { resetMapsCachesForTests } from "@/lib/client/mapsCache";
 import { resetPricingConfigCache } from "@/lib/client/pricingConfig";
 import { futureParisDate, jsonRequest, resetEmulators } from "./helpers";
-import { db, mkClient, PLACES, seedDriver, type TestClient } from "./client-helpers";
+import { db, installGoogleMock, mkClient, PLACES, routesOk, seedDriver, type TestClient } from "./client-helpers";
 
 let seq = 0;
+let google: ReturnType<typeof installGoogleMock>;
+afterEach(() => {
+  google.restore();
+  delete process.env.GOOGLE_MAPS_SERVER_API_KEY;
+});
 let piStore: Record<string, any>;
 
 beforeEach(async () => {
@@ -29,8 +34,8 @@ beforeEach(async () => {
   resetMapsCachesForTests();
   vi.clearAllMocks();
   piStore = {};
-  process.env.GOOGLE_ROUTES_API_KEY = "";
-  delete process.env.GOOGLE_ROUTES_API_KEY;
+  process.env.GOOGLE_MAPS_SERVER_API_KEY = "cle-maps-factice";
+  google = installGoogleMock(() => routesOk());
   stripeMock.customers.create.mockImplementation(async () => ({ id: `cus_${++seq}` }));
   stripeMock.paymentIntents.create.mockImplementation(async (p: any) => {
     const id = `pi_t${++seq}`;
@@ -247,16 +252,7 @@ describe("POST /api/client/orders/{id}/finalize", () => {
     expect((await db().collection("bookings").get()).size).toBe(0);
   });
   it("hors forfait payable avec un prix ferme (distance routière du serveur)", async () => {
-    process.env.GOOGLE_ROUTES_API_KEY = "k";
-    const real = globalThis.fetch;
-    globalThis.fetch = (async (i: any, init?: any) => {
-      const u = typeof i === "string" ? i : i.url ?? i.href;
-      if (String(u).startsWith("https://routes.googleapis.com/")) {
-        return new Response(JSON.stringify({ routes: [{ polyline: { encodedPolyline: "_p~iF~ps|U_ulLnnqC_mqNvxq`@" }, distanceMeters: 20000, duration: "1200s" }] }), { status: 200 });
-      }
-      return real(i, init);
-    }) as typeof fetch;
-    try {
+    {
       const c = await mkClient("c");
       const q = await (await post(quoteRoute, c, { depart: PLACES.versailles, arrivee: PLACES.nanterre, when: { mode: "later", at: day } })).json();
       expect(q.price.totalCents).toBe(9000);
@@ -267,9 +263,6 @@ describe("POST /api/client/orders/{id}/finalize", () => {
       expect(f.status).toBe(200);
       const b = (await db().collection("bookings").doc((await f.json()).bookingId).get()).data()!;
       expect(b).toMatchObject({ prix: 90, distance: 20, duree: 20 });
-    } finally {
-      globalThis.fetch = real;
-      delete process.env.GOOGLE_ROUTES_API_KEY;
     }
   });
   it("départ ≥ 5 jours : réservation à carte enregistrée (empreinte différée), comme le site", async () => {

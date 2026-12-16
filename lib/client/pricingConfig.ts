@@ -22,6 +22,8 @@ export interface PricingConfig {
   /** Part du chauffeur sur les frais d'annulation / client absent (0 à 1). */
   driverFeeShareRate: number;
   ratings: { windowSize: number };
+  /** Plafond global journalier d'appels Google Maps (autocomplétion, détails, géocodage inverse, itinéraires). */
+  maps: { dailyCap: number };
 }
 
 export const DEFAULT_PRICING_CONFIG: PricingConfig = {
@@ -38,6 +40,7 @@ export const DEFAULT_PRICING_CONFIG: PricingConfig = {
   },
   driverFeeShareRate: 0.8,
   ratings: { windowSize: 50 },
+  maps: { dailyCap: 3000 },
 };
 
 export const QUOTE_TTL_SECONDS = 600;
@@ -57,6 +60,7 @@ const BOUNDS = {
   "cancellation.noShowMinFeeCents": { min: 0, max: 20_000, int: true },
   driverFeeShareRate: { min: 0, max: 1 },
   "ratings.windowSize": { min: 1, max: 500, int: true },
+  "maps.dailyCap": { min: 0, max: 1_000_000, int: true },
 } satisfies Record<string, Bound>;
 
 type BoundKey = keyof typeof BOUNDS;
@@ -73,6 +77,7 @@ export function sanitizePricingConfig(raw: unknown): PricingConfig {
   const p = obj(r.priority);
   const c = obj(r.cancellation);
   const rt = obj(r.ratings);
+  const mp = obj(r.maps);
   const pick = (v: unknown, key: BoundKey, fallback: number) => num(v, BOUNDS[key]) ?? fallback;
   return {
     priority: {
@@ -91,6 +96,7 @@ export function sanitizePricingConfig(raw: unknown): PricingConfig {
     },
     driverFeeShareRate: pick(r.driverFeeShareRate, "driverFeeShareRate", d.driverFeeShareRate),
     ratings: { windowSize: pick(rt.windowSize, "ratings.windowSize", d.ratings.windowSize) },
+    maps: { dailyCap: pick(mp.dailyCap, "maps.dailyCap", d.maps.dailyCap) },
   };
 }
 
@@ -106,18 +112,20 @@ export function validatePricingPatch(body: unknown): { ok: true; patch: Record<s
       "noShowWaitMinutes", "noShowFeePercent", "noShowMinFeeCents",
     ],
     ratings: ["windowSize"],
+    maps: ["dailyCap"],
   };
   const top = ["longDistanceKm", "driverFeeShareRate"];
+  const has = (o: object, k: string) => Object.hasOwn(o, k);
   for (const [k, v] of Object.entries(src)) {
-    if (top.includes(k)) {
+    if (top.includes(k) && has(BOUNDS, k)) {
       if (num(v, BOUNDS[k as BoundKey]) === null) return { ok: false, error: `Valeur invalide : ${k}.` };
       patch[k] = v;
-    } else if (groups[k]) {
+    } else if (has(groups, k)) {
       const g = obj(v);
       if (v === null || typeof v !== "object" || Array.isArray(v)) return { ok: false, error: `Valeur invalide : ${k}.` };
       const out: Record<string, unknown> = {};
       for (const [gk, gv] of Object.entries(g)) {
-        if (!groups[k].includes(gk)) return { ok: false, error: `Clé inconnue : ${k}.${gk}.` };
+        if (!groups[k].includes(gk) || !has(BOUNDS, `${k}.${gk}`) && !(k === "priority" && gk === "enabled")) return { ok: false, error: `Clé inconnue : ${k}.${gk}.` };
         if (k === "priority" && gk === "enabled") {
           if (typeof gv !== "boolean") return { ok: false, error: "Valeur invalide : priority.enabled." };
           out[gk] = gv;
@@ -167,12 +175,18 @@ export async function updatePricingConfig(adminUid: string, patch: Record<string
       merged[k] = v && typeof v === "object" ? { ...obj(current[k]), ...(v as object) } : v;
     }
     const now = Timestamp.now();
+    const before: Record<string, unknown> = {};
+    const after: Record<string, unknown> = {};
+    for (const k of Object.keys(patch)) {
+      before[k] = current[k] ?? null;
+      after[k] = merged[k];
+    }
     tx.set(ref, { ...merged, updatedAt: now, updatedBy: adminUid });
     tx.set(db.collection("auditLogs").doc(), {
       actorUid: adminUid,
       actorRole: "admin",
       action: "settings.pricing",
-      details: { keys: Object.keys(patch) },
+      details: { keys: Object.keys(patch), before, after },
       at: now,
     });
     return sanitizePricingConfig(merged);

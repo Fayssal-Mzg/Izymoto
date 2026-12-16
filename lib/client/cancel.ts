@@ -7,6 +7,9 @@ import { syncDriverHistoryInTx, syncRidePoolInTx, asTimestamp } from "@/lib/ride
 import { syncRideTrackingInTx } from "@/lib/rides/location";
 import { notifyDriverRideCancelled, notifyRideStatus } from "@/lib/push/events";
 import { refundWalletForBooking } from "@/lib/wallet/server";
+import { currentPeriodKey, refundCompanyWalletForBooking } from "@/lib/wallet/companyServer";
+import { RIDE_LOCATIONS } from "@/lib/rides/location";
+import { haversineKm } from "@/lib/pricing";
 import { fail } from "@/lib/client/route";
 import { getPricingConfig, type PricingConfig } from "@/lib/client/pricingConfig";
 import { rideKindFor } from "@/lib/client/quote";
@@ -35,6 +38,11 @@ export interface CancelQuote {
 }
 
 const totalCentsOf = (b: DocumentData): number => Math.max(0, Math.round(Number(b.prix ?? 0) * 100));
+// Les frais ne dépassent jamais l'empreinte réellement autorisée (Stripe refuse une capture supérieure).
+const feeCapCents = (b: DocumentData): number =>
+  b.paymentStatus === "authorized" && typeof b.amountAuthorized === "number" && Number.isFinite(b.amountAuthorized)
+    ? Math.max(0, Math.round(b.amountAuthorized * 100))
+    : Number.POSITIVE_INFINITY;
 const euros = (c: number) => `${(c / 100).toFixed(2).replace(".", ",")} €`;
 const hhmm = (d: Date) =>
   new Intl.DateTimeFormat("fr-FR", { timeZone: "Europe/Paris", hour: "2-digit", minute: "2-digit" }).format(d).replace(":", " h ");
@@ -73,14 +81,14 @@ export function computeCancellation(b: DocumentData, config: PricingConfig, nowM
     if (nowMs <= freeUntil) {
       return { cancellable: true, code: null, feeCents: 0, rule: "immediate_free", freeUntil: new Date(freeUntil).toISOString(), totalCents: total, message: `Annulation gratuite jusqu'à ${hhmm(new Date(freeUntil))}.` };
     }
-    const fee = Math.min(c.immediateFeeCents, total);
+    const fee = Math.min(c.immediateFeeCents, total, feeCapCents(b));
     return { cancellable: true, code: null, feeCents: fee, rule: "immediate_after_grace", freeUntil: null, totalCents: total, message: fee > 0 ? `Annuler maintenant vous coûtera ${euros(fee)}.` : "Annulation gratuite." };
   }
   const freeUntil = (departure ?? nowMs) - c.scheduledFreeHoursBefore * 3_600_000;
   if (nowMs <= freeUntil) {
     return { cancellable: true, code: null, feeCents: 0, rule: "scheduled_free", freeUntil: new Date(freeUntil).toISOString(), totalCents: total, message: `Annulation gratuite jusqu'au ${new Intl.DateTimeFormat("fr-FR", { timeZone: "Europe/Paris", day: "numeric", month: "long", hour: "2-digit", minute: "2-digit" }).format(new Date(freeUntil))}.` };
   }
-  const fee = Math.min(total, Math.round((total * c.scheduledFeePercent) / 100));
+  const fee = Math.min(total, Math.round((total * c.scheduledFeePercent) / 100), feeCapCents(b));
   return { cancellable: true, code: null, feeCents: fee, rule: "scheduled_fee", freeUntil: null, totalCents: total, message: fee > 0 ? `Annuler maintenant vous coûtera ${euros(fee)}.` : "Annulation gratuite." };
 }
 
@@ -101,8 +109,10 @@ export interface CancelResult {
 export type Actor = { kind: "client"; uid: string } | { kind: "driver_no_show"; uid: string };
 
 // Statuts de paiement pour lesquels l'annulation automatique n'est pas prise en charge.
+const NO_SHOW_LOCATION_MAX_AGE_MS = 2 * 60_000;
+const NO_SHOW_MAX_DISTANCE_M = 300;
 const UNSUPPORTED_PAYMENT = new Set(["captured"]);
-const SETTLED = new Set(["captured", "released", "none", "refunded_wallet", "fee_uncollected"]);
+const SETTLED = new Set(["captured", "released", "none", "refunded_wallet", "refunded_company", "fee_uncollected"]);
 
 export async function cancelRide(
   actor: Actor,
@@ -122,7 +132,12 @@ export async function cancelRide(
 
   await db.runTransaction(async (tx) => {
     replay = false;
-    const b = (await tx.get(ref)).data();
+    const [bookingSnap, driverSnap, locSnap] = await Promise.all([
+      tx.get(ref),
+      actor.kind === "driver_no_show" ? tx.get(db.collection("drivers").doc(actor.uid)) : Promise.resolve(null),
+      actor.kind === "driver_no_show" ? tx.get(db.collection(RIDE_LOCATIONS).doc(id)) : Promise.resolve(null),
+    ]);
+    const b = bookingSnap.data();
     const owns = actor.kind === "client" ? b?.userId === actor.uid : b?.driverId === actor.uid;
     if (!b || !owns || !clientStatusOf(b)) return fail(404, "not_found", "Course introuvable.");
 
@@ -147,11 +162,13 @@ export async function cancelRide(
     } else {
       const arrived = asTimestamp(b.driverArrivedAt)?.toMillis();
       if (b.status !== "assigned" || !arrived) return fail(409, "not_arrived", "Signalez d'abord votre arrivée sur place.");
-      const availableAt = arrived + config.cancellation.noShowWaitMinutes * 60_000;
+      // Attente décomptée à partir de l'arrivée ou de l'heure de départ prévue, si elle est postérieure.
+      const departMs = asTimestamp(b.reservationDate)?.toMillis() ?? 0;
+      const availableAt = Math.max(arrived, departMs) + config.cancellation.noShowWaitMinutes * 60_000;
       if (now.getTime() < availableAt) {
         return fail(409, "no_show_too_early", `Le client peut être déclaré absent après ${config.cancellation.noShowWaitMinutes} minutes d'attente.`, { availableAt: new Date(availableAt).toISOString() });
       }
-      fee = noShowFeeCents(totalCentsOf(b), config);
+      fee = Math.min(noShowFeeCents(totalCentsOf(b), config), feeCapCents(b));
       rule = "no_show";
     }
     // Paiements que l'application ne sait pas régler seule : l'admin traite.
@@ -159,6 +176,22 @@ export async function cancelRide(
       return fail(409, "contact_support", "Cette course ne peut pas être annulée dans l'application. Contactez-nous au +33 6 49 50 25 25.");
     }
 
+    let proof: Record<string, number> | null = null;
+    if (actor.kind === "driver_no_show") {
+      // Le chauffeur doit être actif, et sa dernière position (moins de 2 min) à moins de 300 m du départ.
+      if (!driverSnap?.exists || driverSnap.data()?.status !== "active") {
+        return fail(403, "forbidden", "Votre compte chauffeur n'est pas actif.");
+      }
+      const loc = locSnap?.data();
+      const at = loc?.ts instanceof Timestamp ? loc.ts.toMillis() : 0;
+      const d = b.departCoords;
+      const hasPoint = loc && loc.driverId === actor.uid && typeof loc.lat === "number" && typeof loc.lng === "number" && d && typeof d.lat === "number" && typeof d.lng === "number";
+      const distanceM = hasPoint ? Math.round(haversineKm({ lat: loc.lat, lng: loc.lng }, { lat: d.lat, lng: d.lng }) * 1000) : null;
+      if (distanceM === null || now.getTime() - at > NO_SHOW_LOCATION_MAX_AGE_MS || at - now.getTime() > 60_000 || distanceM > NO_SHOW_MAX_DISTANCE_M) {
+        return fail(409, "not_on_site", "Votre position doit confirmer que vous êtes sur place (à moins de 300 m du départ).");
+      }
+      proof = { distanceMeters: distanceM, locationAgeSeconds: Math.max(0, Math.round((now.getTime() - at) / 1000)) };
+    }
     const t = Timestamp.fromDate(now);
     const share = b.driverId ? driverShareOf(fee, config) : null;
     const changes: DocumentData = {
@@ -179,7 +212,7 @@ export async function cancelRide(
       actorRole: actor.kind === "client" ? "client" : "driver",
       action: actor.kind === "client" ? "ride.client_cancel" : "ride.no_show",
       bookingId: id,
-      details: { feeCents: fee, rule, paymentStatus: b.paymentStatus ?? null },
+      details: { feeCents: fee, rule, paymentStatus: b.paymentStatus ?? null, ...(proof ? { onSite: proof } : {}) },
       at: t,
     });
     before = b;
@@ -235,6 +268,19 @@ export async function settlePayment(bookingId: string, now: Date = new Date()): 
         if (pi.status === "succeeded") return await mark("captured", { paymentStatus: "captured", amountCaptured: pi.amount_received / 100 });
         throw err;
       }
+    }
+    if (b.paymentStatus === "paid_wallet" && b.paidBy === "company" && typeof b.companyId === "string" && b.companyId) {
+      // Course payée par l'entreprise : le solde de la société et le budget du membre sont recrédités.
+      const refund = total - fee;
+      if (refund > 0) {
+        await refundCompanyWalletForBooking({
+          companyId: b.companyId, memberUid: String(b.actorUid ?? b.userId), amountCents: refund, bookingId,
+          refundEventId: `cancel_refund_company_${bookingId}`,
+          debitPeriod: currentPeriodKey(asTimestamp(b.createdAt)?.toDate() ?? now),
+          description: `Annulation course ${b.reservationId ?? bookingId} — remboursement`,
+        });
+      }
+      return await mark("refunded_company", { walletRefundedCents: Math.max(0, refund) });
     }
     if (b.paymentStatus === "paid_wallet" && typeof b.userId === "string") {
       const refund = total - fee;

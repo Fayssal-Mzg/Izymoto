@@ -2,7 +2,7 @@ import { Resend } from "resend";
 
 // E-mail de confirmation d'une commande passée depuis l'appli Client, envoyé par le SERVEUR
 // (Resend) : l'appli n'a pas accès à EmailJS (navigateur). Le texte reprend les données de la
-// réservation créée par le serveur ; tout texte saisi est échappé.
+// réservation créée par le serveur ; tout texte saisi est échappé. La note libre du client n'y figure pas (donnée destinée au chauffeur).
 
 const esc = (s: string): string =>
   s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
@@ -16,7 +16,6 @@ export interface ClientOrderEmailInput {
   departureAt: Date;
   totalCents: number;
   deferredHold: boolean;
-  note: string | null;
 }
 
 const euros = (cents: number): string => `${(cents / 100).toFixed(2).replace(".", ",")} €`;
@@ -49,7 +48,6 @@ export function buildClientOrderEmail(i: ClientOrderEmailInput): { subject: stri
         <p style="margin: 0 0 6px 0;"><strong>Arrivée :</strong> ${esc(i.arrivee)}</p>
         <p style="margin: 0 0 6px 0;"><strong>Date :</strong> ${esc(when)}</p>
         <p style="margin: 0;"><strong>Prix ferme :</strong> ${esc(euros(i.totalCents))}</p>
-        ${i.note ? `<p style="margin: 6px 0 0 0;"><strong>Votre note :</strong> ${esc(i.note)}</p>` : ""}
       </div>
       <p style="font-size: 14px; color: #555;">${esc(payment)}</p>
       <p style="font-size: 14px; color: #555;">Une question ? Écrivez à <a href="mailto:contact@izymoto.com">contact@izymoto.com</a> ou appelez le +33 6 49 50 25 25.</p>

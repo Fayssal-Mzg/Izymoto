@@ -3,6 +3,10 @@ import { fail } from "@/lib/client/route";
 import { mapsKey, PARIS_CENTER } from "@/lib/client/places";
 import { coordsMatchZone } from "@/lib/client/zoneGeo";
 import { reverseCache, snap } from "@/lib/client/mapsCache";
+import { consumeMapsBudget } from "@/lib/client/mapsBudget";
+import { getAdminFirestore } from "@/lib/firebase/admin-server";
+import { Timestamp } from "firebase-admin/firestore";
+import { randomUUID } from "node:crypto";
 
 // Géocodage inverse par le serveur (Geocoding API, même clé que la recherche d'adresses) : renvoie
 // une adresse au format accepté par le devis (rue, code postal à 5 chiffres, ville) avec des
@@ -13,10 +17,27 @@ const IDF = ["75", "77", "78", "91", "92", "93", "94", "95"];
 
 export interface ReversePlace { address: string; lat: number; lng: number; postalCode: string; city: string }
 
+export const REVERSE_REF_TTL_MS = 60 * 60_000;
+export const COLLECTION_REVERSE_REFS = "clientPlaces";
+
+// Le résultat est mémorisé côté serveur sous un identifiant (`reverseId`) lié au compte : le devis
+// relit l'adresse et les coordonnées ici, jamais dans le corps de la requête (D-034).
+async function withReference(uid: string, place: ReversePlace, nowMs: number): Promise<ReversePlace & { reverseId: string }> {
+  const reverseId = randomUUID();
+  await getAdminFirestore().collection(COLLECTION_REVERSE_REFS).doc(reverseId).set({
+    uid, address: place.address, lat: place.lat, lng: place.lng, createdAt: Timestamp.fromMillis(nowMs), expiresAt: Timestamp.fromMillis(nowMs + REVERSE_REF_TTL_MS),
+  });
+  return { ...place, reverseId };
+}
+
 type Comp = { long_name?: string; types?: string[] };
 const part = (c: Comp[], t: string) => c.find((x) => x.types?.includes(t))?.long_name ?? "";
 
-export async function reverseGeocode(latRaw: string | null, lngRaw: string | null): Promise<ReversePlace> {
+export async function reverseGeocode(uid: string, latRaw: string | null, lngRaw: string | null, nowMs: number = Date.now()): Promise<ReversePlace & { reverseId: string }> {
+  return withReference(uid, await reverseLookup(latRaw, lngRaw), nowMs);
+}
+
+async function reverseLookup(latRaw: string | null, lngRaw: string | null): Promise<ReversePlace> {
   const point = { lat: Number(latRaw), lng: Number(lngRaw) };
   if (latRaw === null || lngRaw === null || latRaw === "" || lngRaw === "" || !isValidLatLng(point)) {
     return fail(400, "invalid_request", "Position invalide.");
@@ -26,6 +47,7 @@ export async function reverseGeocode(latRaw: string | null, lngRaw: string | nul
   const hit = reverseCache.get(cacheKey);
   if (hit) return hit as ReversePlace;
   const key = mapsKey();
+  await consumeMapsBudget("reverse");
   let json: { status?: string; results?: Array<{ address_components?: Comp[]; geometry?: { location?: { lat?: number; lng?: number } } }> } | null;
   try {
     const res = await fetch(`${URL_BASE}?latlng=${point.lat},${point.lng}&language=fr&region=fr&result_type=street_address|premise|route&key=${encodeURIComponent(key)}`, {

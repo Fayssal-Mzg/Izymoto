@@ -1,6 +1,7 @@
 import { decodePolyline } from "@/lib/rides/tracking";
 import type { LatLng } from "@/lib/pricing";
 import { routeCache, snap } from "@/lib/client/mapsCache";
+import { consumeMapsBudget } from "@/lib/client/mapsBudget";
 
 // Itinéraire du devis (Google Routes, clé GOOGLE_ROUTES_API_KEY côté serveur seulement).
 // Mode DRIVE : la distance qui entre dans le prix hors forfait est celle de la route
@@ -27,6 +28,7 @@ export async function computeQuoteRoute(origin: LatLng, destination: LatLng): Pr
   const cacheKey = [origin.lat, origin.lng, destination.lat, destination.lng].map((v) => snap(v, 0.001).toFixed(3)).join(",");
   const hit = routeCache.get(cacheKey);
   if (hit) return { route: hit as QuoteRoute, reason: null };
+  await consumeMapsBudget("routes");
   let res: Response;
   try {
     res = await fetch(ROUTES_URL, {

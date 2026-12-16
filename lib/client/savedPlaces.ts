@@ -44,10 +44,10 @@ export async function createPlace(uid: string, body: Record<string, unknown>) {
   const p = parse(body);
   const db = getAdminFirestore();
   return db.runTransaction(async (tx) => {
-    const all = await tx.get(col(uid));
-    // `home` / `work` : le nouveau remplace l'ancien.
-    const same = p.kind === "other" ? [] : all.docs.filter((d) => d.data().kind === p.kind);
-    if (all.size - same.length >= SAVED_PLACES_MAX) return fail(409, "limit_reached", `Vous pouvez enregistrer ${SAVED_PLACES_MAX} lieux au plus.`);
+    // Comptage par agrégation (aucun document lu) ; `home` / `work` : le nouveau remplace l'ancien.
+    const total = (await tx.get(col(uid).count())).data().count;
+    const same = p.kind === "other" ? [] : (await tx.get(col(uid).where("kind", "==", p.kind))).docs;
+    if (total - same.length >= SAVED_PLACES_MAX) return fail(409, "limit_reached", `Vous pouvez enregistrer ${SAVED_PLACES_MAX} lieux au plus.`);
     for (const d of same) tx.delete(d.ref);
     const ref = col(uid).doc();
     const data = { ...p, createdAt: Timestamp.now() };

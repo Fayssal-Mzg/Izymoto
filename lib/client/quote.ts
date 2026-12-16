@@ -20,6 +20,9 @@ import { fail } from "@/lib/client/route";
 import { QUOTE_TTL_SECONDS, type PricingConfig } from "@/lib/client/pricingConfig";
 import { computeQuoteRoute, type QuoteRoute } from "@/lib/client/routes";
 import { coordsMatchZone } from "@/lib/client/zoneGeo";
+import { PLACE_ID_RE, placeDetails } from "@/lib/client/places";
+import { COLLECTION_REVERSE_REFS } from "@/lib/client/reverse";
+import { SHORTCUTS } from "@/lib/client/shortcuts";
 
 // Devis instantané de l'appli Client (lot M4a). La formule est celle du site (`lib/pricing`) ;
 // seule la configuration serveur (supplément priorité) et la distance routière (Google Routes,
@@ -40,24 +43,51 @@ export interface Point {
 
 export type WhenInput = { mode: "now" } | { mode: "later"; at: string };
 
+// Un point du devis est une RÉFÉRENCE : l'adresse et les coordonnées sont relues par le serveur
+// (Places, géocodage inverse mémorisé ou raccourci canonique), jamais prises dans la requête (D-034).
+export type PointRef =
+  | { kind: "place"; placeId: string }
+  | { kind: "reverse"; reverseId: string }
+  | { kind: "shortcut"; shortcutId: string };
+
 export interface QuoteRequest {
-  depart: Point;
-  arrivee: Point;
+  depart: PointRef;
+  arrivee: PointRef;
   when: WhenInput;
   service: "transfer" | "mise_a_disposition";
 }
 
-const asPoint = (v: unknown, label: string): Point => {
-  const o = (v && typeof v === "object" ? v : {}) as Record<string, unknown>;
-  const address = typeof o.address === "string" ? o.address.trim() : "";
-  if (!address || address.length > 300) return fail(400, "invalid_address", `Adresse de ${label} invalide.`);
-  if (!isValidLatLng({ lat: o.lat, lng: o.lng })) return fail(400, "invalid_address", `Coordonnées de ${label} invalides.`);
-  return { address, lat: o.lat as number, lng: o.lng as number };
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+const asRef = (v: unknown, label: string): PointRef => {
+  const o = (v && typeof v === "object" && !Array.isArray(v) ? v : {}) as Record<string, unknown>;
+  const bad = () => fail(400, "invalid_address", `Adresse de ${label} invalide : sélectionnez-la dans la recherche d'adresses.`);
+  if (typeof o.placeId === "string") return PLACE_ID_RE.test(o.placeId) ? { kind: "place", placeId: o.placeId } : bad();
+  if (typeof o.reverseId === "string") return UUID_RE.test(o.reverseId) ? { kind: "reverse", reverseId: o.reverseId } : bad();
+  if (typeof o.shortcutId === "string") return SHORTCUTS.some((s) => s.id === o.shortcutId) ? { kind: "shortcut", shortcutId: o.shortcutId } : bad();
+  return bad();
 };
 
+async function resolvePoint(uid: string, ref: PointRef, now: Date): Promise<Point> {
+  if (ref.kind === "shortcut") {
+    const s = SHORTCUTS.find((x) => x.id === ref.shortcutId)!;
+    return { address: s.address, lat: s.lat, lng: s.lng };
+  }
+  if (ref.kind === "reverse") {
+    const d = (await getAdminFirestore().collection(COLLECTION_REVERSE_REFS).doc(ref.reverseId).get()).data();
+    const exp = d?.expiresAt instanceof Timestamp ? d.expiresAt.toMillis() : 0;
+    if (!d || d.uid !== uid || exp < now.getTime() || !isValidLatLng({ lat: d.lat, lng: d.lng })) {
+      return fail(400, "invalid_address", "Adresse expirée ou inconnue : recommencez la recherche.");
+    }
+    return { address: String(d.address), lat: d.lat, lng: d.lng };
+  }
+  const p = await placeDetails(ref.placeId, null, { sessionOptional: true });
+  return { address: p.address, lat: p.lat, lng: p.lng };
+}
+
 export function parseQuoteRequest(body: Record<string, unknown>): QuoteRequest {
-  const depart = asPoint(body.depart, "départ");
-  const arrivee = asPoint(body.arrivee, "arrivée");
+  const depart = asRef(body.depart, "départ");
+  const arrivee = asRef(body.arrivee, "arrivée");
   const w = (body.when && typeof body.when === "object" ? body.when : null) as Record<string, unknown> | null;
   let when: WhenInput;
   if (w?.mode === "now") when = { mode: "now" };
@@ -165,10 +195,11 @@ export interface QuoteResponse {
 
 export async function createQuote(uid: string, req: QuoteRequest, config: PricingConfig, now: Date = new Date()): Promise<QuoteResponse> {
   const departure = resolveDeparture(req.when, now);
+  const [departPoint, arriveePoint] = [await resolvePoint(uid, req.depart, now), await resolvePoint(uid, req.arrivee, now)];
   const base = {
     when: { mode: req.when.mode, departureAt: departure.at.toISOString(), immediate: departure.immediate },
-    depart: req.depart,
-    arrivee: req.arrivee,
+    depart: departPoint,
+    arrivee: arriveePoint,
     deferredHold: isDeferredHold(departure.at.toISOString(), now),
   };
   const devis = (reason: "long_distance" | "mise_a_disposition", route: QuoteRoute | null): QuoteResponse => ({
@@ -176,14 +207,14 @@ export async function createQuote(uid: string, req: QuoteRequest, config: Pricin
   });
   if (req.service === "mise_a_disposition") return devis("mise_a_disposition", null);
 
-  const origin: LatLng = { lat: req.depart.lat, lng: req.depart.lng };
-  const destination: LatLng = { lat: req.arrivee.lat, lng: req.arrivee.lng };
+  const origin: LatLng = { lat: departPoint.lat, lng: departPoint.lng };
+  const destination: LatLng = { lat: arriveePoint.lat, lng: arriveePoint.lng };
   const straightKm = haversineKm(origin, destination);
   if (straightKm > DISTANCE_MAX_KM) return fail(400, "distance_invalid", "Distance du trajet hors de la zone desservie.");
   if (straightKm < 0.1) return fail(400, "same_address", "Le départ et l'arrivée sont identiques.");
 
-  const departZone = identifierZone(req.depart.address);
-  const arriveeZone = identifierZone(req.arrivee.address);
+  const departZone = identifierZone(departPoint.address);
+  const arriveeZone = identifierZone(arriveePoint.address);
   if (!departZone || !arriveeZone) {
     return fail(400, "address_incomplete", "Adresse incomplète : précisez la rue, le code postal et la ville.");
   }
@@ -192,7 +223,7 @@ export async function createQuote(uid: string, req: QuoteRequest, config: Pricin
   }
 
   const { route, reason } = await computeQuoteRoute(origin, destination);
-  const forfaitPrice = computeClientPrice({ depart: req.depart.address, arrivee: req.arrivee.address, distanceKm: null, departureAt: departure.at }, config, now);
+  const forfaitPrice = computeClientPrice({ depart: departPoint.address, arrivee: arriveePoint.address, distanceKm: null, departureAt: departure.at }, config, now);
   let distanceKm: number | null = null;
   if (forfaitPrice.horsForfait) {
     if (!route) {
@@ -201,21 +232,25 @@ export async function createQuote(uid: string, req: QuoteRequest, config: Pricin
         : fail(502, "routes_failed", "Le calcul du prix est momentanément indisponible.");
     }
     distanceKm = Math.round(route.distanceMeters / 100) / 10;
+    // Cohérence route / ligne droite : une distance routière absurde pour ces deux points n'entre jamais dans un prix.
+    if (distanceKm <= DISTANCE_MAX_KM && (distanceKm < straightKm * 0.9 || distanceKm > straightKm * 25 + 10)) {
+      return fail(502, "routes_failed", "Le calcul du prix est momentanément indisponible.");
+    }
     if (distanceKm > DISTANCE_MAX_KM) return fail(400, "distance_invalid", "Distance du trajet hors de la zone desservie.");
     if (distanceKm >= config.longDistanceKm) return devis("long_distance", route);
   } else if (route) {
     distanceKm = Math.round(route.distanceMeters / 100) / 10;
   }
   const price = distanceKm !== null && forfaitPrice.horsForfait
-    ? computeClientPrice({ depart: req.depart.address, arrivee: req.arrivee.address, distanceKm, departureAt: departure.at }, config, now)
+    ? computeClientPrice({ depart: departPoint.address, arrivee: arriveePoint.address, distanceKm, departureAt: departure.at }, config, now)
     : forfaitPrice;
 
   const quoteId = randomUUID();
   const expiresAt = new Date(now.getTime() + QUOTE_TTL_SECONDS * 1000);
   await getAdminFirestore().collection(COLLECTION_QUOTES).doc(quoteId).set({
     uid,
-    depart: req.depart,
-    arrivee: req.arrivee,
+    depart: departPoint,
+    arrivee: arriveePoint,
     mode: req.when.mode,
     laterAt: req.when.mode === "later" ? departure.at.toISOString() : null,
     departureAt: departure.at.toISOString(),

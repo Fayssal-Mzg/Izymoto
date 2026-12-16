@@ -29,7 +29,12 @@ export async function PUT(request: Request) {
   const a = await admin(request);
   if (a instanceof NextResponse) return a;
   const body: unknown = await request.json().catch(() => null);
-  const v = validatePricingPatch(body);
+  let v: ReturnType<typeof validatePricingPatch>;
+  try {
+    v = validatePricingPatch(body);
+  } catch {
+    v = { ok: false, error: "Corps invalide." };
+  }
   if (!v.ok) return NextResponse.json({ error: v.error, code: "invalid_settings" }, { status: 400 });
   try {
     return NextResponse.json({ config: await updatePricingConfig(a.uid, v.patch) });

@@ -17,7 +17,7 @@ import { resetRateMemoryForTests } from "@/lib/client/rateLimit";
 import { computeClientPrice } from "@/lib/client/quote";
 import { DEFAULT_PRICING_CONFIG } from "@/lib/client/pricingConfig";
 import { futureParisDate, jsonRequest, resetEmulators } from "./helpers";
-import { db, installGoogleMock, mkClient, PLACES, POLY, routesOk, seedDriver, type TestClient } from "./client-helpers";
+import { db, installGoogleMock, mkClient, PLACES, POLY, registerPlace, routesOk, seedDriver, warmPlacesCache, type TestClient } from "./client-helpers";
 
 let google: ReturnType<typeof installGoogleMock>;
 let routesHandler: Parameters<typeof installGoogleMock>[0];
@@ -307,6 +307,7 @@ describe("devis : cas particuliers et refus", () => {
     expect(google.calls).toHaveLength(0);
   });
   it("forfait sans clé Routes : prix ferme, route null ; hors forfait -> 503 routes_unavailable", async () => {
+    warmPlacesCache();
     delete process.env.GOOGLE_ROUTES_API_KEY;
     delete process.env.GOOGLE_MAPS_SERVER_API_KEY;
     const c = await mkClient("c");
@@ -326,20 +327,20 @@ describe("devis : cas particuliers et refus", () => {
   });
   it("adresse incohérente avec sa position (forfait Orly annoncé, coordonnées à Roissy) -> 400 address_mismatch", async () => {
     const c = await mkClient("c");
-    const res = await quote(c, body(PLACES.rivoli, { ...PLACES.orly, lat: PLACES.cdg.lat, lng: PLACES.cdg.lng }));
+    const res = await quote(c, body(PLACES.rivoli, registerPlace("orlyroissy", { ...PLACES.orly, lat: PLACES.cdg.lat, lng: PLACES.cdg.lng })));
     expect(res.status).toBe(400);
     expect((await res.json()).code).toBe("address_mismatch");
   });
   it("adresse sans code postal -> 400 address_incomplete ; départ = arrivée -> 400 same_address", async () => {
     const c = await mkClient("c");
-    let res = await quote(c, body({ ...PLACES.rivoli, address: "Rue de Rivoli, Paris" }, PLACES.orly));
+    let res = await quote(c, body(registerPlace("sanscp", { ...PLACES.rivoli, address: "Rue de Rivoli, Paris" }), PLACES.orly));
     expect((await res.json()).code).toBe("address_incomplete");
     res = await quote(c, body(PLACES.rivoli, PLACES.rivoli));
     expect((await res.json()).code).toBe("same_address");
   });
   it("distance absurde (> 250 km) -> 400 distance_invalid", async () => {
     const c = await mkClient("c");
-    const res = await quote(c, body(PLACES.rivoli, { address: "Place Bellecour, 69002 Lyon", lat: 45.757, lng: 4.832 }));
+    const res = await quote(c, body(PLACES.rivoli, registerPlace("lyon", { address: "Place Bellecour, 69002 Lyon", lat: 45.757, lng: 4.832 })));
     expect(res.status).toBe(400);
     expect((await res.json()).code).toBe("distance_invalid");
   });
@@ -364,7 +365,7 @@ describe("devis : cas particuliers et refus", () => {
   });
   it("corps invalides -> 400", async () => {
     const c = await mkClient("c");
-    for (const b of [null, [], {}, { depart: PLACES.rivoli }, body({ address: "", lat: 1, lng: 1 }, PLACES.orly), body({ address: "x 75001", lat: "a", lng: 1 }, PLACES.orly)]) {
+    for (const b of [null, [], {}, { depart: PLACES.rivoli }, body({ address: "", lat: 1, lng: 1 }, PLACES.orly), body({ address: "x 75001", lat: 1, lng: 1 }, PLACES.orly), body({ placeId: 12 }, PLACES.orly)]) {
       expect((await quote(c, b)).status, JSON.stringify(b)).toBe(400);
     }
   });
@@ -383,8 +384,13 @@ describe("géocodage inverse et raccourcis", () => {
     const res = await rev(c, "?lat=48.8556&lng=2.3606");
     expect(res.status).toBe(200);
     const { place } = await res.json();
-    expect(place).toEqual({ address: "10 Rue de Rivoli, 75001 Paris", lat: 48.8556, lng: 2.3606, postalCode: "75001", city: "Paris" });
-    expect((await quote(c, body(place, PLACES.orly))).status).toBe(200);
+    expect(place).toEqual({ address: "10 Rue de Rivoli, 75001 Paris", lat: 48.8556, lng: 2.3606, postalCode: "75001", city: "Paris", reverseId: expect.stringMatching(/^[0-9a-f-]{36}$/) });
+    const q = await quote(c, body({ reverseId: place.reverseId }, PLACES.orly));
+    expect(q.status).toBe(200);
+    expect((await q.json()).depart).toEqual({ address: place.address, lat: place.lat, lng: place.lng });
+    // Identifiant d'un autre compte : refusé.
+    const other = await mkClient("o");
+    expect((await quote(other, body({ reverseId: place.reverseId }, PLACES.orly))).status).toBe(400);
   });
   it("sans jeton 401 ; position invalide 400 ; hors Île-de-France 404 ; sans clé 503", async () => {
     routesHandler = () => geo();
@@ -414,7 +420,7 @@ describe("géocodage inverse et raccourcis", () => {
     const c = await mkClient("c");
     const j = await (await call(getConfig as any, c.token, undefined, "GET")).json();
     expect(j.shortcuts.map((s: any) => s.id)).toEqual(expect.arrayContaining(["cdg", "orly", "gare-du-nord", "gare-de-lyon"]));
-    for (const s of j.shortcuts) expect((await quote(c, body(s, PLACES.rivoli.address === s.address ? PLACES.orly : PLACES.rivoli))).status, s.name).toBe(200);
+    for (const s of j.shortcuts) expect((await quote(c, body({ shortcutId: s.id }, PLACES.rivoli.address === s.address ? PLACES.orly : PLACES.rivoli))).status, s.name).toBe(200);
   });
 });
 

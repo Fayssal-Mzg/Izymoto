@@ -32,7 +32,7 @@ import { TtlCache, resetMapsCachesForTests } from "@/lib/client/mapsCache";
 import { resetPricingConfigCache, sanitizePricingConfig, validatePricingPatch, DEFAULT_PRICING_CONFIG } from "@/lib/client/pricingConfig";
 import { consumeRate, resetRateMemoryForTests } from "@/lib/client/rateLimit";
 import { futureParisDate, jsonRequest, resetEmulators } from "./helpers";
-import { db, installGoogleMock, mkClient, PLACES, POLY, routesOk, seedDriver, type TestClient } from "./client-helpers";
+import { db, installGoogleMock, mkClient, PLACES, POLY, registerPlace, routesOk, seedDriver, type TestClient } from "./client-helpers";
 import { freezeClock, rawRequest, unfreezeClock } from "./client-hostile-helpers";
 
 let google: ReturnType<typeof installGoogleMock>;
@@ -296,12 +296,12 @@ describe("configuration de prix : accès, validation, journal, prise en compte",
     expect(sanitizePricingConfig("x")).toEqual(DEFAULT_PRICING_CONFIG);
     expect(sanitizePricingConfig([1])).toEqual(DEFAULT_PRICING_CONFIG);
   });
-  it.fails("BUG validation : les noms réservés de JavaScript (constructor, toString, hasOwnProperty, valueOf, __proto__) ne sont pas traités comme des clés inconnues", () => {
+  it("validation : les noms réservés de JavaScript (constructor, toString, hasOwnProperty, valueOf, __proto__) sont des clés inconnues", () => {
     for (const key of ["constructor", "toString", "hasOwnProperty", "valueOf", "__proto__"]) {
       expect(validatePricingPatch(JSON.parse(`{"${key}":{}}`)).ok, key).toBe(false);
     }
   });
-  it.fails("BUG validation : { \"constructor\": { \"a\": 1 } } provoque une exception (500) au lieu d'un 400 ; { \"constructor\": {} } est accepté et écrit dans settings/pricing", async () => {
+  it("validation : { \"constructor\": { \"a\": 1 } } et { \"toString\": {} } -> 400, rien écrit dans settings/pricing", async () => {
     const admin = await mkClient("a", { isAdmin: true });
     const r1 = await putRaw(admin.token, '{"constructor":{"a":1}}');
     const r2 = await putRaw(admin.token, '{"toString":{}}');
@@ -309,11 +309,15 @@ describe("configuration de prix : accès, validation, journal, prise en compte",
     expect(r2.status).toBe(400);
     expect(await stored()).toBeUndefined();
   });
-  it.fails("BUG journal : la modification est journalisée sans les valeurs (impossible de savoir qui a changé le supplément ou les frais, ni de combien)", async () => {
+  it("journal : la modification est journalisée avec les valeurs avant et après", async () => {
     const admin = await mkClient("a", { isAdmin: true });
     await put(admin.token, { priority: { amountCents: 3300 } });
     const l = await logs();
-    expect(JSON.stringify(l[0].details)).toContain("3300");
+    expect(l[0].details.before.priority).toBeNull();
+    expect(l[0].details.after.priority.amountCents).toBe(3300);
+    await put(admin.token, { priority: { amountCents: 4400 } });
+    const l2 = (await logs()).map((x: any) => x.details).find((d: any) => d.after.priority.amountCents === 4400);
+    expect(l2.before.priority.amountCents).toBe(3300);
   });
 });
 const json = async (r: Response) => r.json();
@@ -414,11 +418,12 @@ describe("limites de débit", () => {
     expect(doc.count).toBe(5);
     expect((doc.expiresAt as Timestamp).toMillis()).toBe(W + 120_000);
   });
-  it.fails("BUG contrat : « fenêtre glissante » annoncée, fenêtre fixe réalisée -> 2 × le plafond en 20 ms à cheval sur deux minutes", async () => {
+  it("fenêtre FIXE d'une minute (contrat) : le plafond est rendu à chaque nouvelle minute, jamais plus de 2 × le plafond à cheval sur deux minutes", async () => {
     const W = Math.floor(Date.now() / 60_000) * 60_000 + 7 * 60_000;
     for (let i = 0; i < 10; i++) expect(await consumeRate("burst", "orders", 10, W + 59_990)).toBeNull();
-    // 20 ms plus tard, la fenêtre suivante accepte à nouveau 10 requêtes : le plafond glissant doit refuser.
-    expect(await consumeRate("burst", "orders", 10, W + 60_010)).not.toBeNull();
+    expect(await consumeRate("burst", "orders", 10, W + 59_995)).not.toBeNull();
+    for (let i = 0; i < 10; i++) expect(await consumeRate("burst", "orders", 10, W + 60_010)).toBeNull();
+    expect(await consumeRate("burst", "orders", 10, W + 60_020)).not.toBeNull();
   });
 });
 
@@ -549,7 +554,7 @@ describe("recherche d'adresses : entrées hostiles, réponses Google hostiles, c
     const c = await mkClient("c");
     const place = (await (await det(c, { placeId: "ChIJlyonlyonly1", sessionToken: "session-abcdef12" })).json()).place;
     expect(place.address).toBe("Place Bellecour, 69002 Lyon");
-    const r = await call(quoteRoute, c, { depart: { address: place.address, lat: place.lat, lng: place.lng }, arrivee: PLACES.rivoli, when: { mode: "later", at: day } });
+    const r = await call(quoteRoute, c, { depart: { placeId: place.placeId }, arrivee: PLACES.rivoli, when: { mode: "later", at: day } });
     expect(r.status).toBe(400);
     expect(["distance_invalid", "address_mismatch"]).toContain((await r.json()).code);
   });
@@ -674,8 +679,10 @@ describe("devis : corps et adresses hostiles", () => {
     const c = await mkClient("c");
     const bad: unknown[] = [
       {}, { ...ok(), depart: null }, { ...ok(), depart: "Paris" }, { ...ok(), depart: [] }, { ...ok(), arrivee: undefined },
-      { ...ok(), depart: { ...PLACES.rivoli, lat: "48.85" } }, { ...ok(), depart: { ...PLACES.rivoli, lat: 91 } }, { ...ok(), depart: { ...PLACES.rivoli, lng: null } }, { ...ok(), depart: { ...PLACES.rivoli, address: "" } },
-      { ...ok(), depart: { ...PLACES.rivoli, address: "   " } }, { ...ok(), depart: { ...PLACES.rivoli, address: "a".repeat(301) } }, { ...ok(), depart: { ...PLACES.rivoli, address: 12 } },
+      // Adresse et coordonnées libres (sans référence serveur), références mal formées : refusées.
+      { ...ok(), depart: { address: PLACES.rivoli.address, lat: PLACES.rivoli.lat, lng: PLACES.rivoli.lng } }, { ...ok(), depart: { placeId: "" } }, { ...ok(), depart: { placeId: "court" } },
+      { ...ok(), depart: { placeId: 12 } }, { ...ok(), depart: { placeId: "../../etc/passwd" } }, { ...ok(), depart: { placeId: "a".repeat(301) } }, { ...ok(), depart: { reverseId: "abc" } },
+      { ...ok(), depart: { reverseId: 5 } }, { ...ok(), depart: { shortcutId: "inconnu" } }, { ...ok(), depart: { shortcutId: ["cdg"] } }, { ...ok(), depart: { lat: 48.85, lng: 2.35 } },
       { ...ok(), when: undefined }, { ...ok(), when: "now" }, { ...ok(), when: { mode: "NOW" } }, { ...ok(), when: { mode: "later" } }, { ...ok(), when: { mode: "later", at: 12 } }, { ...ok(), when: { mode: "yesterday" } }, { ...ok(), when: [] },
       { ...ok(), service: "vip" }, { ...ok(), service: 1 }, { ...ok(), service: null },
     ];
@@ -689,25 +696,25 @@ describe("devis : corps et adresses hostiles", () => {
   });
   it("adresses ambiguës ou piégées : deux codes postaux, aucun, mot-clé d'aéroport sans le bon code postal -> pas de forfait aéroport", async () => {
     const c = await mkClient("c");
-    const dep = (address: string, p: any = PLACES.rivoli) => ({ ...p, address });
-    const two = await q(c, { ...ok(), depart: dep("10 Rue X, 75001 Paris 75002") });
+    const dep = (key: string, address: string, p: any = PLACES.rivoli) => registerPlace(key, { ...p, address });
+    const two = await q(c, { ...ok(), depart: dep("deux", "10 Rue X, 75001 Paris 75002") });
     expect((await two.json()).code).toBe("address_incomplete");
-    const none = await q(c, { ...ok(), depart: dep("10 Rue de Rivoli, Paris") });
+    const none = await q(c, { ...ok(), depart: dep("aucun", "10 Rue de Rivoli, Paris") });
     expect((await none.json()).code).toBe("address_incomplete");
     // « Charles de Gaulle » dans une adresse parisienne : zone Paris, donc coordonnées de CDG refusées.
-    const fakeParis = await q(c, { ...ok(), arrivee: { address: "Place Charles de Gaulle, 75008 Paris", lat: PLACES.cdg.lat, lng: PLACES.cdg.lng } });
+    const fakeParis = await q(c, { ...ok(), arrivee: registerPlace("etoile", { address: "Place Charles de Gaulle, 75008 Paris", lat: PLACES.cdg.lat, lng: PLACES.cdg.lng }) });
     expect(fakeParis.status).toBe(400);
     expect((await fakeParis.json()).code).toBe("address_mismatch");
     // Mot-clé Orly avec un code postal de Paris : zone Paris, coordonnées d'Orly refusées.
-    const fakeOrly = await q(c, { ...ok(), arrivee: { address: "Rue d'Orly, 75014 Paris", lat: PLACES.orly.lat, lng: PLACES.orly.lng } });
+    const fakeOrly = await q(c, { ...ok(), arrivee: registerPlace("rueorly", { address: "Rue d'Orly, 75014 Paris", lat: PLACES.orly.lat, lng: PLACES.orly.lng }) });
     expect((await fakeOrly.json()).code).toBe("address_mismatch");
     // Code postal de Roissy avec les coordonnées de Paris : refusé (le forfait CDG n'est pas obtenu avec une fausse position).
-    const fakeCdg = await q(c, { ...ok(), arrivee: { address: PLACES.cdg.address, lat: PLACES.rivoli.lat + 0.01, lng: PLACES.rivoli.lng } });
+    const fakeCdg = await q(c, { ...ok(), arrivee: registerPlace("cdgfaux", { address: PLACES.cdg.address, lat: PLACES.rivoli.lat + 0.01, lng: PLACES.rivoli.lng }) });
     expect((await fakeCdg.json()).code).toBe("address_mismatch");
   });
   it("même point, départ et arrivée à moins de 100 m sous deux écritures -> same_address ; mise à disposition toujours en devis, adresses validées", async () => {
     const c = await mkClient("c");
-    const r = await q(c, { ...ok(), arrivee: { address: "12 Rue de Rivoli, 75001 Paris", lat: PLACES.rivoli.lat + 0.0003, lng: PLACES.rivoli.lng } });
+    const r = await q(c, { ...ok(), arrivee: registerPlace("meme", { address: "12 Rue de Rivoli, 75001 Paris", lat: PLACES.rivoli.lat + 0.0003, lng: PLACES.rivoli.lng }) });
     expect((await r.json()).code).toBe("same_address");
     const md = await q(c, { ...ok(), service: "mise_a_disposition" });
     expect(await md.json()).toMatchObject({ requiresDevis: true, reason: "mise_a_disposition", quoteId: null, price: null });

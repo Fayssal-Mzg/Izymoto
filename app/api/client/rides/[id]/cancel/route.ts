@@ -15,6 +15,7 @@ export const POST = clientRoute<{ id: string }>(
   "client/rides/cancel",
   async ({ request, client, params }) => {
     const body = await readJsonObject(request, true);
+    if (body.dryRun !== undefined && typeof body.dryRun !== "boolean") return fail(400, "invalid_request", "dryRun doit être un booléen.");
     if (body.dryRun === true) return previewCancellation(client.uid, params.id);
     const expected = body.expectedFeeCents;
     if (expected !== undefined && expected !== null && (typeof expected !== "number" || !Number.isFinite(expected))) {

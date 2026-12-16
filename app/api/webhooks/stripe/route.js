@@ -13,6 +13,8 @@ import { sendReviewRequestEmail } from "@/lib/emails/reviewRequestEmail";
 import { recordAuthorizedHold } from "@/lib/payments/deferredHold";
 import { refreshRidePoolSafe } from "@/lib/rides/pool";
 import { notifyClientRideCancelled, notifyRidesAvailable } from "@/lib/push/events";
+import { finalizeFromWebhook } from "@/lib/client/orders";
+import { liveStripeKeyOutsideProduction } from "@/lib/client/route";
 
 // Webhook Stripe — source unique de vérité pour les transitions de statut.
 // Côtés client/admin appellent les endpoints (capture/cancel/increment) puis
@@ -241,6 +243,15 @@ export async function POST(request) {
 
       case "payment_intent.amount_capturable_updated":
         if (isWalletRecharge) break; // wallet = capture immédiate, pas de hold
+        // M4a : intention de l'appli Client autorisée sans appel à `finalize` -> la réservation est
+        // créée ici (même chemin idempotent, verrou paymentClaims). Clé live refusée hors production.
+        if (obj.metadata?.source === "client_app") {
+          if (liveStripeKeyOutsideProduction()) {
+            console.error("[stripe-webhook] clé Stripe de production refusée hors production : intention de l'appli ignorée.");
+            break;
+          }
+          await finalizeFromWebhook(obj);
+        }
         // Le hold est actif côté Stripe → la course peut désormais être
         // proposée au pool des chauffeurs (FCFS). Au stade "amount_capturable_updated"
         // la course n'a jamais pu être acceptée (booking encore en "pending"),

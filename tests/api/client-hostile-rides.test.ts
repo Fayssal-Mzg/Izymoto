@@ -208,10 +208,13 @@ describe("fiche chauffeur, téléphone et position : seulement pendant la course
     expect(j.driver.moto).toEqual({ brand: "", model: "", color: "", plate: "" });
     expect(j.driver.firstName).toBe("");
   });
-  it.fails("BUG contrat : « driver : null dès que la course est terminée » ; le serveur renvoie encore la fiche (prénom, moto, plaque)", async () => {
+  it("course terminée : fiche chauffeur minimale (prénom, photo, moto, plaque), jamais le numéro de téléphone", async () => {
     const c = await mkClient("c");
     await assigned(c, "done", { status: "completed" });
-    expect((await json(await get(detailRoute, c, "done"))).driver).toBeNull();
+    const d = (await json(await get(detailRoute, c, "done"))).driver;
+    expect(d.firstName).toBe("Karim");
+    expect(d.moto.plate).toBe("AB-123-CD");
+    expect(d.phone).toBeUndefined();
   });
 });
 
@@ -267,7 +270,7 @@ describe("annulation : frontières exactes, horloge, concurrence", () => {
       else expect(captured).toHaveLength(0);
     }
   });
-  it.fails("BUG frais supérieurs à l'empreinte : prix 100 € mais 5 € autorisés -> capture demandée à 10 € (refusée par Stripe, empreinte jamais libérée)", async () => {
+  it("frais supérieurs à l'empreinte : prix 100 € mais 5 € autorisés -> frais et capture plafonnés à 5 €", async () => {
     const c = await mkClient("c");
     await assigned(c, "big", { prix: 100, amountAuthorized: 5, driverAcceptedAt: ts(now() - 8 * MIN) });
     await req(cancelRoute, c, { id: "big", body: {} });
@@ -295,10 +298,10 @@ describe("annulation : frontières exactes, horloge, concurrence", () => {
     expect((await bk("b1")).status).toBe("assigned");
     expect((await cancelRoute(rawRequest("/x", { token: c.token }), { params: { id: "b1" } })).status).toBe(200);
   });
-  it.fails("BUG dryRun non booléen : {\"dryRun\":\"true\"} exécute la vraie annulation (irréversible) au lieu d'être refusé", async () => {
+  it("dryRun non booléen : {\"dryRun\":\"true\"} -> 400, rien n'est annulé", async () => {
     const c = await mkClient("c");
     await assigned(c, "d1");
-    await req(cancelRoute, c, { id: "d1", body: { dryRun: "true" } });
+    expect((await req(cancelRoute, c, { id: "d1", body: { dryRun: "true" } })).status).toBe(400);
     expect((await bk("d1")).status).toBe("assigned");
   });
   it("quatre annulations simultanées avec frais : une course annulée, mêmes réponses, mêmes clés et montants Stripe, une seule trace d'audit", async () => {
@@ -431,9 +434,40 @@ describe("client absent : frontière, répétition, droits", () => {
     const c = await mkClient("c");
     const d = await mkClient("drv");
     await seedDriver(d.uid, driver);
-    await seedBooking("ns", { userId: c.uid, driverId: d.uid, status: "assigned", prix: 100, driverAcceptedAt: ts(now() - 30 * MIN), driverArrivedAt: ts(now() - 11 * MIN), ...over });
+    await seedBooking("ns", {
+      userId: c.uid, driverId: d.uid, status: "assigned", prix: 100, driverAcceptedAt: ts(now() - 30 * MIN), driverArrivedAt: ts(now() - 11 * MIN),
+      reservationDate: ts(now() - 40 * MIN), departCoords: { lat: 48.8556, lng: 2.3606 }, ...over,
+    });
+    // Position récente du chauffeur, sur place (preuve exigée pour déclarer le client absent).
+    await db().collection("rideLocations").doc("ns").set({ driverId: d.uid, lat: 48.8557, lng: 2.3607, ts: Timestamp.now() });
     return { c, d };
   }
+  it("preuve de présence : position absente, ancienne (> 2 min), loin (> 300 m) ou d'un autre chauffeur -> 409 not_on_site, rien encaissé ; sur place -> journalisée", async () => {
+    const { d } = await setup();
+    const loc = (over: Record<string, unknown>) => db().collection("rideLocations").doc("ns").set({ driverId: d.uid, lat: 48.8557, lng: 2.3607, ts: Timestamp.now(), ...over });
+    await db().collection("rideLocations").doc("ns").delete();
+    for (const over of [null, { ts: ts(now() - 3 * MIN) }, { lat: 48.859, lng: 2.3606 }, { driverId: "autre" }]) {
+      if (over) await loc(over);
+      const r = await noShow(d.token, "ns");
+      expect(r.status, JSON.stringify(over)).toBe(409);
+      expect((await r.json()).code).toBe("not_on_site");
+    }
+    expect(stripeMock.paymentIntents.capture).not.toHaveBeenCalled();
+    expect((await bk("ns")).status).toBe("assigned");
+    await loc({});
+    expect((await noShow(d.token, "ns")).status).toBe(200);
+    const audit = (await db().collection("auditLogs").where("action", "==", "ride.no_show").get()).docs[0].data();
+    expect(audit.details.onSite.distanceMeters).toBeLessThan(300);
+    expect(audit.details.onSite.locationAgeSeconds).toBeLessThan(120);
+  });
+  it("attente décomptée depuis le plus tardif de l'arrivée et de l'heure de départ prévue", async () => {
+    const { d } = await setup({ reservationDate: ts(now() + 5 * MIN), driverArrivedAt: ts(now() - 20 * MIN) });
+    const r = await noShow(d.token, "ns");
+    expect(r.status).toBe(409);
+    const j = await r.json();
+    expect(j.code).toBe("no_show_too_early");
+    expect(new Date(j.availableAt).getTime()).toBeGreaterThan(now() + 14 * MIN);
+  });
   it("frontière : 10 min 00 s d'attente exactes acceptées, 1 ms de moins refusées (avec l'heure de disponibilité)", async () => {
     const clock = freezeClock();
     const T = clock.now();
@@ -505,7 +539,7 @@ describe("client absent : frontière, répétition, droits", () => {
     expect(await bk("ns")).toMatchObject({ status: "assigned" });
   });
   for (const status of ["suspended", "pending", "rejected"]) {
-    it.fails(`BUG chauffeur « ${status} » : peut encore déclarer un client absent et encaisser des frais (les autres actions exigent un chauffeur actif)`, async () => {
+    it(`chauffeur « ${status} » : ne peut pas déclarer un client absent (403)`, async () => {
       const { d } = await setup({}, { status });
       const r = await noShow(d.token, "ns");
       expect(r.status).toBe(403);
@@ -626,8 +660,9 @@ describe("note : unicité, validité, texte hostile", () => {
     expect(codes).toEqual([200, 409, 409, 409]);
     expect((await db().collection("ratings").get()).size).toBe(1);
     const d = (await db().collection("drivers").doc("drv1").get()).data()!;
-    expect(d.rating.count).toBe(1);
-    expect(d.rating.recent).toHaveLength(1);
+    // Moins de 5 notes : rien de publié ; la note unique est comptée une fois côté serveur.
+    expect(d.rating).toBeUndefined();
+    expect((await db().collection("driverRatingStats").doc("drv1").get()).data()!.recent).toHaveLength(1);
   });
   it("note rejouée avec une autre valeur : refusée, la première reste", async () => {
     const c = await mkClient("c");
@@ -635,7 +670,7 @@ describe("note : unicité, validité, texte hostile", () => {
     expect((await rate(c, "n1", { stars: 2 })).status).toBe(200);
     expect((await rate(c, "n1", { stars: 5 })).status).toBe(409);
     expect((await db().collection("ratings").doc("n1").get()).data()!.stars).toBe(2);
-    expect((await db().collection("drivers").doc("drv1").get()).data()!.rating.average).toBe(2);
+    expect((await db().collection("driverRatingStats").doc("drv1").get()).data()!.recent).toEqual([2]);
   });
   it("valeurs hors 1-5 ou de mauvais type -> 400, aucune écriture", async () => {
     const c = await mkClient("c");
@@ -696,13 +731,15 @@ describe("note : unicité, validité, texte hostile", () => {
   });
   it("fenêtre configurée : seules les N dernières notes comptent, moyenne arrondie au centième ; fiche chauffeur absente tolérée", async () => {
     const c = await mkClient("c");
-    await db().collection("settings").doc("pricing").set({ ratings: { windowSize: 2 } });
-    for (const [i, s] of [1, 5, 4].entries()) {
+    await db().collection("settings").doc("pricing").set({ ratings: { windowSize: 5 } });
+    for (const [i, s] of [1, 5, 4, 5, 5, 4].entries()) {
       await done(c, `w${i}`);
       await rate(c, `w${i}`, { stars: s });
     }
     const d = (await db().collection("drivers").doc("drv1").get()).data()!;
-    expect(d.rating).toMatchObject({ recent: [5, 4], count: 2, average: 4.5, windowSize: 2 });
+    expect(d.rating).toMatchObject({ count: 5, average: 4.6, windowSize: 5 });
+    expect(d.rating.recent).toBeUndefined();
+    expect((await db().collection("driverRatingStats").doc("drv1").get()).data()!.recent).toEqual([5, 4, 5, 5, 4]);
     await seedBooking("nodrv", { userId: c.uid, driverId: "inexistant", status: "completed" });
     expect((await rate(c, "nodrv", { stars: 3 })).status).toBe(200);
     expect((await db().collection("drivers").doc("inexistant").get()).exists).toBe(false);

@@ -1,7 +1,7 @@
 import { Timestamp, type DocumentData } from "firebase-admin/firestore";
 import type Stripe from "stripe";
 import { stripe } from "@/lib/stripe-server";
-import { getAdminFirestore } from "@/lib/firebase/admin-server";
+import { getAdminAuth, getAdminFirestore } from "@/lib/firebase/admin-server";
 import { PAYMENT_INTENT_ID_RE, acquireClaim, abandonClaim, finishClaimInTransaction, readClaim, rejectClaim } from "@/lib/payments/claims";
 import { getOrCreateStripeCustomer, holdScheduledFor, isDeferredHold, SETUP_INTENT_ID_RE } from "@/lib/payments/deferredHold";
 import { refreshRidePoolSafe, syncRidePoolInTx } from "@/lib/rides/pool";
@@ -10,6 +10,8 @@ import { sendClientOrderEmail } from "@/lib/emails/clientOrderEmail";
 import { ClientApiError, fail, type ClientContext } from "@/lib/client/route";
 import { getPricingConfig } from "@/lib/client/pricingConfig";
 import { COLLECTION_QUOTES, computeClientPrice, rideKindFor, type RideKind } from "@/lib/client/quote";
+import { clientStatusOf, type ClientRideStatus } from "@/lib/client/rides";
+import { isPhoneVerifiedProfile } from "@/lib/client/phone";
 
 // Commande depuis l'appli Client (lot M4a) : le prix est RECALCULÉ ici à partir du devis stocké
 // (jamais depuis l'appli), l'empreinte est posée comme sur le site (capture manuelle) sur le
@@ -135,6 +137,9 @@ export async function createOrder(client: ClientContext, body: Record<string, un
 
   const phone = typeof client.user?.phoneNumber === "string" ? client.user.phoneNumber.replace(/\D/g, "") : "";
   if (phone.length < 6) return fail(400, "phone_required", "Renseignez votre numéro de téléphone dans votre profil pour commander.");
+  if (!isPhoneVerifiedProfile(client.user)) {
+    return fail(409, "phone_not_verified", "Vérifiez votre numéro de téléphone par SMS pour commander.");
+  }
 
   // Prix recalculé à l'instant de la commande, depuis des données stockées par le serveur.
   const immediate = q.mode === "now";
@@ -226,7 +231,7 @@ export async function createOrder(client: ClientContext, body: Record<string, un
 export interface FinalizeResult {
   bookingId: string;
   reservationId: string;
-  status: "searching";
+  status: ClientRideStatus;
   paymentStatus: string;
 }
 
@@ -238,7 +243,7 @@ function bookingFor(client: ClientContext, orderId: string, q: DocumentData, o: 
     userId: client.uid,
     email: client.email ?? null,
     name: displayName.slice(0, 200) || (client.email ?? ""),
-    phone: String(client.user?.phoneNumber ?? "").slice(0, 40),
+    phone: String(client.user?.phoneVerifiedNumber ?? "").slice(0, 40),
     depart: q.depart.address,
     arrivee: q.arrivee.address,
     departCoords: { lat: q.depart.lat, lng: q.depart.lng },
@@ -285,7 +290,6 @@ async function sendConfirmationOnce(bookingRef: FirebaseFirestore.DocumentRefere
       departureAt: (claimed.reservationDate as Timestamp).toDate(),
       totalCents: o.totalCents,
       deferredHold: o.deferred,
-      note: claimed.notes ?? null,
     });
   } catch (err) {
     console.error("[client/orders] e-mail de confirmation non envoyé :", err);
@@ -314,6 +318,40 @@ export async function finalizeOrder(client: ClientContext, orderId: unknown, now
   if (pi.metadata?.userId !== client.uid || pi.metadata?.quoteId !== orderId || pi.amount !== o.totalCents) {
     return conflict("order_inconsistent", "Commande incohérente avec le paiement.");
   }
+  return finalizeCard(client, orderId, q, o, pi, now);
+}
+
+// Webhook `amount_capturable_updated` d'une intention de l'appli : la réservation est créée même si
+// l'appli n'a jamais appelé `finalize` (appli fermée après la saisie de la carte). Même chemin
+// idempotent (verrou `paymentClaims`), aucune erreur remontée au webhook.
+export async function finalizeFromWebhook(pi: Stripe.PaymentIntent, now: Date = new Date()): Promise<void> {
+  try {
+    const uid = pi.metadata?.userId;
+    const orderId = pi.metadata?.quoteId;
+    if (pi.metadata?.source !== "client_app" || typeof uid !== "string" || !uid || typeof orderId !== "string" || !QUOTE_ID_RE.test(orderId)) return;
+    if (pi.status !== "requires_capture" || !PAYMENT_INTENT_ID_RE.test(pi.id)) return;
+    const q = (await quoteRef(orderId).get()).data();
+    const o = q?.order as StoredOrder | undefined;
+    if (!q || q.uid !== uid || !o || o.kind !== "payment" || o.intentId !== pi.id || pi.amount !== o.totalCents) return;
+    const user = (await getAdminFirestore().collection("users").doc(uid).get()).data();
+    const authUser = await getAdminAuthUser(uid);
+    const client: ClientContext = { uid, email: authUser?.email ?? (typeof user?.email === "string" ? user.email : null), emailVerified: !!authUser?.emailVerified, user };
+    await finalizeCard(client, orderId, q, o, pi, now);
+  } catch (err) {
+    if (!(err instanceof ClientApiError)) console.error("[client/orders] finalisation par webhook :", err);
+  }
+}
+
+async function getAdminAuthUser(uid: string): Promise<{ email?: string | null; emailVerified?: boolean } | null> {
+  try {
+    return await getAdminAuth().getUser(uid);
+  } catch {
+    return null;
+  }
+}
+
+async function finalizeCard(client: ClientContext, orderId: string, q: DocumentData, o: StoredOrder, pi: Stripe.PaymentIntent, now: Date): Promise<FinalizeResult> {
+  const db = getAdminFirestore();
   const bookingRef = db.collection("bookings").doc(`card_${pi.id}`);
 
   const replay = async (): Promise<FinalizeResult> => {
@@ -322,7 +360,7 @@ export async function finalizeOrder(client: ClientContext, orderId: unknown, now
       return conflict("order_inconsistent", "Réservation incohérente avec ce paiement.");
     }
     await sendConfirmationOnce(bookingRef, o);
-    return { bookingId: bookingRef.id, reservationId: String(b.reservationId ?? ""), status: "searching", paymentStatus: String(b.paymentStatus ?? "authorized") };
+    return { bookingId: bookingRef.id, reservationId: String(b.reservationId ?? ""), status: clientStatusOf(b) ?? "searching", paymentStatus: String(b.paymentStatus ?? "authorized") };
   };
 
   if (pi.status !== "requires_capture") {
@@ -412,7 +450,7 @@ async function finalizeSetup(client: ClientContext, orderId: string, q: Document
       return conflict("order_inconsistent", "Réservation incohérente avec ce paiement.");
     }
     await sendConfirmationOnce(bookingRef, o);
-    return { bookingId: bookingRef.id, reservationId: String(b.reservationId ?? ""), status: "searching", paymentStatus: String(b.paymentStatus ?? "card_saved") };
+    return { bookingId: bookingRef.id, reservationId: String(b.reservationId ?? ""), status: clientStatusOf(b) ?? "searching", paymentStatus: String(b.paymentStatus ?? "card_saved") };
   };
   if ((await bookingRef.get()).exists) return replay();
   if (si.status !== "succeeded") return conflict("payment_not_authorized", "La carte n'est pas encore enregistrée.", { stripeStatus: si.status });

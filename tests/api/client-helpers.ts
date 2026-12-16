@@ -1,4 +1,5 @@
 import { Timestamp } from "firebase-admin/firestore";
+import { detailsCache } from "@/lib/client/mapsCache";
 import { getAdminFirestore } from "@/lib/firebase/admin-server";
 import { createAuthUser, seedUserDoc } from "./helpers";
 
@@ -17,7 +18,11 @@ export interface TestClient {
 // Compte client : jeton réel de l'émulateur Auth, profil `users/{uid}` avec téléphone.
 export async function mkClient(label: string, over: Record<string, unknown> = {}): Promise<TestClient> {
   const u = await createAuthUser(uniqueEmail(label));
-  await seedUserDoc(u.uid, { uid: u.uid, email: u.email, displayName: `Client ${label}`, phoneNumber: "+33612345678", role: "client", isAdmin: false, ...over });
+  const phoneNumber = typeof over.phoneNumber === "string" ? over.phoneNumber : "+33612345678";
+  await seedUserDoc(u.uid, {
+    uid: u.uid, email: u.email, displayName: `Client ${label}`, phoneNumber, phoneVerified: true, phoneVerifiedNumber: phoneNumber,
+    role: "client", isAdmin: false, ...over,
+  });
   return { uid: u.uid, token: u.idToken, email: u.email };
 }
 
@@ -36,6 +41,8 @@ export function installGoogleMock(handler: (call: GoogleCall, index: number) => 
   const calls: GoogleCall[] = [];
   globalThis.fetch = (async (input: any, init?: RequestInit) => {
     const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+    const known = knownPlaceResponse(url);
+    if (known) return known;
     if (url.startsWith("https://places.googleapis.com/") || url.startsWith("https://routes.googleapis.com/") || url.startsWith("https://maps.googleapis.com/")) {
       const call = { url, init: init ?? {}, body: init?.body ? JSON.parse(String(init.body)) : null };
       calls.push(call);
@@ -50,8 +57,9 @@ export const POLY = "_p~iF~ps|U_ulLnnqC_mqNvxq`@";
 export const routesOk = (distanceMeters = 20000, duration = "1200s") =>
   new Response(JSON.stringify({ routes: [{ polyline: { encodedPolyline: POLY }, distanceMeters, duration }] }), { status: 200 });
 
-// Adresses cohérentes avec leurs coordonnées (zones de lib/pricing).
-export const PLACES = {
+// Adresses cohérentes avec leurs coordonnées (zones de lib/pricing). Depuis D-034 le devis ne lit que
+// `placeId` : adresse et coordonnées sont celles que le serveur relit (réponse Places simulée ci-dessous).
+const RAW_PLACES = {
   rivoli: { address: "10 Rue de Rivoli, 75001 Paris", lat: 48.8556, lng: 2.3606 },
   gareNord: { address: "18 Rue de Dunkerque, 75010 Paris", lat: 48.8809, lng: 2.3553 },
   paris15: { address: "20 Rue de la Convention, 75015 Paris", lat: 48.8421, lng: 2.2912 },
@@ -63,6 +71,40 @@ export const PLACES = {
   nanterre: { address: "Place de la Boule, 92000 Nanterre", lat: 48.8924, lng: 2.2066 },
   beauvais: { address: "Aéroport de Paris-Beauvais, 60000 Tillé", lat: 49.4544, lng: 2.1128 },
 } as const;
+type RawKey = keyof typeof RAW_PLACES;
+export const PLACES = Object.fromEntries(
+  (Object.keys(RAW_PLACES) as RawKey[]).map((k) => [k, { ...RAW_PLACES[k], placeId: `ChIJtest_${k}` }])
+) as { [K in RawKey]: (typeof RAW_PLACES)[K] & { placeId: string } };
+
+// Lieux supplémentaires déclarés par un test (réponse Places simulée).
+const EXTRA: Record<string, { address: string; lat: number; lng: number }> = {};
+export function registerPlace(key: string, p: { address: string; lat: number; lng: number }) {
+  EXTRA[`ChIJtest_x_${key}`] = p;
+  return { ...p, placeId: `ChIJtest_x_${key}` };
+}
+// Préchauffe le cache des détails de lieu (le devis relit alors les lieux sans appel Google ni clé).
+export function warmPlacesCache(): void {
+  for (const p of Object.values(PLACES) as Array<{ placeId: string; address: string; lat: number; lng: number }>) {
+    detailsCache.set(p.placeId, { placeId: p.placeId, name: p.address.split(",")[0], address: p.address, lat: p.lat, lng: p.lng, postalCode: /\b\d{5}\b/.exec(p.address)?.[0] ?? null });
+  }
+}
+export function resetExtraPlaces(): void {
+  for (const k of Object.keys(EXTRA)) delete EXTRA[k];
+}
+
+function knownPlaceResponse(url: string): Response | null {
+  const m = /^https:\/\/places\.googleapis\.com\/v1\/places\/([^/?]+)/.exec(url);
+  if (!m) return null;
+  const id = decodeURIComponent(m[1]);
+  const p = id.startsWith("ChIJtest_x_") ? EXTRA[id] : (Object.values(PLACES) as Array<{ placeId: string; address: string; lat: number; lng: number }>).find((x) => x.placeId === id);
+  if (!p) return null;
+  const cp = /\b\d{5}\b/.exec(p.address)?.[0];
+  return new Response(JSON.stringify({
+    id, displayName: { text: p.address.split(",")[0] }, formattedAddress: `${p.address}, France`,
+    location: { latitude: p.lat, longitude: p.lng },
+    addressComponents: cp ? [{ longText: cp, types: ["postal_code"] }] : [],
+  }), { status: 200 });
+}
 
 // Course de test attribuée (document `bookings`).
 export async function seedBooking(id: string, over: Record<string, unknown> = {}): Promise<void> {

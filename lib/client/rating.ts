@@ -6,8 +6,11 @@ import { clientStatusOf, ownBooking } from "@/lib/client/rides";
 
 // Note d'une course (lot M4a, D-028) : 1 à 5 étoiles, commentaire facultatif, une seule note par
 // course terminée. `ratings/{bookingId}` (Admin SDK ; lecture admin par règle) garde l'auteur ;
-// le chauffeur ne reçoit que la moyenne des N dernières notes (`drivers/{uid}.rating`), sans
-// auteur ni commentaire.
+// les N dernières notes vivent dans `driverRatingStats/{driverId}` (serveur seulement). Le chauffeur
+// ne reçoit que la moyenne (`drivers/{uid}.rating` : average, count, windowSize), sans auteur, sans
+// note individuelle, et seulement à partir de 5 notes (MIN_RATINGS_PUBLISHED).
+
+export const MIN_RATINGS_PUBLISHED = 5;
 
 export interface RatingResult {
   rated: true;
@@ -34,17 +37,25 @@ export async function rateRide(uid: string, idRaw: unknown, body: Record<string,
   const ratingRef = db.collection("ratings").doc(id);
   const driverId = typeof b.driverId === "string" && b.driverId ? b.driverId : null;
   const driverRef = driverId ? db.collection("drivers").doc(driverId) : null;
+  const statsRef = driverId ? db.collection("driverRatingStats").doc(driverId) : null;
 
   await db.runTransaction(async (tx) => {
-    const [existing, driverSnap] = await Promise.all([tx.get(ratingRef), driverRef ? tx.get(driverRef) : Promise.resolve(null)]);
+    const [existing, driverSnap, statsSnap] = await Promise.all([
+      tx.get(ratingRef),
+      driverRef ? tx.get(driverRef) : Promise.resolve(null),
+      statsRef ? tx.get(statsRef) : Promise.resolve(null),
+    ]);
     if (existing.exists) return fail(409, "already_rated", "Vous avez déjà noté cette course.");
     const t = Timestamp.fromDate(now);
     tx.create(ratingRef, { bookingId: id, driverId, userId: uid, stars, comment, createdAt: t });
-    if (driverRef && driverSnap?.exists) {
-      const prev = driverSnap.data()?.rating?.recent;
+    if (driverRef && driverSnap?.exists && statsRef) {
+      const prev = statsSnap?.data()?.recent;
       const recent = (Array.isArray(prev) ? prev.filter((s: unknown) => typeof s === "number" && s >= 1 && s <= 5) : []).concat(stars).slice(-windowSize);
       const average = Math.round((recent.reduce((a: number, s: number) => a + s, 0) / recent.length) * 100) / 100;
-      tx.update(driverRef, { rating: { average, count: recent.length, windowSize, recent, updatedAt: t } });
+      tx.set(statsRef, { recent, updatedAt: t });
+      if (recent.length >= MIN_RATINGS_PUBLISHED) {
+        tx.update(driverRef, { rating: { average, count: recent.length, windowSize, updatedAt: t } });
+      }
     }
   });
   return { rated: true, stars, suggestGoogleReview: stars === 5, googleReviewUrl: stars === 5 ? GOOGLE_REVIEW_URL : null };

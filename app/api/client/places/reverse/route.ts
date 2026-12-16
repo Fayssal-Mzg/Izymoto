@@ -6,9 +6,9 @@ export const dynamic = "force-dynamic";
 // GET /api/client/places/reverse?lat=&lng= : adresse au format du devis pour une position.
 export const GET = clientRoute(
   "client/places/reverse",
-  async ({ request }) => {
+  async ({ request, client }) => {
     const q = new URL(request.url).searchParams;
-    return { place: await reverseGeocode(q.get("lat"), q.get("lng")) };
+    return { place: await reverseGeocode(client.uid, q.get("lat"), q.get("lng")) };
   },
-  { rate: { bucket: "details", max: 30, store: "memory" } }
+  { rate: { bucket: "details", max: 30 } }
 );

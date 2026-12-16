@@ -10,5 +10,5 @@ export const POST = clientRoute(
     const body = await readJsonObject(request);
     return { suggestions: await autocomplete(body.input, body.sessionToken, body.near) };
   },
-  { rate: { bucket: "autocomplete", max: 60, store: "memory" } }
+  { rate: { bucket: "autocomplete", max: 60 } }
 );

@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { AdminAuthError, requireAuth } from "@/lib/firebase/admin-server";
 import { cancelRide } from "@/lib/client/cancel";
-import { ClientApiError, errorResponse } from "@/lib/client/route";
+import { ClientApiError, assertStripeKeyAllowed, errorResponse } from "@/lib/client/route";
 
 export const dynamic = "force-dynamic";
 
@@ -17,6 +17,7 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Erreur d'authentification" }, { status: 500 });
   }
   try {
+    assertStripeKeyAllowed();
     const raw: unknown = await request.json().catch(() => null);
     const bookingId = raw && typeof raw === "object" ? (raw as { bookingId?: unknown }).bookingId : undefined;
     const result = await cancelRide({ kind: "driver_no_show", uid: auth.uid }, bookingId);
