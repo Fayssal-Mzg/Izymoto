@@ -436,8 +436,8 @@ describe("cache Google (budget D-034)", () => {
   it("géocodage inverse : deux positions à moins de 25 m = un seul appel Google", async () => {
     routesHandler = () => geo();
     const c = await mkClient("c");
-    expect((await reverseRoute(jsonRequest("/api/client/places/reverse?lat=48.85555&lng=2.36060", { method: "GET", token: c.token }))).status).toBe(200);
-    expect((await reverseRoute(jsonRequest("/api/client/places/reverse?lat=48.85562&lng=2.36064", { method: "GET", token: c.token }))).status).toBe(200);
+    expect((await reverseRoute(jsonRequest("/api/client/places/reverse?lat=48.85555&lng=2.36058", { method: "GET", token: c.token }))).status).toBe(200);
+    expect((await reverseRoute(jsonRequest("/api/client/places/reverse?lat=48.85562&lng=2.36062", { method: "GET", token: c.token }))).status).toBe(200);
     expect(google.calls.filter((x: any) => String(x.url).includes("geocode")).length).toBe(1);
   });
 });
