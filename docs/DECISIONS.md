@@ -322,6 +322,15 @@ La modification du profil (identité, moto) dans l'appli et l'affichage de l'ét
 - Photo du chauffeur : affichée si elle existe, sinon initiales (le dépôt de photo par le chauffeur, M3g, viendra plus tard). Bouton « client absent » dans l'appli Chauffeur : plus tard (M3g) ; la route serveur est prévue en M4a.
 - Apple Pay : en attente du compte Apple Developer ; Google Pay en mode test.
 
+## D-033 — Lot M4c (accueil et commande) : choix provisoires (2026-12-16)
+**Date** : 2026-12-16 · **Statut** : provisoire (choix du chef, au plus près d'Uber, à confirmer par Fayssal)
+
+- **Liens universels** de l'appli Client : reportés de M4c (D-030) à M4e, avec le lien de partage et le retour de 3-D Secure.
+- **Dernières adresses** : 10 au plus, gardées sur le téléphone par compte, non chiffrées (comme Uber), effacées à la déconnexion, à la suppression du compte et au changement de compte ; les lieux enregistrés n'y sont pas ajoutés.
+- **Adresse de départ** : géocodage inverse par le serveur ; géocodeur du téléphone seulement si le service de cartes du serveur est indisponible.
+- **« Commander » avant M4d** : la commande crée un PaymentIntent de test non confirmé, sans réservation. **Aucune compilation de production de l'appli Client avant M4d.**
+- **Dépendances** ajoutées à l'appli Client : `react-native-maps` 1.29.11, `@stripe/stripe-react-native` 0.81.0, `expo-location` ~58.0.24 (D-025).
+
 ---
 
 ## Qui voit quoi (référence d'isolation)
