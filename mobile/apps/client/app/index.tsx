@@ -2,16 +2,19 @@ import { useCallback, useEffect, useState } from "react";
 import { Linking, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useFocusEffect, useRouter } from "expo-router";
 import AsyncStorage from "@react-native-async-storage/async-storage";
+import { getFirebaseAuth, getPushPermission } from "@izymoto/shared";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { clientApi } from "../src/api/instance";
 import { BottomSheet } from "../src/components/BottomSheet";
 import { MapBackground } from "../src/components/MapBackground";
 import { SearchBar } from "../src/components/SearchBar";
 import { ShortcutChip } from "../src/components/ShortcutChip";
-import { LOCATION_INTRO_KEY } from "../src/constants";
+import { LOCATION_INTRO_KEY, PUSH_INTRO_KEY } from "../src/constants";
 import { manualEntryMessage } from "../src/home/locationFlow";
 import { MENU_ITEMS, SHORTCUTS, shortcutAction, type Shortcut } from "../src/home/shortcuts";
 import { useUserLocation } from "../src/home/useUserLocation";
 import { useSession } from "../src/session";
+import { setDraft } from "../src/trip/draft";
 import { Loading } from "../src/ui";
 import { TOUCH_MIN, colors, radius, spacing } from "../src/theme";
 
@@ -23,35 +26,59 @@ export default function Home() {
   const { session } = useSession();
   const { step, position, refresh } = useUserLocation();
   const [menuOpen, setMenuOpen] = useState(false);
+  const [focusTick, setFocusTick] = useState(0);
   const active = session.status === "ready" && session.gate.kind === "active";
 
   // Retour d'un autre écran (explication de position, réglages du téléphone) : relecture de l'état réel.
   useFocusEffect(
     useCallback(() => {
       void refresh();
+      setFocusTick((n) => n + 1);
     }, [refresh])
   );
 
-  // Première visite sans autorisation : écran d'explication avant toute fenêtre système, une seule fois.
+  // Première visite sans autorisation : écran d'explication avant toute fenêtre système, une seule fois. Il vient
+  // APRÈS l'explication des notifications (affichée par le démarrage tant qu'elle est en attente) : à la fermeture
+  // de celle-ci, l'accueil reprend le focus et ce contrôle est refait.
   useEffect(() => {
     if (!active || step !== "explain") return;
     let cancelled = false;
-    void AsyncStorage.getItem(LOCATION_INTRO_KEY)
-      .catch(() => "1")
-      .then((seen) => {
-        if (!cancelled && !seen) router.push("/permission-position");
-      });
+    void (async () => {
+      const seen = await AsyncStorage.getItem(LOCATION_INTRO_KEY).catch(() => "1");
+      if (cancelled || seen) return;
+      const uid = getFirebaseAuth().currentUser?.uid;
+      const pushPending =
+        uid !== undefined &&
+        (await getPushPermission().catch(() => "granted")) === "undetermined" &&
+        !(await AsyncStorage.getItem(PUSH_INTRO_KEY + uid).catch(() => "1"));
+      if (!cancelled && !pushPending) router.push("/permission-position");
+    })();
     return () => {
       cancelled = true;
     };
-  }, [active, step, router]);
+  }, [active, step, focusTick, router]);
 
   if (!active) return <Loading />;
 
-  const onShortcut = (shortcut: Shortcut) => {
+  const toSearch = (arrivee: { address: string; lat: number; lng: number; name?: string } | null) => {
+    setDraft({ arrivee });
+    router.push(arrivee ? "/recherche?auto=1" : "/recherche");
+  };
+
+  const onShortcut = async (shortcut: Shortcut) => {
     const action = shortcutAction(shortcut);
-    if (action.type === "coming-soon") router.push("/lieux");
-    else router.push({ pathname: "/recherche", params: { raccourci: shortcut.id } });
+    if (action.type === "search") {
+      toSearch(action.destination);
+      return;
+    }
+    // Domicile / Travail : lieu enregistré s'il existe, sinon écran des lieux pour le créer.
+    try {
+      const place = (await clientApi.savedPlaces()).find((p) => p.kind === action.kind);
+      if (place) toSearch({ address: place.address, lat: place.lat, lng: place.lng, name: place.label });
+      else router.push("/lieux");
+    } catch {
+      router.push("/lieux");
+    }
   };
 
   const message = step === "loading" ? null : manualEntryMessage(step);
@@ -89,10 +116,10 @@ export default function Home() {
           </View>
         ) : (
           <>
-            <SearchBar onPress={() => router.push("/recherche")} />
+            <SearchBar onPress={() => toSearch(null)} />
             <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chips}>
               {SHORTCUTS.map((shortcut) => (
-                <ShortcutChip key={shortcut.id} label={shortcut.label} onPress={() => onShortcut(shortcut)} />
+                <ShortcutChip key={shortcut.id} label={shortcut.label} onPress={() => void onShortcut(shortcut)} />
               ))}
             </ScrollView>
             {message ? (

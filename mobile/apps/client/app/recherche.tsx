@@ -1,27 +1,165 @@
+import { useCallback, useEffect, useRef, useState } from "react";
 import { View } from "react-native";
-import { useLocalSearchParams } from "expo-router";
-import { findShortcut } from "../src/home/shortcuts";
-import { Body, Card, Field, Heading, Screen, Title } from "../src/ui";
+import { useLocalSearchParams, useRouter } from "expo-router";
+import { describeApiError } from "../src/api/errors";
+import { clientApi } from "../src/api/instance";
+import type { SavedPlace, Suggestion, TripPoint } from "../src/api/types";
+import { Row } from "../src/components/Row";
+import { SHORTCUTS, shortcutAction } from "../src/home/shortcuts";
+import { useUserLocation } from "../src/home/useUserLocation";
+import { draftReady, getDraft, setDraft } from "../src/trip/draft";
+import { resolveDevicePoint, usePlaceSearch, useRecents } from "../src/trip/hooks";
+import { Body, ErrorText, Field, Heading, Screen, Title } from "../src/ui";
 
-// Recherche d'adresse : squelette (M4c-0). Aucune saisie n'est envoyée nulle part ; la recherche par le serveur
-// (Places, clé côté serveur) arrive avec le lot M4c. Le paramètre `raccourci` n'est qu'un identifiant de la
-// liste fixe de l'appli : toute autre valeur est ignorée, et ouvrir l'écran ne commande rien.
+type FieldName = "depart" | "arrivee";
+
+// Recherche d'adresse (M4c) : départ prérempli par la position, destination, autocomplétion par le serveur (clé
+// Google jamais dans l'appli), lieux enregistrés, raccourcis, dernières adresses. Quand départ et arrivée sont
+// connus, passage à la proposition. Aucun prix ici. Le paramètre `auto` n'est qu'un indicateur : ouvrir l'écran
+// ne commande rien et ne contient aucune adresse (les adresses viennent du brouillon en mémoire).
 export default function Recherche() {
-  const params = useLocalSearchParams<{ raccourci?: string }>();
-  const id = typeof params.raccourci === "string" ? params.raccourci : "";
-  const shortcut = findShortcut(id);
-  const destination = shortcut?.kind === "place" ? shortcut.name : null;
+  const router = useRouter();
+  const params = useLocalSearchParams<{ auto?: string }>();
+  const auto = params.auto === "1";
+  const { position } = useUserLocation();
+  const { recents, add } = useRecents();
+  const initial = getDraft();
+  const [departText, setDepartText] = useState(initial.depart ? (initial.depart.name ?? initial.depart.address) : "");
+  const [arriveeText, setArriveeText] = useState(initial.arrivee ? (initial.arrivee.name ?? initial.arrivee.address) : "");
+  const [active, setActive] = useState<FieldName>(initial.arrivee ? "depart" : "arrivee");
+  const [saved, setSaved] = useState<SavedPlace[]>([]);
+  const [deviceFailed, setDeviceFailed] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [picking, setPicking] = useState(false);
+  const advanced = useRef(false);
+
+  const text = active === "depart" ? departText : arriveeText;
+  const selected = active === "depart" ? getDraft().depart : getDraft().arrivee;
+  const isSelectedText = selected !== null && (selected.name ?? selected.address) === text;
+  const search = usePlaceSearch(isSelectedText ? "" : text, position ? { lat: position.latitude, lng: position.longitude } : null);
+
+  const goToProposal = useCallback(() => {
+    if (advanced.current) return;
+    advanced.current = true;
+    if (auto) router.replace("/proposition");
+    else router.push("/proposition");
+  }, [auto, router]);
+
+  // Départ = position de l'appareil (adresse lue sur l'appareil), si le départ n'est pas déjà choisi.
+  useEffect(() => {
+    if (getDraft().depart || !position) return;
+    let cancelled = false;
+    void resolveDevicePoint(position).then((point) => {
+      if (cancelled) return;
+      if (!point) {
+        setDeviceFailed(true);
+        return;
+      }
+      if (getDraft().depart) return;
+      setDraft({ depart: point });
+      setDepartText(point.name ?? point.address);
+      if (auto && draftReady(getDraft())) goToProposal();
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [position, auto, goToProposal]);
+
+  // Arrivée déjà connue (raccourci) et départ déjà prêt : directement la proposition.
+  useEffect(() => {
+    if (auto && draftReady(getDraft())) goToProposal();
+  }, [auto, goToProposal]);
+
+  useEffect(() => {
+    void clientApi.savedPlaces().then(setSaved).catch(() => undefined);
+  }, []);
+
+  const choose = (point: TripPoint, field: FieldName = active) => {
+    advanced.current = false;
+    setError(null);
+    if (field === "depart") {
+      setDraft({ depart: point });
+      setDepartText(point.name ?? point.address);
+    } else {
+      setDraft({ arrivee: point });
+      setArriveeText(point.name ?? point.address);
+    }
+    add(point);
+    if (draftReady(getDraft())) goToProposal();
+    else setActive(field === "depart" ? "arrivee" : "depart");
+  };
+
+  const chooseSuggestion = async (suggestion: Suggestion) => {
+    setPicking(true);
+    setError(null);
+    try {
+      choose(await search.pick(suggestion));
+    } catch (e) {
+      setError(describeApiError(e));
+    } finally {
+      setPicking(false);
+    }
+  };
+
+  const typing = !isSelectedText && text.trim().length >= 2;
+  const showPlaces = SHORTCUTS.filter((s) => s.kind === "place");
+
   return (
     <Screen>
       <Title>Où allez-vous ?</Title>
       <View style={{ gap: 12 }}>
-        <Field label="Départ" placeholder="Votre position" editable={false} />
-        <Field label="Destination" placeholder="Adresse, gare, aéroport" value={destination ?? ""} editable={false} />
+        <Field
+          label="Départ"
+          placeholder={deviceFailed ? "Saisissez votre départ" : "Ma position"}
+          value={departText}
+          onFocus={() => setActive("depart")}
+          onChangeText={(value) => {
+            setDepartText(value);
+            if (getDraft().depart) setDraft({ depart: null });
+          }}
+          autoCorrect={false}
+        />
+        <Field
+          label="Destination"
+          placeholder="Adresse, gare, aéroport"
+          value={arriveeText}
+          autoFocus={!initial.arrivee}
+          onFocus={() => setActive("arrivee")}
+          onChangeText={(value) => {
+            setArriveeText(value);
+            if (getDraft().arrivee) setDraft({ arrivee: null });
+          }}
+          autoCorrect={false}
+        />
       </View>
-      <Card>
-        <Heading>La recherche d'adresse arrive bientôt</Heading>
-        <Body muted>Bientôt disponible.</Body>
-      </Card>
+      {deviceFailed ? <Body muted>Votre adresse n'a pas pu être lue : saisissez votre départ.</Body> : null}
+      <ErrorText>{error ?? search.error}</ErrorText>
+      {typing ? (
+        <View>
+          {search.suggestions.map((s) => (
+            <Row key={s.placeId} title={s.primaryText} subtitle={s.secondaryText} onPress={() => !picking && void chooseSuggestion(s)} />
+          ))}
+          {!search.loading && !search.error && search.suggestions.length === 0 ? <Body muted>Aucune adresse trouvée.</Body> : null}
+        </View>
+      ) : (
+        <View style={{ gap: 4 }}>
+          {saved.length > 0 ? <Heading>Lieux enregistrés</Heading> : null}
+          {saved.map((p) => (
+            <Row key={p.id} title={p.label} subtitle={p.address} onPress={() => choose({ address: p.address, lat: p.lat, lng: p.lng, name: p.label })} />
+          ))}
+          <Heading>Aéroports et gares</Heading>
+          {showPlaces.map((s) => {
+            const action = shortcutAction(s);
+            if (action.type !== "search") return null;
+            const { destination } = action;
+            return <Row key={s.id} title={destination.name} onPress={() => choose({ address: destination.address, lat: destination.lat, lng: destination.lng, name: destination.name })} />;
+          })}
+          {recents.length > 0 ? <Heading>Dernières adresses</Heading> : null}
+          {recents.map((p) => (
+            <Row key={p.address} title={p.name ?? p.address} subtitle={p.name ? p.address : undefined} onPress={() => choose(p)} />
+          ))}
+        </View>
+      )}
     </Screen>
   );
 }

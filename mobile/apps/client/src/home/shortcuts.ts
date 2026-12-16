@@ -8,16 +8,16 @@ export type ShortcutId = "home" | "work" | "cdg" | "orly" | "gare-du-nord" | "ga
 
 export type Shortcut =
   | { id: "home" | "work"; label: string; kind: "saved" }
-  | { id: Exclude<ShortcutId, "home" | "work">; label: string; kind: "place"; name: string; coordinates: Coordinates };
+  | { id: Exclude<ShortcutId, "home" | "work">; label: string; kind: "place"; name: string; address: string; coordinates: Coordinates };
 
 /** Centre de Paris : carte de repli quand la position n'est pas connue. */
 export const PARIS_CENTER: Coordinates = { latitude: 48.8566, longitude: 2.3522 };
 
 export const AIRPORTS_AND_STATIONS = {
-  cdg: { name: "Aéroport Paris-Charles de Gaulle", coordinates: { latitude: 49.0097, longitude: 2.5479 } },
-  orly: { name: "Aéroport Paris-Orly", coordinates: { latitude: 48.7262, longitude: 2.3652 } },
-  "gare-du-nord": { name: "Gare du Nord", coordinates: { latitude: 48.8809, longitude: 2.3553 } },
-  "gare-de-lyon": { name: "Gare de Lyon", coordinates: { latitude: 48.8443, longitude: 2.3744 } },
+  cdg: { name: "Aéroport Paris-Charles de Gaulle", address: "Aéroport Paris-Charles de Gaulle, 95700 Roissy-en-France", coordinates: { latitude: 49.0097, longitude: 2.5479 } },
+  orly: { name: "Aéroport Paris-Orly", address: "Aéroport Paris-Orly, 94390 Orly", coordinates: { latitude: 48.7262, longitude: 2.3652 } },
+  "gare-du-nord": { name: "Gare du Nord", address: "Gare du Nord, 18 Rue de Dunkerque, 75010 Paris", coordinates: { latitude: 48.8809, longitude: 2.3553 } },
+  "gare-de-lyon": { name: "Gare de Lyon", address: "Gare de Lyon, Place Louis-Armand, 75012 Paris", coordinates: { latitude: 48.8443, longitude: 2.3744 } },
 } as const;
 
 export const SHORTCUTS: readonly Shortcut[] = [
@@ -30,16 +30,17 @@ export const SHORTCUTS: readonly Shortcut[] = [
 ];
 
 /**
- * Suite donnée au toucher d'une puce. Domicile / Travail dépendent des lieux enregistrés (lot suivant) : tant
- * qu'ils n'existent pas, « Bientôt disponible ». Un lieu fixe ouvre la recherche avec la destination remplie.
+ * Suite donnée au toucher d'une puce. Domicile / Travail dépendent des lieux enregistrés (lus par l'API) ; un lieu
+ * fixe devient la destination du trajet (adresse normalisée à code postal, coordonnées en constantes).
  */
 export type ShortcutAction =
-  | { type: "coming-soon"; label: string }
-  | { type: "search"; destination: { name: string; coordinates: Coordinates } };
+  | { type: "saved"; kind: "home" | "work" }
+  | { type: "search"; destination: { name: string; address: string; lat: number; lng: number } };
 
 export function shortcutAction(shortcut: Shortcut): ShortcutAction {
-  if (shortcut.kind === "saved") return { type: "coming-soon", label: shortcut.label };
-  return { type: "search", destination: { name: shortcut.name, coordinates: shortcut.coordinates } };
+  if (shortcut.kind === "saved") return { type: "saved", kind: shortcut.id };
+  const { latitude, longitude } = shortcut.coordinates;
+  return { type: "search", destination: { name: shortcut.name, address: shortcut.address, lat: latitude, lng: longitude } };
 }
 
 export function findShortcut(id: string): Shortcut | undefined {
@@ -49,7 +50,7 @@ export function findShortcut(id: string): Shortcut | undefined {
 /** Entrées du menu de l'accueil. `ready` : l'écran existe ; sinon « Bientôt disponible ». */
 export const MENU_ITEMS = [
   { id: "mes-courses", label: "Mes courses", path: "/mes-courses", ready: false },
-  { id: "lieux", label: "Lieux", path: "/lieux", ready: false },
+  { id: "lieux", label: "Lieux", path: "/lieux", ready: true },
   { id: "aide", label: "Aide", path: "/aide", ready: true },
   { id: "compte", label: "Compte", path: "/compte", ready: true },
 ] as const;

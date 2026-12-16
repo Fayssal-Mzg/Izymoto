@@ -56,18 +56,25 @@ describe("raccourcis", () => {
     }
     expect(PARIS_CENTER.latitude).toBeCloseTo(48.8566, 3);
   });
-  it("Domicile et Travail : bientôt disponible ; un lieu fixe ouvre la recherche", () => {
-    expect(shortcutAction(findShortcut("home")!)).toEqual({ type: "coming-soon", label: "Domicile" });
+  it("Domicile et Travail : lieux enregistrés ; un lieu fixe devient la destination", () => {
+    expect(shortcutAction(findShortcut("home")!)).toEqual({ type: "saved", kind: "home" });
+    expect(shortcutAction(findShortcut("work")!)).toEqual({ type: "saved", kind: "work" });
     const cdg = shortcutAction(findShortcut("cdg")!);
     expect(cdg.type).toBe("search");
+    if (cdg.type === "search") expect(cdg.destination.address).toMatch(/\b95700\b/);
+  });
+  it("chaque lieu fixe a une adresse avec un code postal à 5 chiffres, adressable au devis", () => {
+    for (const s of SHORTCUTS) {
+      if (s.kind === "place") expect(s.address).toMatch(/\b\d{5}\b/);
+    }
   });
   it("identifiant inconnu : aucun raccourci", () => {
     expect(findShortcut("<script>")).toBeUndefined();
     expect(findShortcut("")).toBeUndefined();
   });
-  it("menu : Mes courses, Lieux, Aide, Compte ; seuls Aide et Compte sont prêts", () => {
+  it("menu : Mes courses, Lieux, Aide, Compte ; Mes courses n'est pas encore prêt", () => {
     expect(MENU_ITEMS.map((m) => m.label)).toEqual(["Mes courses", "Lieux", "Aide", "Compte"]);
-    expect(MENU_ITEMS.filter((m) => m.ready).map((m) => m.id)).toEqual(["aide", "compte"]);
+    expect(MENU_ITEMS.filter((m) => m.ready).map((m) => m.id)).toEqual(["lieux", "aide", "compte"]);
     for (const m of MENU_ITEMS) expect(m.path).toMatch(/^\/[a-z-]+$/);
   });
 });

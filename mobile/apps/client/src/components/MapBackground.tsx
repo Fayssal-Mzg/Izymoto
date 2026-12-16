@@ -1,17 +1,15 @@
-import Constants from "expo-constants";
 import { Platform, StyleSheet, Text, View } from "react-native";
 import MapView, { Marker, PROVIDER_GOOGLE } from "react-native-maps";
 import { PARIS_CENTER, type Coordinates } from "../home/shortcuts";
-import { MAP_UNAVAILABLE_TEXT, mapMode } from "../home/mapSupport";
+import { currentMapMode } from "../home/currentMapMode";
+import { MAP_UNAVAILABLE_TEXT } from "../home/mapSupport";
 import { colors } from "../theme";
 import { PositionMarker } from "./PositionMarker";
 
 // Carte plein écran. Android : Google Maps (clé fournie au build) ; iOS : Apple Maps. Sans clé Android :
 // fond neutre et message, sans plantage. Aucune donnée de la carte n'est envoyée au serveur Izymoto.
-const extra = Constants.expoConfig?.extra as { mapsAndroidKeyConfigured?: boolean } | undefined;
-
 export function MapBackground({ position }: { position: Coordinates | null }) {
-  const mode = mapMode({ os: Platform.OS, androidKeyConfigured: extra?.mapsAndroidKeyConfigured === true });
+  const mode = currentMapMode();
   if (mode === "unavailable") {
     return (
       <View style={[StyleSheet.absoluteFill, styles.fallback]} accessibilityLabel="Carte indisponible">
