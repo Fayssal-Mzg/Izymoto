@@ -6,6 +6,7 @@ import { Timestamp } from "firebase-admin/firestore";
 const stripeMock = vi.hoisted(() => ({
   customers: { create: vi.fn(), del: vi.fn() },
   paymentIntents: { create: vi.fn(), retrieve: vi.fn(), cancel: vi.fn(), capture: vi.fn() },
+  setupIntents: { retrieve: vi.fn() },
   webhooks: { constructEvent: vi.fn() },
 }));
 vi.mock("@/lib/stripe-server", () => ({ stripe: stripeMock }));
@@ -19,6 +20,7 @@ import { GET as vueRoute } from "@/app/t/[token]/vue/route";
 import { GET as cronRoute } from "@/app/api/cron/expire-rides/route";
 import { clientMessage } from "@/lib/push/events";
 import { expiryDeadlineMs, isExpiredNoDriver } from "@/lib/client/expire";
+import { placeDeferredHold } from "@/lib/payments/deferredHold";
 import { runRideAction, RideActionError } from "@/lib/rides/actions";
 import { resetPricingConfigCache } from "@/lib/client/pricingConfig";
 import { jsonRequest, resetEmulators } from "./helpers";
@@ -152,6 +154,29 @@ describe("D-038 : annulation automatique faute de chauffeur", () => {
     await expect(runRideAction("drv1", "accept", "ok1")).resolves.toEqual({ status: "assigned" });
   });
 
+  it("paiement mixte, empreinte déjà encaissée ou source autre que l'appli : jamais annulées automatiquement", async () => {
+    const c = await mkClient("c");
+    await waiting(c, "hyb", { paymentMethod: "hybrid" });
+    await waiting(c, "cap", { paymentStatus: "captured" });
+    expect((await (await get(detailRoute, c, "hyb")).json()).ride.status).toBe("searching");
+    expect((await (await get(detailRoute, c, "cap")).json()).ride.status).toBe("searching");
+    expect(stripeMock.paymentIntents.cancel).not.toHaveBeenCalled();
+  });
+
+  it("reprise d'empreinte différée en panne sur une course annulée entre-temps : elle ne repasse pas à card_saved", async () => {
+    const c = await mkClient("c");
+    await seedBooking("dh", {
+      userId: c.uid, status: "awaiting_driver", source: "client_app", deferredHold: true, paymentStatus: "card_saved", setupIntentId: "seti_dh",
+      prix: 50, createdAt: ts(now() - MIN), reservationDate: ts(now() + 3 * 3600_000),
+    });
+    stripeMock.setupIntents.retrieve.mockImplementation(async () => {
+      await db().collection("bookings").doc("dh").update({ status: "cancelled" });
+      throw new Error("panne");
+    });
+    expect(await placeDeferredHold("dh")).toBe("retry");
+    expect(await bk("dh")).toMatchObject({ status: "cancelled", paymentStatus: "hold_in_progress", holdLockUntil: null });
+  });
+
   describe("tâche /api/cron/expire-rides", () => {
     const call = (auth?: string) => cronRoute(new Request("http://localhost/api/cron/expire-rides", { headers: auth ? { authorization: auth } : {} }));
     it("refusée sans secret, avec un mauvais secret, ou si CRON_SECRET n'est pas configuré", async () => {
@@ -184,6 +209,10 @@ describe("D-038 : annulation automatique faute de chauffeur", () => {
       stripeMock.paymentIntents.cancel.mockRejectedValueOnce(new Error("réseau"));
       await call("Bearer s3cret");
       expect((await bk("f1")).cancellation.paymentOutcome).toBe("failed");
+      // Moins d'une minute après la tentative : pas de nouvelle tentative de règlement.
+      expect(await (await call("Bearer s3cret")).json()).toEqual({ checked: 0, expired: 0 });
+      expect(stripeMock.paymentIntents.cancel).toHaveBeenCalledTimes(1);
+      freezeClock(Date.now() + 61_000);
       expect(await (await call("Bearer s3cret")).json()).toEqual({ checked: 1, expired: 1 });
       expect((await bk("f1")).cancellation.paymentOutcome).toBe("released");
       expect((await pushKeys()).filter((k) => k.startsWith("ride_cancelled:f1"))).toHaveLength(1);

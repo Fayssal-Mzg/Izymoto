@@ -165,9 +165,18 @@ export async function placeDeferredHold(bookingId: string, now: Date = new Date(
   const b = locked.booking as FirebaseFirestore.DocumentData;
   // En cas de panne technique, on revient à l'état précédent pour réessayer plus tard.
   const unlock = async () => {
-    await ref.update({
-      paymentStatus: b.paymentStatus === "action_required" ? "action_required" : "card_saved",
-      holdLockUntil: null,
+    // En transaction : une course annulée entre-temps (D-038 ou annulation client) ne repasse jamais à « card_saved ».
+    await db.runTransaction(async (tx) => {
+      const cur = (await tx.get(ref)).data();
+      if (!cur) return;
+      if (cur.status === "cancelled") {
+        tx.update(ref, { holdLockUntil: null });
+        return;
+      }
+      tx.update(ref, {
+        paymentStatus: b.paymentStatus === "action_required" ? "action_required" : "card_saved",
+        holdLockUntil: null,
+      });
     });
     return "retry" as const;
   };
