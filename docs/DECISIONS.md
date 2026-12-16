@@ -363,6 +363,16 @@ La modification du profil (identité, moto) dans l'appli et l'affichage de l'ét
 - **Clé Stripe live** refusée hors production pour l'appli Client.
 - **Hors M4a, constaté** : l'annulation d'une course payée par l'entreprise par l'admin ne rembourse pas la société (antérieur) ; à traiter dans le lot de fiabilisation.
 
+## D-037 — Lot M4d (paiement dans l'appli Client) : choix provisoires (2026-12-16)
+**Date** : 2026-12-16 · **Statut** : provisoire (choix du chef, au plus près d'Uber), à valider par Fayssal
+
+- **Moyens de paiement v1 de l'appli** : carte (enregistrée pour les courses suivantes) et Google Pay ; Apple Pay plus tard (D-034) ; **portefeuille et forfaits non proposés dans l'appli** en v1 (restent sur le site).
+- **Empreinte** comme sur le site : capture manuelle par l'admin ; départ ≥ 5 jours = carte enregistrée, empreinte différée.
+- **Reprise** : si l'appli est fermée pendant le paiement, la réservation est créée au lancement suivant ou par le webhook Stripe (`payment_intent.amount_capturable_updated`, `setup_intent.succeeded`, intents `source=client_app` seulement). Seul l'identifiant de commande est gardé sur le téléphone, par compte, effacé à la déconnexion.
+- **Clés** : clé publiable de test obligatoire hors production, clé live obligatoire en production ; toute clé secrète refusée.
+- **Retour 3-D Secure** par le schéma propre de l'appli en staging ; liens universels en M4e (une autre appli pourrait déclarer le même schéma : risque accepté en staging).
+- **Constaté, à traiter avant production** : le webhook ne revérifie pas qu'un compte n'est pas devenu chauffeur ou admin entre le paiement et la réservation ; App Check absent sur `/api/client/*`.
+
 ---
 
 ## Qui voit quoi (référence d'isolation)
