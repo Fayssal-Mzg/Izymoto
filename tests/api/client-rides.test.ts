@@ -216,7 +216,7 @@ describe("annulation par le client", () => {
   it("idempotent : second appel = même résultat, un seul encaissement", async () => {
     const c = await mkClient("c");
     await assigned(c, "card_pi_a", { driverAcceptedAt: ts(now() - 8 * MIN) });
-    const a = await json(await req(cancelRoute, c, { id: "card_pi_a", body: {} }));
+    const a = await json(await req(cancelRoute, c, { id: "card_pi_a", body: { expectedFeeCents: 1000 } }));
     const b = await json(await req(cancelRoute, c, { id: "card_pi_a", body: {} }));
     expect(b).toEqual(a);
     expect(stripeMock.paymentIntents.capture).toHaveBeenCalledTimes(1);
@@ -264,7 +264,7 @@ describe("annulation par le client", () => {
   it("carte enregistrée sans empreinte (départ lointain) : frais notés à encaisser, rien chez Stripe", async () => {
     const c = await mkClient("c");
     await assigned(c, "deferred_seti_a", { paymentStatus: "card_saved", setupIntentId: "seti_a", rideKind: "scheduled", reservationDate: ts(now() + 30 * MIN), driverAcceptedAt: ts(now() - 3600_000) });
-    const r = await json(await req(cancelRoute, c, { id: "deferred_seti_a", body: {} }));
+    const r = await json(await req(cancelRoute, c, { id: "deferred_seti_a", body: { expectedFeeCents: 5000 } }));
     expect(r).toMatchObject({ feeCents: 5000, rule: "scheduled_fee", paymentOutcome: "fee_uncollected" });
     expect(stripeMock.paymentIntents.capture).not.toHaveBeenCalled();
   });
@@ -272,7 +272,7 @@ describe("annulation par le client", () => {
     const c = await mkClient("c");
     await db().collection("wallets").doc(c.uid).set({ userId: c.uid, balanceCents: 0, currency: "EUR" });
     await assigned(c, "w1", { paymentStatus: "paid_wallet", paymentMethod: "wallet", paymentId: null, driverAcceptedAt: ts(now() - 8 * MIN) });
-    const r = await json(await req(cancelRoute, c, { id: "w1", body: {} }));
+    const r = await json(await req(cancelRoute, c, { id: "w1", body: { expectedFeeCents: 1000 } }));
     expect(r.paymentOutcome).toBe("refunded_wallet");
     expect((await db().collection("wallets").doc(c.uid).get()).data()!.balanceCents).toBe(9000);
     await json(await req(cancelRoute, c, { id: "w1", body: {} }));

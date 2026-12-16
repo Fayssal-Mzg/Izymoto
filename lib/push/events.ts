@@ -57,7 +57,9 @@ export function clientMessage(type: ClientEventType, bookingId: string, booking:
       title: "Course annulée",
       body: booking.cancellation?.by === "driver_no_show"
         ? "Votre chauffeur vous a attendu sur place : la course est annulée (client absent)."
-        : "Votre course a été annulée.",
+        : booking.cancellation?.by === "no_driver"
+          ? "Aucun chauffeur disponible. Aucune somme n'est débitée."
+          : "Votre course a été annulée.",
     },
     payment_action_required: { title: "Paiement à confirmer", body: `Action requise : confirmez le paiement de votre course${of}.`.replace(/\.\.$/, ".") },
   };

@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
-import { publicShareView } from "@/lib/client/share";
+import { headers } from "next/headers";
+import { publicShareRetryAfter, publicShareView } from "@/lib/client/share";
 import AutoRefresh from "./AutoRefresh";
 
 // Page publique de suivi d'un trajet partagé (lot M4a). Sans connexion, jamais indexée.
@@ -18,7 +19,17 @@ const hhmm = (iso: string) =>
   new Intl.DateTimeFormat("fr-FR", { timeZone: "Europe/Paris", hour: "2-digit", minute: "2-digit" }).format(new Date(iso)).replace(":", " h ");
 
 export default async function SharedRidePage({ params }: { params: { token: string } }) {
-  const view = await publicShareView(params.token);
+  // Limite par adresse IP (hachée) : au-delà de 30 lectures par minute, aucune recherche du jeton n'est faite.
+  let ip: string | null = null;
+  try {
+    const h = headers();
+    const raw = h.get("x-forwarded-for")?.split(",")[0]?.trim() || h.get("x-real-ip")?.trim() || "";
+    ip = raw && raw.length <= 64 && /^[0-9A-Fa-f:.]+$/.test(raw) ? raw : null;
+  } catch {
+    ip = null; // hors requête (tests de rendu)
+  }
+  const limited = (await publicShareRetryAfter(ip)) !== null;
+  const view = limited ? null : await publicShareView(params.token);
   return (
     <main style={{ minHeight: "100vh", background: "#0E2620", color: "#fff", display: "flex", alignItems: "center", justifyContent: "center", padding: 24, fontFamily: "system-ui, sans-serif" }}>
       <section style={{ maxWidth: 420, width: "100%", background: "#163830", borderRadius: 16, padding: 24 }}>
@@ -44,8 +55,8 @@ export default async function SharedRidePage({ params }: { params: { token: stri
           </>
         ) : (
           <>
-            <h1 style={{ fontSize: 22, margin: "8px 0 16px" }}>Lien indisponible</h1>
-            <p style={{ margin: 0 }}>Ce lien de suivi n&apos;est plus actif ou n&apos;existe pas.</p>
+            <h1 style={{ fontSize: 22, margin: "8px 0 16px" }}>{limited ? "Trop de demandes" : "Lien indisponible"}</h1>
+            <p style={{ margin: 0 }}>{limited ? "Réessayez dans une minute." : "Ce lien de suivi n’est plus actif ou n’existe pas."}</p>
           </>
         )}
       </section>

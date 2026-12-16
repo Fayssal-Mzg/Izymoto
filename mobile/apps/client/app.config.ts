@@ -14,6 +14,14 @@ const googleIosUrlScheme = iosClientId.endsWith(SUFFIX)
 
 const projectId = process.env.EAS_PROJECT_ID || undefined;
 
+// Liens universels (M4e, D-033) : hôte du serveur de la variante (https://izymoto.com en production, serveur de
+// staging sinon : l'appli de test ne revendique donc jamais les liens de production). Seul le chemin /t/ est lié
+// (suivi d'un trajet partagé). Base absente ou non https : aucun lien universel.
+function linkHost(base: string | undefined): string | undefined {
+  const match = /^https:\/\/([A-Za-z0-9.-]+)\/?$/.exec((base ?? "").trim());
+  return match?.[1]?.toLowerCase();
+}
+
 // Clé Google Maps (Android), lue au build (variable EAS, restreinte au package et à l'API Maps SDK). Absente :
 // l'appli compile quand même et remplace la carte par un fond neutre (src/home/mapSupport.ts).
 
@@ -46,6 +54,7 @@ export default ({ config }: ConfigContext): ExpoConfig => {
   const stripeProblems = stripeKeyProblems({ variant, publishableKey: process.env.EXPO_PUBLIC_STRIPE_PUBLISHABLE_KEY });
   if (stripeProblems.length > 0) throw new Error(`Configuration refusée : ${stripeProblems.join(" ; ")}.`);
   const staging = variant === "staging";
+  const host = linkHost(process.env.EXPO_PUBLIC_API_BASE_URL);
   const googleMapsAndroidKey = process.env.GOOGLE_MAPS_ANDROID_API_KEY?.trim() || undefined;
 
   if (process.env.EAS_BUILD_PROFILE === "production") {
@@ -71,7 +80,8 @@ export default ({ config }: ConfigContext): ExpoConfig => {
       bundleIdentifier: staging ? "com.izymoto.client.staging" : "com.izymoto.client",
       supportsTablet: false,
       usesAppleSignIn: true,
-      // Aucun lien universel dans ce lot (ni en staging, ni en production) : voir mobile/README.md.
+      // Liens universels /t/{jeton} (M4e) : le fichier apple-app-site-association du serveur doit lister cette appli.
+      ...(host ? { associatedDomains: [`applinks:${host}`] } : {}),
       infoPlist: {
         // Chiffrement standard uniquement (HTTPS) : pas de déclaration d'export à fournir.
         ITSAppUsesNonExemptEncryption: false,
@@ -155,7 +165,19 @@ export default ({ config }: ConfigContext): ExpoConfig => {
       ...(process.env.GOOGLE_SERVICES_JSON ? { googleServicesFile: process.env.GOOGLE_SERVICES_JSON } : {}),
       // Google Maps (Android) : clé fournie au build seulement ; iOS utilise Apple Maps (aucune clé).
       ...(googleMapsAndroidKey ? { config: { googleMaps: { apiKey: googleMapsAndroidKey } } } : {}),
-      // Aucun intentFilters https izymoto.com dans ce lot (staging comme production).
+      // Liens d'application /t/{jeton} (M4e) : vérifiés par assetlinks.json du serveur (empreinte de la clé de signature).
+      ...(host
+        ? {
+            intentFilters: [
+              {
+                action: "VIEW",
+                autoVerify: true,
+                data: [{ scheme: "https", host, pathPrefix: "/t/" }],
+                category: ["BROWSABLE", "DEFAULT"],
+              },
+            ],
+          }
+        : {}),
     },
     plugins: [
       "./plugins/withReleaseLintDisabled",

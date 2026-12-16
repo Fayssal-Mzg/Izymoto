@@ -5,6 +5,8 @@ import { rideStep } from "@/lib/rides/steps";
 import { isTrackedBooking, isTrackingWindowOpen, RIDE_LOCATIONS } from "@/lib/rides/location";
 import { computeEta, decodePolyline, isStale } from "@/lib/rides/tracking";
 import { fail } from "@/lib/client/route";
+import { toE164 } from "@/lib/phone/e164";
+import { expireRideIfDue, expiryDeadlineMs } from "@/lib/client/expire";
 
 // Lecture des courses du client (lot M4a). Toujours filtrée par le compte du jeton : une course
 // d'un autre compte est indiscernable d'une course inexistante (404).
@@ -81,8 +83,19 @@ export async function listRides(uid: string, scope: string | null, limitRaw: str
   // Lecture bornée : les 500 courses les plus récentes du compte au plus.
   const snap = await db.collection("bookings").where("userId", "==", uid).orderBy("createdAt", "desc").limit(LIST_SCAN_MAX).get();
   const rows: Array<{ id: string; b: DocumentData; status: ClientRideStatus }> = [];
-  for (const d of snap.docs) {
-    const b = d.data();
+  // D-038 : une course sans chauffeur échue est annulée à la lecture (au plus 10 par appel), puis relue.
+  const nowMs = Date.now();
+  const docs = [...snap.docs];
+  let budget = 10;
+  for (let i = 0; i < docs.length && budget > 0; i++) {
+    const cur = docs[i]!;
+    if (expiryDeadlineMs(cur.data()) !== null && (expiryDeadlineMs(cur.data()) as number) <= nowMs) {
+      budget -= 1;
+      if (await expireRideIfDue(cur.id, new Date(nowMs), cur.data())) docs[i] = await cur.ref.get() as typeof cur;
+    }
+  }
+  for (const d of docs) {
+    const b = d.data()!;
     const status = clientStatusOf(b);
     if (!status) continue;
     if ((scope === "past") === finalStates.has(status)) rows.push({ id: d.id, b, status });
@@ -116,6 +129,12 @@ async function driverCard(b: DocumentData, status: ClientRideStatus, nowMs: numb
   const d = (await getAdminFirestore().collection("drivers").doc(driverId).get()).data();
   if (!d || d.status === "deleted") return null;
   const photo = typeof d.photoUrl === "string" && d.photoUrl.startsWith("https://") ? d.photoUrl : null;
+  // Note publiée (D-036) : jamais avant 10 notes ; le nombre est déjà arrondi à la dizaine (« 10+ »).
+  const r = d.rating as DocumentData | undefined;
+  const rating =
+    r && typeof r.average === "number" && Number.isFinite(r.average) && r.average >= 1 && r.average <= 5 && typeof r.count === "number" && r.count >= 10
+      ? { average: Math.round(r.average * 10) / 10, count: Math.floor(r.count / 10) * 10 }
+      : null;
   return {
     firstName: typeof d.firstName === "string" ? d.firstName.trim().slice(0, 60) : "",
     photoUrl: photo,
@@ -125,8 +144,9 @@ async function driverCard(b: DocumentData, status: ClientRideStatus, nowMs: numb
       color: String(d.moto?.color ?? ""),
       plate: String(d.moto?.plate ?? ""),
     },
+    ...(rating ? { rating } : {}),
     // Numéro réel en v1 (D-028) : course active ET (chauffeur en route ou fenêtre de suivi ouverte).
-    ...(ACTIVE_STATES.has(status) && (PHONE_STATES.has(status) || isTrackingWindowOpen(b, nowMs)) && typeof d.phone === "string" && d.phone ? { phone: d.phone } : {}),
+    ...(ACTIVE_STATES.has(status) && (PHONE_STATES.has(status) || isTrackingWindowOpen(b, nowMs)) && toE164(d.phone) ? { phone: toE164(d.phone) as string } : {}),
   };
 }
 
@@ -177,7 +197,10 @@ export async function trackingOf(id: string, b: DocumentData, nowMs: number = Da
 }
 
 export async function rideDetail(uid: string, idRaw: unknown, nowMs: number = Date.now()) {
-  const { id, b } = await ownBooking(uid, idRaw);
+  let own = await ownBooking(uid, idRaw);
+  // D-038 : course sans chauffeur échue -> annulée automatiquement avant la lecture.
+  if (await expireRideIfDue(own.id, new Date(nowMs), own.b)) own = await ownBooking(uid, own.id);
+  const { id, b } = own;
   const status = clientStatusOf(b) as ClientRideStatus;
   const db = getAdminFirestore();
   const [driver, ratingSnap] = await Promise.all([driverCard(b, status, nowMs), status === "completed" ? db.collection("ratings").doc(id).get() : Promise.resolve(null)]);

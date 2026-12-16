@@ -7,7 +7,8 @@
   ],
   "crons": [
     { "path": "/api/cron/deferred-holds", "schedule": "0 5 * * *" },
-    { "path": "/api/cron/push-receipts", "schedule": "0 6 * * *" }
+    { "path": "/api/cron/push-receipts", "schedule": "0 6 * * *" },
+    { "path": "/api/cron/expire-rides", "schedule": "0 4 * * *" }
   ],
   "installCommand": "npm install --legacy-peer-deps",
   "buildCommand": "next build",

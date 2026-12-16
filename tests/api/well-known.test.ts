@@ -91,3 +91,37 @@ describe("/.well-known/assetlinks.json", () => {
     expect((await assetlinks().json())[0].target.sha256_cert_fingerprints).toEqual([FP1]);
   });
 });
+
+describe("appli Client (lot M4e) : liens /t/{jeton}", () => {
+  it("AASA : entrée Client en plus du chauffeur (paquet de l'environnement courant), /t/* seulement, vue JSON exclue", async () => {
+    vi.stubEnv("APPLE_TEAM_ID", "ABCDE12345");
+    const details = (await aasa().json()).applinks.details;
+    expect(details).toHaveLength(2);
+    expect(details[0].appIDs).toEqual(["ABCDE12345.com.izymoto.chauffeur"]);
+    expect(details[1].appIDs).toEqual(["ABCDE12345.com.izymoto.client.staging"]);
+    expect(details[1].components).toEqual([expect.objectContaining({ "/": "/t/*/vue", exclude: true }), expect.objectContaining({ "/": "/t/*" })]);
+    vi.stubEnv("VERCEL_ENV", "production");
+    expect((await aasa().json()).applinks.details[1].appIDs).toEqual(["ABCDE12345.com.izymoto.client"]);
+  });
+  it("AASA : sans APPLE_TEAM_ID, toujours vide", async () => {
+    vi.stubEnv("APPLE_TEAM_ID", "");
+    expect(await aasa().json()).toEqual({ applinks: { details: [] } });
+  });
+  it("assetlinks : ANDROID_CLIENT_SIGNING_CERT_SHA256 ajoute le paquet Client de l'environnement sans toucher au chauffeur", async () => {
+    vi.stubEnv("ANDROID_SIGNING_CERT_SHA256", FP1);
+    vi.stubEnv("ANDROID_CLIENT_SIGNING_CERT_SHA256", FP2.toLowerCase());
+    const body = await assetlinks().json();
+    expect(body.map((s: any) => s.target.package_name)).toEqual(["com.izymoto.chauffeur", "com.izymoto.client.staging"]);
+    expect(body[0].target.sha256_cert_fingerprints).toEqual([FP1]);
+    expect(body[1].target.sha256_cert_fingerprints).toEqual([FP2]);
+    expect(body.every((s: any) => s.relation[0] === "delegate_permission/common.handle_all_urls")).toBe(true);
+  });
+  it("assetlinks : variable Client absente ou invalide -> aucune entrée Client ; chauffeur seul inchangé", async () => {
+    vi.stubEnv("ANDROID_SIGNING_CERT_SHA256", FP1);
+    vi.stubEnv("ANDROID_CLIENT_SIGNING_CERT_SHA256", "AA:BB");
+    expect((await assetlinks().json()).map((s: any) => s.target.package_name)).toEqual(["com.izymoto.chauffeur"]);
+    vi.stubEnv("ANDROID_SIGNING_CERT_SHA256", "");
+    vi.stubEnv("ANDROID_CLIENT_SIGNING_CERT_SHA256", "");
+    expect(await assetlinks().json()).toEqual([]);
+  });
+});

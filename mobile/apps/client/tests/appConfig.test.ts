@@ -49,9 +49,17 @@ describe("variante staging", () => {
     expect(config.ios?.bundleIdentifier).toBe("com.izymoto.client.staging");
     expect(config.extra?.appVariant).toBe("staging");
   });
-  it("aucun lien universel ni intentFilters izymoto.com", () => {
-    expect(config.android?.intentFilters).toBeUndefined();
-    expect(config.ios?.associatedDomains).toBeUndefined();
+  it("liens universels /t/ vers le serveur de staging, jamais izymoto.com", () => {
+    expect(config.ios?.associatedDomains).toEqual(["applinks:izymoto-staging.vercel.app"]);
+    expect(config.android?.intentFilters).toEqual([
+      { action: "VIEW", autoVerify: true, data: [{ scheme: "https", host: "izymoto-staging.vercel.app", pathPrefix: "/t/" }], category: ["BROWSABLE", "DEFAULT"] },
+    ]);
+    expect(JSON.stringify(config.android?.intentFilters)).not.toContain("izymoto.com");
+  });
+  it("sans base https : aucun lien universel", () => {
+    const none = build({ ...STAGING, EXPO_PUBLIC_API_BASE_URL: "http://localhost:3000" });
+    expect(none.android?.intentFilters).toBeUndefined();
+    expect(none.ios?.associatedDomains).toBeUndefined();
   });
 });
 
@@ -63,6 +71,10 @@ describe("variante prod", () => {
     expect(config.android?.package).toBe("com.izymoto.client");
     expect(config.ios?.bundleIdentifier).toBe("com.izymoto.client");
     expect(config.extra?.appVariant).toBe("prod");
+  });
+  it("liens universels /t/ vers izymoto.com seulement", () => {
+    expect(config.ios?.associatedDomains).toEqual(["applinks:izymoto.com"]);
+    expect(config.android?.intentFilters?.[0]?.data).toEqual([{ scheme: "https", host: "izymoto.com", pathPrefix: "/t/" }]);
   });
 });
 

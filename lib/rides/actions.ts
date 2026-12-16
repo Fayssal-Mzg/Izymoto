@@ -12,6 +12,7 @@ import {
 } from "@/lib/rides/location";
 import { notifyClientRideCancelled, notifyDriverRideCancelled, notifyRideAvailable, notifyRideStatus } from "@/lib/push/events";
 import { driverCancellationOf } from "@/lib/rides/cancellation";
+import { isExpiredNoDriver } from "@/lib/client/expire";
 
 // Actions du chauffeur sur une course (lot 2.1) : exécutées par le serveur, en
 // transaction, le chauffeur étant identifié par son jeton. Mêmes règles métier que
@@ -55,7 +56,9 @@ export async function runRideAction(
   const driverRef = db.collection("drivers").doc(driverUid);
 
   let committed: { ride: DocumentData; at: Timestamp } | null = null;
-  const result = await db.runTransaction(async (tx) => {
+  let result: { status: string };
+  try {
+  result = await db.runTransaction(async (tx) => {
     // Nouvelle tentative après contention : le résultat d'une tentative abandonnée ne doit pas
     // déclencher de notification si la tentative suivante ne modifie rien (appel répété).
     committed = null;
@@ -81,6 +84,8 @@ export async function runRideAction(
       if (ride.paymentStatus === "failed" || ride.paymentStatus === "released") {
         fail(409, "NOT_AVAILABLE", "Cette course n'est plus disponible.");
       }
+      // D-038 : une course sans chauffeur échue ne s'accepte plus (elle est annulée juste après).
+      if (isExpiredNoDriver(ride, now.toMillis())) fail(409, "EXPIRED", "Cette course n'est plus disponible : aucun chauffeur n'a pu la prendre à temps.");
       // D-003 : un chauffeur ne prend pas sa propre course (même compte ou même téléphone).
       // Comparaison en E.164 (numéros étrangers acceptés, D-030) ; repli sur les 9 derniers chiffres si l'indicatif manque.
       if (ride.userId === driverUid || samePhone(ride.phone, driver.phone)) {
@@ -174,6 +179,14 @@ export async function runRideAction(
     committed = { ride: finalRide, at: now };
     return { status: finalRide.status as string };
   });
+  } catch (err) {
+    // D-038 : tentative d'acceptation d'une course échue -> refus, puis annulation automatique (sans frais).
+    if (err instanceof RideActionError && err.code === "EXPIRED") {
+      const { expireRideIfDue } = await import("@/lib/client/expire");
+      await expireRideIfDue(id);
+    }
+    throw err;
+  }
 
   // Après la validation de la transaction : les notifications n'altèrent jamais la réponse.
   if (committed) {

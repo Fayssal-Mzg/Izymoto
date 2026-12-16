@@ -12,6 +12,7 @@ import { loadClientGate } from "./clientProfile";
 import { setNotificationAccount } from "./notifications";
 import { PENDING_ORDER_KEY, PUSH_INTRO_KEY, WELCOME_SEEN_KEY } from "./constants";
 import { RECENTS_KEY } from "./trip/recents";
+import { SHARES_KEY } from "./ride/share";
 import type { ClientGate } from "./profile";
 import { clearDraft } from "./trip/draft";
 import { clearLastBooking } from "./payment/lastBooking";
@@ -24,6 +25,7 @@ async function clearLocalUserData(uid: string | undefined): Promise<void> {
   await AsyncStorage.removeItem(PUSH_INTRO_KEY + uid).catch(() => undefined);
   await AsyncStorage.removeItem(RECENTS_KEY + uid).catch(() => undefined);
   await AsyncStorage.removeItem(PENDING_ORDER_KEY + uid).catch(() => undefined);
+  await AsyncStorage.removeItem(SHARES_KEY + uid).catch(() => undefined);
   clearDraft();
 }
 
