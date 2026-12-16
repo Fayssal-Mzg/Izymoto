@@ -380,6 +380,15 @@ La modification du profil (identité, moto) dans l'appli et l'affichage de l'ét
 - **Réservation à l'avance** : même règle si aucun chauffeur n'a accepté à l'**heure prévue** de départ.
 - Une course expirée ne peut plus être acceptée par un chauffeur.
 
+## D-039 — Lot M4e (attente et course) : choix provisoires (2026-12-16)
+**Date** : 2026-12-16 · **Statut** : provisoire (choix du chef, au plus près d'Uber), à valider par Fayssal
+
+- **Suivi** : un seul écran piloté par le statut (recherche, chauffeur trouvé, en route, arrivé, en course, terminée, annulée) ; position du chauffeur par sondage toutes les 5 s (pas d'abonnement Firestore), arrêt en arrière-plan ; pas de retour arrière pendant une course active ; reprise automatique de la course au lancement.
+- **Annulation** : aperçu des frais puis confirmation ; le serveur refuse une annulation payante sans le montant confirmé (`fee_confirmation_required`).
+- **Partage** : lien `/t/{jeton}` (256 bits) ; page publique limitée à 30 lectures par minute et par adresse IP ; « sa » course = jeton créé sur ce téléphone par ce compte ; le jeton figure dans les journaux d'accès (inhérent au lien).
+- **Liens universels** : seul le paquet de l'environnement courant est déclaré ; empreinte de signature fournie par `ANDROID_CLIENT_SIGNING_CERT_SHA256`.
+- **D-038 en Vercel Hobby** : expiration déclenchée à la lecture de la course par le client, à la tentative d'acceptation par un chauffeur et par une tâche quotidienne ; une course échue peut rester visible dans la liste du chauffeur jusqu'à l'un de ces déclencheurs (pas de modification de l'appli Chauffeur). Tâche toutes les 5 min au passage à Vercel Pro.
+
 ---
 
 ## Qui voit quoi (référence d'isolation)
