@@ -1,0 +1,251 @@
+# API Client v1 — contrat des routes `/api/client/*`
+
+Lot M4a (D-032). Contrat unique entre le serveur Next.js et l'appli Client (Expo). **Staging uniquement** pour l'instant. Tenu à jour par le lot serveur ; toute évolution incompatible passe par une nouvelle version (`/api/client/v2/...`).
+
+Base : `EXPO_PUBLIC_API_BASE_URL` (prévisualisation Vercel de `lot/M4-client`). Format : JSON UTF-8, montants en **centimes entiers** (`...Cents`), dates en ISO 8601 UTC (`2026-12-20T13:30:00.000Z`), textes utilisateur en français.
+
+## 1. Règles communes
+
+### Authentification
+- En-tête obligatoire : `Authorization: Bearer <jeton d'identité Firebase>` (jeton vérifié côté serveur, révocation contrôlée).
+- **Aucun identifiant de compte** (uid, userId, companyId, driverId) n'est lu dans le corps, les paramètres ou les en-têtes : le compte est celui du jeton.
+- Compte exclu (D-003, D-030) : administrateur (`isAdmin` vrai) ou fiche chauffeur `drivers/{uid}` dont le statut n'est ni `rejected` ni `deleted` (active, en attente, suspendue) → **403 `not_client`**. Un candidat refusé ou supprimé peut être client.
+
+### Erreurs
+Toujours `{ "error": "<message en français affichable>", "code": "<code machine>" }`, plus des champs propres à l'erreur. Codes HTTP :
+
+| HTTP | `code` | Sens |
+| --- | --- | --- |
+| 400 | `invalid_request` (et codes précis ci-dessous) | corps ou paramètre invalide |
+| 401 | `unauthenticated` | jeton absent, invalide, expiré ou révoqué (se reconnecter) |
+| 403 | `not_client` | compte exclu (voir ci-dessus) |
+| 404 | `not_found` (ou code précis) | ressource inexistante **ou qui n'est pas celle du compte** (jamais de différence entre les deux) |
+| 409 | codes précis | état incompatible (créneau, prix, paiement, annulation…) |
+| 429 | `rate_limited` | trop de requêtes ; en-tête `Retry-After` (secondes) |
+| 502 | `maps_failed`, `routes_failed`, `payment_provider_failed` | service tiers en échec |
+| 503 | `maps_unavailable`, `routes_unavailable`, `auth_unavailable` | service ou clé indisponible |
+| 500 | `server_error` | erreur interne (aucun détail) |
+
+### Limites de débit (par compte, fenêtre glissante d'une minute)
+`places/autocomplete` 60 · `places/details` 30 · `quote` 20 · `orders` 10 · `orders/{id}/finalize` 20 · `rides/{id}/cancel` 10 · `rides/{id}/share` 10 · `rides/{id}/rating` 10 · `saved-places` (écritures) 30 · lectures (`config`, `rides`) 120.
+
+### Temps réel ou API : ce qui est lu où
+- **Statut de la course et position de la moto en direct : Firestore (règles existantes, aucune modification)**. L'appli ouvre `onSnapshot(bookings/{bookingId})` (le client lit ses propres courses) et `onSnapshot(rideLocations/{bookingId})` (lisible uniquement par le client de la course, pendant `assigned` / `in_progress`, dans la fenêtre de partage ; document unique écrasé toutes les 3 à 5 s). Raison : latence minimale, pas de coût de route, règles déjà testées (M3b).
+- **Tout le reste passe par l'API** : fiche chauffeur publique, téléphone, heure d'arrivée, montants et statut de paiement lisibles, frais d'annulation, liste des courses. Raison : `drivers/` n'est jamais lisible par un client, le téléphone ne doit sortir que pendant la course, et les montants sont mis en forme par le serveur. `GET /api/client/rides/{id}` renvoie aussi la dernière position et l'heure d'arrivée estimée (repli par sondage toutes les 5 s si l'abonnement Firestore est coupé).
+
+## 2. Configuration
+
+### `GET /api/client/config`
+Auth Bearer. Valeurs de `settings/pricing` (défauts dans le code si le document est absent). Les montants viennent d'ici, jamais codés en dur dans l'appli.
+
+200 :
+```json
+{
+  "priority": { "enabled": true, "amountCents": 2000 },
+  "longDistanceKm": 80,
+  "quoteTtlSeconds": 600,
+  "cancellation": {
+    "immediateFreeMinutes": 5, "immediateFeeCents": 1000,
+    "scheduledFreeHoursBefore": 1, "scheduledFeePercent": 50,
+    "noShowWaitMinutes": 10, "noShowFeePercent": 50, "noShowMinFeeCents": 1000
+  },
+  "ratings": { "windowSize": 50 },
+  "savedPlacesMax": 20,
+  "googleReviewUrl": "https://g.page/r/Cdn8LqQQF9TKEBM/review"
+}
+```
+(La part chauffeur des frais, 80 %, n'est pas exposée.)
+
+### `GET /api/admin/settings/pricing` et `PUT /api/admin/settings/pricing`
+Auth admin (`requireAdmin`). `PUT` : corps = objet complet ou partiel (mêmes clés que ci-dessus, plus `driverFeeShareRate` entre 0 et 1) ; valeurs bornées côté serveur (400 `invalid_settings`) ; chaque modification est journalisée (`auditLogs`, `settings.pricing`). Prise en compte sous 60 s.
+
+## 3. Recherche d'adresses (clé Google jamais dans l'appli)
+
+Clé lue côté serveur : `GOOGLE_MAPS_SERVER_API_KEY`, à défaut `GOOGLE_ROUTES_API_KEY`. Absente → **503 `maps_unavailable`**. Biais Île-de-France (cercle de 50 km autour de Paris, `includedRegionCodes: ["fr"]`). `sessionToken` : chaîne aléatoire de l'appli (8 à 64 caractères `A-Za-z0-9_-`), la même pour toute une saisie (autocomplétion puis détails).
+
+### `POST /api/client/places/autocomplete`
+```json
+{ "input": "12 rue de riv", "sessionToken": "k3j2h...", "near": { "lat": 48.85, "lng": 2.35 } }
+```
+`input` 2 à 200 caractères ; `near` facultatif (position du client, remplace le centre du biais). 200 :
+```json
+{ "suggestions": [ { "placeId": "ChIJ...", "primaryText": "12 Rue de Rivoli", "secondaryText": "75004 Paris, France", "description": "12 Rue de Rivoli, 75004 Paris, France" } ] }
+```
+(5 suggestions au plus.) Erreurs : 400 `invalid_request`, 429, 502 `maps_failed`, 503 `maps_unavailable`.
+
+### `POST /api/client/places/details`
+```json
+{ "placeId": "ChIJ...", "sessionToken": "k3j2h..." }
+```
+200 :
+```json
+{ "place": { "placeId": "ChIJ...", "name": "12 Rue de Rivoli", "address": "12 Rue de Rivoli, 75004 Paris", "lat": 48.8556, "lng": 2.3606, "postalCode": "75004" } }
+```
+`address` est l'adresse normalisée à envoyer telle quelle au devis (un seul code postal à 5 chiffres, sans « , France »). Erreurs : 404 `place_not_found`, 400, 429, 502, 503.
+
+## 4. Devis
+
+### `POST /api/client/quote`
+```json
+{
+  "depart":  { "address": "10 Rue de Rivoli, 75001 Paris", "lat": 48.8556, "lng": 2.3606 },
+  "arrivee": { "address": "Aéroport d'Orly, 94390 Orly", "lat": 48.7262, "lng": 2.3652 },
+  "when": { "mode": "now" },
+  "service": "transfer"
+}
+```
+- `when` : `{ "mode": "now" }` (départ immédiat : départ fixé à maintenant + 15 min, supplément priorité) ou `{ "mode": "later", "at": "2026-12-20T14:30" }` (heure murale de Paris sans fuseau, ou ISO avec `Z` / décalage). Départ à moins de 75 min : supplément priorité appliqué, comme sur le site.
+- `service` facultatif : `transfer` (défaut) ou `mise_a_disposition` (toujours `requiresDevis`).
+- Le prix est **toujours** calculé par le serveur (formule de `lib/pricing`, forfaits aéroports/gares/zones, hors forfait = 30 € + 3 €/km arrondi à 5 €, majorations nuit / soir / week-end / réservation tardive, supplément priorité de la configuration). Distance et durée viennent de Google Routes côté serveur. Les coordonnées doivent être cohérentes avec l'adresse (zone) : sinon 400 `address_mismatch`.
+
+200 (prix ferme) :
+```json
+{
+  "quoteId": "2f6c1d0e-....",
+  "expiresAt": "2026-12-16T10:10:00.000Z",
+  "requiresDevis": false,
+  "reason": null,
+  "price": {
+    "totalCents": 7600, "currency": "EUR", "horsForfait": false,
+    "breakdown": [
+      { "code": "base", "label": "Paris → Orly (forfait)", "amountCents": 7600 },
+      { "code": "night", "label": "Nuit (23h-6h)", "amountCents": 4000 },
+      { "code": "priority", "label": "Priorité", "amountCents": 2000 }
+    ]
+  },
+  "route": { "distanceMeters": 17850, "durationSeconds": 1380, "polyline": "encoded" },
+  "when": { "mode": "now", "departureAt": "2026-12-16T10:15:00.000Z", "immediate": true },
+  "depart": { "address": "...", "lat": 48.8556, "lng": 2.3606 },
+  "arrivee": { "address": "...", "lat": 48.7262, "lng": 2.3652 },
+  "deferredHold": false
+}
+```
+- `breakdown[].code` : `base`, `late` (réservation à moins de 2 h), `night`, `evening`, `weekend`, `priority`. Somme = `totalCents`.
+- `route` peut être `null` pour un forfait si Google Routes est indisponible (le prix reste ferme). Hors forfait sans Routes : 503 `routes_unavailable`.
+- `deferredHold` : départ à 5 jours ou plus → l'appli reçoit un `setup` au lieu d'un `payment` à la commande (carte enregistrée, empreinte posée 3 jours avant).
+
+200 (devis nécessaire) : `requiresDevis: true`, `reason` : `long_distance` (distance ≥ `longDistanceKm`) ou `mise_a_disposition`, `price: null`, pas de `quoteId` exploitable pour commander (`quoteId: null`). L'appli renvoie alors vers la demande de devis (route existante `/api/send-devis`).
+
+Erreurs 400 : `invalid_request`, `invalid_address`, `address_incomplete` (pas de code postal), `address_mismatch`, `same_address`, `distance_invalid` (> 250 km), `invalid_date`, `date_in_past`, `date_too_soon` (moins de 15 min : utiliser « maintenant »), `date_too_far` (plus d'un an). 429, 502 `routes_failed`, 503 `routes_unavailable`.
+
+## 5. Commande et paiement
+
+### `POST /api/client/orders`
+```json
+{ "quoteId": "2f6c1d0e-....", "note": "Interphone 3B", "luggage": 1, "expectedTotalCents": 9600 }
+```
+- `note` facultative (≤ 500 caractères, vue du chauffeur pendant la course seulement), `luggage` entier 0 à 5, `expectedTotalCents` facultatif : prix affiché ; s'il diffère du prix recalculé → 409.
+- Le serveur **recalcule le prix** depuis le devis stocké (jamais un montant venu de l'appli), recrée l'empreinte à l'identique du site : PaymentIntent `capture_method: "manual"`, Customer Stripe du compte (créé au besoin, identifiant gardé côté serveur), `setup_future_usage: "off_session"` (carte réutilisable). Départ ≥ 5 jours : SetupIntent (`intentType: "setup"`).
+- Le profil (`users/{uid}`) doit contenir un téléphone (D-014, contact chauffeur).
+- **Un devis = une commande** : rappeler la route avec le même `quoteId` renvoie les mêmes paramètres tant que le paiement n'est pas autorisé.
+
+200 :
+```json
+{
+  "orderId": "2f6c1d0e-....",
+  "intentType": "payment",
+  "clientSecret": "pi_..._secret_...",
+  "paymentIntentId": "pi_...",
+  "customerId": "cus_...",
+  "ephemeralKeySecret": "ek_test_...",
+  "totalCents": 9600,
+  "currency": "EUR",
+  "holdScheduledFor": null
+}
+```
+`intentType: "setup"` : `clientSecret` = secret du SetupIntent (`setupIntentId` au lieu de `paymentIntentId`), `holdScheduledFor` = date d'empreinte. Paramètres PaymentSheet : `paymentIntentClientSecret` / `setupIntentClientSecret`, `customerId`, `customerEphemeralKeySecret`, `allowsDelayedPaymentMethods: false`.
+
+Erreurs : 404 `quote_not_found` ; 409 `quote_expired` (refaire un devis), `price_changed` (`newTotalCents`, `previousTotalCents` : refaire un devis et réafficher), `quote_requires_devis`, `already_authorized` (paiement déjà autorisé : appeler `finalize`), `quote_used` ; 400 `invalid_request`, `phone_required` ; 429 ; 502 `payment_provider_failed`.
+
+### `POST /api/client/orders/{orderId}/finalize`
+Corps vide. À appeler **après** la confirmation PaymentSheet (autorisation posée, 3-D Secure fait). Crée la réservation comme sur le site (`bookings/card_<pi>` ou `deferred_<seti>`, `status: awaiting_driver`, `paymentStatus: authorized` ou `card_saved`, même verrou `paymentClaims`, entrée au pool des chauffeurs, notification « nouvelle course ») **seulement si le paiement est autorisé**. Idempotente. Envoie l'e-mail de confirmation (Resend) une seule fois.
+
+200 : `{ "bookingId": "card_pi_...", "reservationId": "CMD-ABC123", "status": "searching", "paymentStatus": "authorized" }`
+
+Erreurs : 404 `order_not_found` ; 409 `payment_not_authorized` (`stripeStatus` : l'appli peut réessayer après confirmation), `date_in_past` (empreinte libérée, `holdReleased`), `in_progress` (finalisation concurrente, réessayer), `payment_rejected`, `order_inconsistent`.
+
+## 6. Courses du client
+
+Statut `status` (lisible par l'appli) : `searching` (en attente d'un chauffeur), `accepted` (acceptée), `driver_en_route`, `driver_arrived`, `in_progress`, `completed`, `cancelled`. `paymentState` : `authorized` (empreinte), `card_saved` (carte enregistrée, empreinte à venir), `paid` (encaissé), `released` (empreinte libérée), `failed`, `action_required` (confirmation bancaire à refaire), `unknown`.
+
+### `GET /api/client/rides?scope=upcoming|past&limit=20&cursor=0`
+`scope` obligatoire. `limit` 1 à 50. Tri : à venir par date de départ croissante, passées par date décroissante. 200 :
+```json
+{ "rides": [ { "id": "card_pi_...", "reservationId": "CMD-ABC123", "status": "accepted", "depart": "…", "arrivee": "…",
+  "departureAt": "2026-12-20T13:30:00.000Z", "totalCents": 9600, "paymentState": "authorized",
+  "cancellationFeeCents": null, "rated": false } ], "nextCursor": "20" }
+```
+`nextCursor` : `null` s'il n'y a plus de page. Seules les courses du compte sont listées ; les devis ne le sont pas.
+
+### `GET /api/client/rides/{id}`
+Une course **du compte** (sinon 404 `not_found`). 200 :
+```json
+{
+  "ride": {
+    "id": "card_pi_...", "reservationId": "CMD-ABC123", "status": "driver_en_route",
+    "depart": "…", "arrivee": "…", "departCoords": { "lat": 0, "lng": 0 }, "arriveeCoords": { "lat": 0, "lng": 0 },
+    "departureAt": "…", "createdAt": "…", "note": "…", "luggage": 1,
+    "totalCents": 9600, "capturedCents": null, "paymentState": "authorized", "cancellationFeeCents": null,
+    "cancellation": null,
+    "rating": null,
+    "steps": { "acceptedAt": "…", "enRouteAt": "…", "arrivedAt": null, "startedAt": null, "completedAt": null }
+  },
+  "driver": { "firstName": "Karim", "photoUrl": null, "moto": { "brand": "Honda", "model": "Gold Wing", "color": "Noir", "plate": "AB-123-CD" }, "phone": "+33612345678" },
+  "tracking": {
+    "position": { "lat": 48.85, "lng": 2.35, "heading": 90, "speed": 8, "accuracy": 10, "updatedAt": "…", "stale": false },
+    "eta": { "arrivalAt": "…", "remainingMeters": 3200, "approximate": false, "phase": "pickup" },
+    "route": { "phase": "pickup", "polyline": "…", "distanceMeters": 4321, "durationSeconds": 612, "computedAt": 1765880000000 }
+  },
+  "shareActive": false
+}
+```
+- `driver` : `null` tant qu'aucun chauffeur n'a accepté et dès que la course est terminée ou annulée. Contient **uniquement** le prénom, la photo (aujourd'hui toujours `null` : l'appli affiche les initiales), la moto (marque, modèle, couleur, plaque). `phone` : numéro réel (v1, D-028), **présent seulement pendant `accepted` / `driver_en_route` / `driver_arrived` / `in_progress`**.
+- `tracking` : `null` hors `accepted`…`in_progress` ou avant l'ouverture de la fenêtre de partage (départ − 60 min). `position` peut être `null` (pas encore de relevé) ; `stale: true` si plus de 30 s. `route` = itinéraire en cache sur la course ; s'il manque, l'appli peut appeler `POST /api/rides/tracking-route { bookingId }` (route existante, plafonnée) puis relire. `eta` est calculé par le serveur (position + itinéraire, sinon vol d'oiseau, `approximate: true`).
+- `cancellation` (course annulée) : `{ "by": "client" | "driver_no_show" | "admin", "at": "…", "feeCents": 1000, "rule": "immediate_after_grace", "paymentOutcome": "captured" | "released" | "none" | "failed" }`.
+- `rating` : `{ "stars": 5 }` ou `null`.
+
+### `GET /api/client/rides/{id}/cancel` — aperçu des frais
+200 :
+```json
+{ "cancellable": true, "feeCents": 1000, "rule": "immediate_after_grace", "freeUntil": null, "totalCents": 9600,
+  "message": "Annuler maintenant vous coûtera 10,00 €." }
+```
+`rule` : `no_driver` (aucun chauffeur : gratuit), `immediate_free` (dans les 5 min après acceptation), `immediate_after_grace` (frais fixes), `scheduled_free` (jusqu'à 1 h avant le départ), `scheduled_fee` (pourcentage du prix). `freeUntil` : fin de la gratuité (ISO) quand elle existe. `cancellable: false` (+ `code`) si la course est démarrée, terminée ou déjà annulée.
+
+### `POST /api/client/rides/{id}/cancel`
+Corps : `{ "dryRun": true }` = même réponse que le `GET` ; sinon `{}` ou `{ "expectedFeeCents": 1000 }` (frais affichés ; s'ils diffèrent du calcul serveur → 409 `fee_changed` avec le nouveau montant, rien n'est annulé).
+
+Effets (transaction Firestore) : course `cancelled` (`cancelledBy: "client"`), sortie du pool, historique du chauffeur mis à jour, notification « course annulée » au chauffeur assigné. Paiement : frais 0 → empreinte libérée ; frais > 0 → encaissement partiel du montant des frais sur l'empreinte (le reste est libéré) ; carte enregistrée sans empreinte → frais notés « à encaisser » (admin). Part chauffeur des frais (80 %) écrite dans `driverRides/{chauffeur}/rides/{course}` (`driverShareCents`, `cancellationFeeCents`) ; 20 % Izymoto. **Idempotente** : rappeler renvoie le même résultat ; un paiement resté en échec est retenté.
+
+200 : `{ "status": "cancelled", "feeCents": 1000, "rule": "immediate_after_grace", "paymentOutcome": "captured" }`
+Erreurs : 404 ; 409 `not_cancellable` (`ride_started`, `already_completed`), `fee_changed` ; 429 ; 502 `payment_provider_failed` (course annulée, paiement à retenter : rappeler la route).
+
+### `POST /api/client/rides/{id}/share` et `DELETE …/share`
+`POST` : crée (ou renvoie) le lien de partage de la course du compte, tant qu'elle est en attente, acceptée ou en cours. 200 : `{ "url": "https://<domaine>/t/<jeton>", "token": "…" }`. Jeton aléatoire de 256 bits (seule son empreinte est stockée). `DELETE` : révoque. Erreurs : 404, 409 `not_shareable` (course terminée ou annulée).
+Page publique `GET /t/{jeton}` (sans connexion, `noindex`) : moto (modèle, couleur), **plaque**, prénom du chauffeur, étape, heure d'arrivée estimée ; **jamais** le nom ou le téléphone du client, ni les adresses exactes. Lien mort (message neutre) dès que la course est terminée ou annulée, ou si le jeton est inconnu.
+
+### `POST /api/client/rides/{id}/rating`
+```json
+{ "stars": 5, "comment": "Parfait" }
+```
+`stars` entier 1 à 5, `comment` facultatif ≤ 500 caractères. Une seule note par course, course terminée (`completed`) du compte. Le chauffeur ne voit jamais l'auteur : seule la moyenne des **N dernières** notes (N = `ratings.windowSize`, 50 par défaut) est écrite sur sa fiche (`drivers/{uid}.rating`). 200 :
+```json
+{ "rated": true, "stars": 5, "suggestGoogleReview": true, "googleReviewUrl": "https://g.page/r/Cdn8LqQQF9TKEBM/review" }
+```
+Erreurs : 404 ; 409 `already_rated`, `not_completed` ; 400 `invalid_request`.
+
+## 7. Lieux enregistrés
+
+Sous-collection `users/{uid}/savedPlaces/{id}`, **API seulement** (règles inchangées : refus par défaut). 20 lieux au plus (`savedPlacesMax`). `kind` : `home` et `work` (un seul de chaque, le second remplace le premier) ou `other`.
+
+- `GET /api/client/saved-places` → `{ "places": [ { "id", "kind", "label", "address", "lat", "lng", "createdAt" } ] }`
+- `POST /api/client/saved-places` `{ "kind": "home", "label": "Domicile", "address": "…", "lat": 48.85, "lng": 2.35 }` → 200 `{ "place": {…} }` ; 409 `limit_reached`
+- `PUT /api/client/saved-places/{id}` (mêmes champs) ; `DELETE /api/client/saved-places/{id}` → `{ "deleted": true }` ; 404 si le lieu n'est pas au compte.
+`label` 1 à 40 caractères, `address` 1 à 300, coordonnées valides.
+
+## 8. Notifications (push, `app: "client"`)
+Envoyées par le serveur à chaque étape (le texte ne contient aucune donnée personnelle) ; `data.type` et `data.bookingId` sont fournis :
+`ride_accepted` (chauffeur trouvé), `ride_en_route`, `ride_arrived`, `ride_started`, `ride_completed`, `ride_cancelled` (annulation par l'admin ou client absent), `payment_action_required` (confirmation bancaire d'une empreinte différée). Les jetons s'enregistrent par les routes existantes `/api/push/register` (`app: "client"`) et `/api/push/verify`.
+
+## 9. Variables d'environnement serveur (noms seulement)
+`GOOGLE_MAPS_SERVER_API_KEY` (adresses ; à défaut `GOOGLE_ROUTES_API_KEY`), `GOOGLE_ROUTES_API_KEY` (itinéraires), `STRIPE_SECRET_KEY`, `RESEND_API_KEY` (existantes), `NEXT_PUBLIC_SITE_URL` (lien de partage ; à défaut `https://izymoto.com`), `STRIPE_EPHEMERAL_KEY_API_VERSION` (facultative, version d'API de la clé éphémère du SDK Stripe de l'appli).
