@@ -137,9 +137,23 @@ export async function authorizeSend(uid: string, input: AuthorizeInput, now: num
   const globalSnap = await globalRef.get();
   const globalCount = typeof globalSnap.get("count") === "number" ? (globalSnap.get("count") as number) : 0;
   if (globalCount >= globalLimit()) {
-    const d = new Date(now);
-    const midnight = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() + 1);
-    throw new PhoneError(429, "global_daily_limit", "La vérification par SMS est très sollicitée. Réessayez demain.", Math.max(1, Math.ceil((midnight - now) / 1000)));
+    // Au-delà du seuil : alerte (une par jour) ; on ne coupe que les comptes créés depuis moins de 24 h
+    // (un compte récent est le profil d'un abus ; les clients établis gardent le service).
+    if (globalSnap.get("alertedAt") === undefined) {
+      console.warn(JSON.stringify({ event: "phone_global_daily_limit_reached", severity: "WARNING", day, count: globalCount, limit: globalLimit() }));
+      await globalRef.set({ alertedAt: FieldValue.serverTimestamp() }, { merge: true }).catch(() => undefined);
+    }
+    let createdAt = NaN;
+    try {
+      createdAt = Date.parse((await getAdminAuth().getUser(uid)).metadata.creationTime);
+    } catch {
+      createdAt = now; // compte illisible : traité comme récent (prudence)
+    }
+    if (!Number.isFinite(createdAt) || now - createdAt < DAY_MS) {
+      const d = new Date(now);
+      const midnight = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() + 1);
+      throw new PhoneError(429, "global_daily_limit", "La vérification par SMS est très sollicitée. Réessayez demain.", Math.max(1, Math.ceil((midnight - now) / 1000)));
+    }
   }
   await db.runTransaction(async (tx) => {
     const [pSnap, dSnap, aSnap, iSnap] = await Promise.all([
@@ -253,16 +267,36 @@ async function detachPhoneFromAuth(uid: string): Promise<void> {
  * numéro : réponse OK sans réécriture (le retrait du compte Firebase est relancé).
  */
 export async function confirmVerifiedPhone(ctx: PhoneAuthContext, now: number = Date.now()): Promise<{ phoneNumber: string }> {
-  const e164 = ctx.tokenPhone;
-  if (!e164) throw new PhoneError(400, "phone_not_verified", "Aucun numéro vérifié sur ce compte. Recommencez la vérification.");
-  if (!isAcceptablePhone(e164)) throw new PhoneError(400, "country_not_allowed", "Les SMS ne sont pas disponibles pour ce numéro.");
+  try {
+    return await confirmInner(ctx, now);
+  } finally {
+    // Quel que soit le résultat (succès, refus, erreur) : jamais de compte connectable par SMS.
+    await detachResidualPhone(ctx.uid);
+  }
+}
+
+// Retire tout numéro encore présent sur le compte Firebase ; ne masque jamais le résultat de /confirm.
+async function detachResidualPhone(uid: string): Promise<void> {
+  try {
+    const record = await getAdminAuth().getUser(uid);
+    if (record.phoneNumber) await detachPhoneFromAuth(uid);
+  } catch (e) {
+    console.error("[phone] retrait résiduel impossible:", (e as { code?: string })?.code ?? "erreur");
+  }
+}
+
+async function confirmInner(ctx: PhoneAuthContext, now: number): Promise<{ phoneNumber: string }> {
   const db = getAdminFirestore();
   const userRef = db.collection("users").doc(ctx.uid);
   const current = await userRef.get();
-  if (current.exists && isPhoneVerifiedProfile(current.data()) && current.get("phoneVerifiedNumber") === e164) {
-    await detachPhoneFromAuth(ctx.uid);
-    return { phoneNumber: e164 };
+  // Déjà vérifié : OK avant tout autre contrôle (jeton sans numéro, ancien jeton…).
+  if (current.exists && isPhoneVerifiedProfile(current.data())) {
+    const verified = current.get("phoneVerifiedNumber") as string;
+    if (!ctx.tokenPhone || ctx.tokenPhone === verified) return { phoneNumber: verified };
   }
+  const e164 = ctx.tokenPhone;
+  if (!e164) throw new PhoneError(400, "phone_not_verified", "Aucun numéro vérifié sur ce compte. Recommencez la vérification.");
+  if (!isAcceptablePhone(e164)) throw new PhoneError(400, "country_not_allowed", "Les SMS ne sont pas disponibles pour ce numéro.");
   // Anti-rejeu : le numéro doit encore être celui du compte Firebase (un ancien jeton garde `phone_number` jusqu'à 1 h).
   let record;
   try {
@@ -299,6 +333,5 @@ export async function confirmVerifiedPhone(ctx: PhoneAuthContext, now: number = 
     n += 1;
   }
   if (n > 0) await batch.commit();
-  await detachPhoneFromAuth(ctx.uid);
   return { phoneNumber: e164 };
 }

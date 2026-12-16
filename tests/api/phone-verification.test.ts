@@ -519,3 +519,72 @@ describe("suppression du compte", () => {
     expect((await db().collection(PHONE_SEND_LIMITS).doc(`u_${u.uid}`).get()).exists).toBe(false);
   });
 });
+
+// ----------------------------------------------------------------- aller-retour 2
+
+describe("confirm : aucun compte connectable par SMS, quel que soit le résultat", () => {
+  it("refus (aucune autorisation d'envoi) : le numéro est quand même retiré du compte Firebase", async () => {
+    const u = await clientWithProfile();
+    const t = await withLinkedPhone(u, "+33612345678");
+    const res = await confirmRoute(jsonRequest("/api/client/phone/confirm", { token: t.idToken }));
+    expect(res.status).toBe(403);
+    expect((await getAdminAuth().getUser(u.uid)).phoneNumber).toBeUndefined();
+    expect((await db().collection("users").doc(u.uid).get()).get("phoneVerified")).toBeUndefined();
+  });
+
+  it("refus (pays non autorisé) : numéro retiré aussi", async () => {
+    const u = await clientWithProfile();
+    const t = await withLinkedPhone(u, "+819012345678");
+    expect((await confirmRoute(jsonRequest("/api/client/phone/confirm", { token: t.idToken }))).status).toBe(400);
+    expect((await getAdminAuth().getUser(u.uid)).phoneNumber).toBeUndefined();
+  });
+
+  it("jeton sans numéro mais compte portant un numéro (jeton périmé) : refus et numéro retiré", async () => {
+    const u = await clientWithProfile();
+    await getAdminAuth().updateUser(u.uid, { phoneNumber: "+33612345678" });
+    const res = await confirmRoute(jsonRequest("/api/client/phone/confirm", { token: u.idToken }));
+    expect(res.status).toBe(400);
+    expect((await getAdminAuth().getUser(u.uid)).phoneNumber).toBeUndefined();
+  });
+
+  it("déjà vérifié : OK même avec un jeton sans numéro (contrôlé avant le test du numéro du jeton)", async () => {
+    const u = await clientWithProfile();
+    await authorizeRoute(jsonRequest("/api/client/phone/authorize", { body: authBody(), token: u.idToken }));
+    const t = await withLinkedPhone(u, "+33612345678");
+    expect((await confirmRoute(jsonRequest("/api/client/phone/confirm", { token: t.idToken }))).status).toBe(200);
+    const fresh = await signInAgain(u.email);
+    const res = await confirmRoute(jsonRequest("/api/client/phone/confirm", { token: fresh.idToken }));
+    expect(res.status).toBe(200);
+    expect((await res.json()).phoneNumber).toBe("+33612345678");
+  });
+});
+
+describe("plafond global : alerte, coupure des seuls comptes récents", () => {
+  afterEach(() => {
+    delete process.env.PHONE_GLOBAL_DAILY_LIMIT;
+  });
+
+  it("au seuil : une alerte par jour (alertedAt), compte récent refusé, compte ancien (> 24 h) autorisé", async () => {
+    const N = Date.now();
+    process.env.PHONE_GLOBAL_DAILY_LIMIT = "1";
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const recent = await createAuthUser(email());
+    const old = await createAuthUser(email());
+    await authorizeSend(recent.uid, { phoneNumber: "+33611111101", deviceId: "device-r-1-aaaaaaaaaaaaa" }, N);
+    await expect(authorizeSend(recent.uid, { phoneNumber: "+33611111102", deviceId: "device-r-2-aaaaaaaaaaaaa" }, N + 120_000)).rejects.toMatchObject({ code: "global_daily_limit" });
+    const day = new Date(N).toISOString().slice(0, 10);
+    expect((await db().collection(PHONE_SEND_LIMITS).doc(`g_${day}`).get()).get("alertedAt")).toBeTruthy();
+    // L'émulateur ignore la date de création importée : on simule un compte vieux de 3 jours.
+    const authAdmin = getAdminAuth();
+    const real = authAdmin.getUser.bind(authAdmin);
+    const spy = vi.spyOn(authAdmin, "getUser").mockImplementation(async (id: string) => {
+      const r = await real(id);
+      return id === old.uid ? ({ ...r, metadata: { creationTime: new Date(N - 3 * 86_400_000).toUTCString() } } as typeof r) : r;
+    });
+    await expect(authorizeSend(old.uid, { phoneNumber: "+33611111103", deviceId: "device-r-3-aaaaaaaaaaaaa" }, N + 240_000)).resolves.toMatchObject({ alreadyVerified: false });
+    spy.mockRestore();
+    const alerts = warn.mock.calls.filter((c) => String(c[0]).includes("phone_global_daily_limit_reached"));
+    expect(alerts.length).toBe(1);
+    warn.mockRestore();
+  });
+});

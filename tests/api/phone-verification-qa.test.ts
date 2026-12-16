@@ -463,8 +463,10 @@ describe("confirm : cas hostiles", () => {
     expect(res.status).toBe(403);
     expect((await res.json()).code).toBe("not_authorized");
     expect((await udoc(u.uid)).phoneVerified).toBeUndefined();
+    // Le refus a retiré le numéro du compte Firebase : on le rattache de nouveau.
+    const t2 = await link(u, "+33612345678");
     await ref.set({ numbers: { [numberHash("+33612345678")]: Date.now() - DAY + 60_000 }, sends: [] });
-    expect((await conf(t.idToken)).status).toBe(200);
+    expect((await conf(t2.idToken)).status).toBe(200);
   });
 
   it("autorisation d'un AUTRE compte pour ce numéro : refusée (pas de vol d'autorisation)", async () => {

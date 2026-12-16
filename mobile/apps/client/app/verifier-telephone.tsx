@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { View } from "react-native";
+import { Alert, View } from "react-native";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { getFirebaseAuth } from "@izymoto/shared";
 import { ClientApiError } from "../src/api/errors";
@@ -141,7 +141,10 @@ export default function VerifierTelephone() {
       const deviceId = await getInstallId();
       const auth = await clientApi.phoneAuthorize(number, deviceId);
       if (auth.alreadyVerified) {
-        await finish();
+        // Déjà vérifié côté serveur : pas de nouvel appel à /confirm, on relit le profil et on quitte l'écran.
+        await reloadGate();
+        Alert.alert("Numéro déjà vérifié", "Ce numéro est déjà vérifié sur votre compte.");
+        if (alive.current) leave();
         return;
       }
       stopAuto.current?.();
