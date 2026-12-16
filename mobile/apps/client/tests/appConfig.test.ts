@@ -99,11 +99,9 @@ describe("mélanges refusés à la configuration", () => {
 
 describe("permissions Android", () => {
   const blocked = build(STAGING).android?.blockedPermissions ?? [];
-  it("aucune position, caméra, micro, fichiers ni superposition", () => {
+  it("aucune position en arrière-plan, caméra, micro, fichiers ni superposition", () => {
     for (const p of [
       "ACCESS_BACKGROUND_LOCATION",
-      "ACCESS_FINE_LOCATION",
-      "ACCESS_COARSE_LOCATION",
       "CAMERA",
       "RECORD_AUDIO",
       "READ_MEDIA_IMAGES",
@@ -118,9 +116,47 @@ describe("permissions Android", () => {
   it("sauvegarde Google désactivée", () => {
     expect(build(STAGING).android?.allowBackup).toBe(false);
   });
-  it("aucun plugin de position ni de caméra", () => {
+  it("position au premier plan autorisée (départ de la course), jamais en arrière-plan", () => {
+    const blocked = build(STAGING).android?.blockedPermissions ?? [];
+    expect(blocked).not.toContain("android.permission.ACCESS_FINE_LOCATION");
+    expect(blocked).not.toContain("android.permission.ACCESS_COARSE_LOCATION");
+    expect(blocked).toContain("android.permission.ACCESS_BACKGROUND_LOCATION");
+  });
+  it("plugin de position : texte français, aucune permission « toujours », aucun arrière-plan", () => {
+    const plugins = build(STAGING).plugins ?? [];
+    const entry = plugins.find((p) => Array.isArray(p) && p[0] === "expo-location") as [string, Record<string, unknown>] | undefined;
+    expect(entry).toBeDefined();
+    const options = entry?.[1] ?? {};
+    expect(String(options.locationWhenInUsePermission)).toContain("vous localiser au départ");
+    expect(options.locationAlwaysAndWhenInUsePermission).toBe(false);
+    expect(options.locationAlwaysPermission).toBe(false);
+    expect(options.isIosBackgroundLocationEnabled).toBe(false);
+    expect(options.isAndroidBackgroundLocationEnabled).toBe(false);
+    expect(options.isAndroidForegroundServiceEnabled).toBe(false);
+  });
+  it("aucun plugin d'appareil photo, de tâches d'arrière-plan ni de sélecteur de fichiers", () => {
     const names = (build(STAGING).plugins ?? []).map((p) => (Array.isArray(p) ? p[0] : p));
-    expect(names).toEqual(expect.arrayContaining(["expo-router", "expo-apple-authentication", "expo-notifications"]));
-    expect(names.filter((n) => /location|image-picker|camera|task-manager/.test(String(n)))).toEqual([]);
+    expect(names).toEqual(expect.arrayContaining(["expo-router", "expo-apple-authentication", "expo-notifications", "expo-location"]));
+    expect(names.filter((n) => /image-picker|camera|task-manager|document-picker/.test(String(n)))).toEqual([]);
+  });
+});
+
+describe("carte Google Maps (Android)", () => {
+  const KEY = "GOOGLE_MAPS_ANDROID_API_KEY";
+  afterEach(() => {
+    delete process.env[KEY];
+  });
+  it("clé absente : aucune configuration de carte, la configuration reste valide", () => {
+    delete process.env[KEY];
+    const config = build(STAGING);
+    expect(config.android?.config?.googleMaps).toBeUndefined();
+    expect(config.extra?.mapsAndroidKeyConfigured).toBe(false);
+  });
+  it("clé fournie au build : lue dans android.config.googleMaps, jamais dans extra", () => {
+    process.env[KEY] = "cle-de-test";
+    const config = build(STAGING);
+    expect(config.android?.config?.googleMaps?.apiKey).toBe("cle-de-test");
+    expect(config.extra?.mapsAndroidKeyConfigured).toBe(true);
+    expect(JSON.stringify(config.extra)).not.toContain("cle-de-test");
   });
 });

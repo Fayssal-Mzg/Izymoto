@@ -322,6 +322,22 @@ La modification du profil (identité, moto) dans l'appli et l'affichage de l'ét
 - Photo du chauffeur : affichée si elle existe, sinon initiales (le dépôt de photo par le chauffeur, M3g, viendra plus tard). Bouton « client absent » dans l'appli Chauffeur : plus tard (M3g) ; la route serveur est prévue en M4a.
 - Apple Pay : en attente du compte Apple Developer ; Google Pay en mode test.
 
+## D-033 — Lot M4c (accueil et commande) : choix provisoires (2026-12-16)
+**Date** : 2026-12-16 · **Statut** : validée par Fayssal le 2026-12-16
+
+- **Liens universels** de l'appli Client : reportés de M4c (D-030) à M4e, avec le lien de partage et le retour de 3-D Secure.
+- **Dernières adresses** : 10 au plus, gardées sur le téléphone par compte, non chiffrées (comme Uber), effacées à la déconnexion, à la suppression du compte et au changement de compte ; les lieux enregistrés n'y sont pas ajoutés.
+- **Adresse de départ** : géocodage inverse par le serveur ; géocodeur du téléphone seulement si le service de cartes du serveur est indisponible.
+- **« Commander » avant M4d** : la commande crée un PaymentIntent de test non confirmé, sans réservation. **Aucune compilation de production de l'appli Client avant M4d.**
+- **Dépendances** ajoutées à l'appli Client : `react-native-maps` 1.29.11, `@stripe/stripe-react-native` 0.81.0, `expo-location` ~58.0.24 (D-025).
+
+## D-034 — Google Maps, SMS, Apple Pay (2026-12-16)
+**Date** : 2026-12-16 · **Statut** : validée (décisions de Fayssal)
+
+- **Google Maps Platform** sur le projet staging : accepté, budget **20 €/mois** avec alertes et quotas journaliers bas (Fayssal). APIs : Maps SDK for Android, Places API (New), Routes API, Geocoding API. Deux clés restreintes : `GOOGLE_MAPS_ANDROID_API_KEY` (EAS, appli Client) et `GOOGLE_MAPS_SERVER_API_KEY` (Vercel Preview). Côté code : **cache serveur**, autocomplétion avec anti-rebond et **jeton de session Places**, pour limiter les appels.
+- **SMS** : Firebase staging est en Blaze ; vérification du téléphone par SMS (Firebase Authentication) à faire maintenant (lot M4b2), avec la **liste de pays** (D-030) et les **plafonds d'envoi** par numéro et par appareil. Le choix provisoire de D-032 (commande sans numéro vérifié) tombe dès que M4b2 est en place.
+- **Apple Pay** : plus tard (compte Apple en conversion au nom d'IZYMOTO-TAXI). **v1 = carte + Google Pay**.
+
 ---
 
 ## Qui voit quoi (référence d'isolation)

@@ -14,6 +14,9 @@ const googleIosUrlScheme = iosClientId.endsWith(SUFFIX)
 
 const projectId = process.env.EAS_PROJECT_ID || undefined;
 
+// Clé Google Maps (Android), lue au build (variable EAS, restreinte au package et à l'API Maps SDK). Absente :
+// l'appli compile quand même et remplace la carte par un fond neutre (src/home/mapSupport.ts).
+
 // Une compilation `production` ne doit jamais partir avec une configuration incomplète.
 const REQUIRED_FOR_PRODUCTION = [
   "EAS_PROJECT_ID",
@@ -39,6 +42,7 @@ export default ({ config }: ConfigContext): ExpoConfig => {
     storageBucket: process.env.EXPO_PUBLIC_FIREBASE_STORAGE_BUCKET,
   });
   const staging = variant === "staging";
+  const googleMapsAndroidKey = process.env.GOOGLE_MAPS_ANDROID_API_KEY?.trim() || undefined;
 
   if (process.env.EAS_BUILD_PROFILE === "production") {
     const missing = REQUIRED_FOR_PRODUCTION.filter((name) => !process.env[name]);
@@ -97,6 +101,14 @@ export default ({ config }: ConfigContext): ExpoConfig => {
             NSPrivacyCollectedDataTypePurposes: ["NSPrivacyCollectedDataTypePurposeAppFunctionality"],
           },
           {
+            // Position du client (au premier plan seulement) : envoyée au serveur pour l'aide à la saisie
+            // (proximité, adresse de départ du devis). Liée au compte, jamais utilisée pour le pistage.
+            NSPrivacyCollectedDataType: "NSPrivacyCollectedDataTypePreciseLocation",
+            NSPrivacyCollectedDataTypeLinked: true,
+            NSPrivacyCollectedDataTypeTracking: false,
+            NSPrivacyCollectedDataTypePurposes: ["NSPrivacyCollectedDataTypePurposeAppFunctionality"],
+          },
+          {
             // Jeton d'appareil des notifications.
             NSPrivacyCollectedDataType: "NSPrivacyCollectedDataTypeDeviceID",
             NSPrivacyCollectedDataTypeLinked: true,
@@ -117,12 +129,11 @@ export default ({ config }: ConfigContext): ExpoConfig => {
       package: staging ? "com.izymoto.client.staging" : "com.izymoto.client",
       // La session Firebase (AsyncStorage) ne doit pas partir dans la sauvegarde Google.
       allowBackup: false,
-      // Ce lot ne demande ni position, ni appareil photo, ni micro, ni accès aux fichiers : ces permissions sont
-      // bloquées quelle que soit la dépendance qui les réintroduirait. La position viendra avec la commande (M4c).
+      // Position au premier plan seulement (M4c-0 : FINE et COARSE autorisées pour centrer la carte et pré-remplir
+      // le départ) ; jamais en arrière-plan. Ni appareil photo, ni micro, ni accès aux fichiers : ces permissions
+      // sont bloquées quelle que soit la dépendance qui les réintroduirait.
       blockedPermissions: [
         "android.permission.ACCESS_BACKGROUND_LOCATION",
-        "android.permission.ACCESS_FINE_LOCATION",
-        "android.permission.ACCESS_COARSE_LOCATION",
         "android.permission.CAMERA",
         "android.permission.RECORD_AUDIO",
         "android.permission.READ_MEDIA_IMAGES",
@@ -136,12 +147,30 @@ export default ({ config }: ConfigContext): ExpoConfig => {
       // Fichier google-services.json (notifications Android, FCM) : fourni par EAS en variable
       // de type fichier, jamais dans le dépôt.
       ...(process.env.GOOGLE_SERVICES_JSON ? { googleServicesFile: process.env.GOOGLE_SERVICES_JSON } : {}),
+      // Google Maps (Android) : clé fournie au build seulement ; iOS utilise Apple Maps (aucune clé).
+      ...(googleMapsAndroidKey ? { config: { googleMaps: { apiKey: googleMapsAndroidKey } } } : {}),
       // Aucun intentFilters https izymoto.com dans ce lot (staging comme production).
     },
     plugins: [
+      "./plugins/withReleaseLintDisabled",
       "expo-router",
       "expo-apple-authentication",
       "expo-notifications",
+      // Position au premier plan seulement (« pendant l'utilisation »), pour localiser le client au départ.
+      // Aucune permission « toujours », aucun mode d'arrière-plan, aucun service de premier plan.
+      [
+        "expo-location",
+        {
+          locationWhenInUsePermission: "Izymoto utilise votre position pour vous localiser au départ de votre course.",
+          locationAlwaysAndWhenInUsePermission: false,
+          locationAlwaysPermission: false,
+          motionUsagePermission: false,
+          locationFullAccuracyPermission: false,
+          isIosBackgroundLocationEnabled: false,
+          isAndroidBackgroundLocationEnabled: false,
+          isAndroidForegroundServiceEnabled: false,
+        },
+      ],
       // Sans identifiant client iOS (ex. CI), le plugin Google est omis : la configuration reste valide.
       ...(googleIosUrlScheme
         ? ([["@react-native-google-signin/google-signin", { iosUrlScheme: googleIosUrlScheme }]] as [string, object][])
@@ -153,6 +182,8 @@ export default ({ config }: ConfigContext): ExpoConfig => {
       buildProfile: process.env.EAS_BUILD_PROFILE ?? null,
       // Variante, relue à l'exécution (cohérence avec le canal de mises à jour et l'environnement).
       appVariant: variant,
+      // Carte Android disponible ? (booléen seulement : la clé n'est jamais copiée dans la configuration publique.)
+      mapsAndroidKeyConfigured: Boolean(googleMapsAndroidKey),
     },
   };
 };
