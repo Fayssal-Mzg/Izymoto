@@ -1,4 +1,4 @@
-import { normalizePhone } from "./phone";
+import { isStoredE164, toServerE164 } from "./phone";
 
 // Profil client `users/{uid}` (M4b1). Fonctions pures : la forme du document doit rester dans la liste blanche
 // de `firestore.rules` (bloc `match /users/{uid}`) et cohérente avec `contexts/AuthContext.tsx` du site.
@@ -111,8 +111,7 @@ export function resolveClientGate(
 export function isPhoneVerified(data: Record<string, unknown>): boolean {
   if (data.phoneVerified !== true) return false;
   const verified = data.phoneVerifiedNumber;
-  const current = normalizePhone(data.phoneNumber);
-  return typeof verified === "string" && current !== null && verified === current;
+  return isStoredE164(verified) && toServerE164(data.phoneNumber) === verified;
 }
 
 // Prénom / nom : lettres (accents compris), espaces, apostrophes, points et tirets ; 1 à 50 caractères.

@@ -11,6 +11,8 @@ import {
   resendWaitSeconds,
 } from "../src/phoneVerification";
 import { isPhoneVerified, resolveClientGate } from "../src/profile";
+import { nativeFirebaseProblems } from "../src/nativeFirebaseGuard";
+import { toServerE164 } from "../src/phone";
 
 describe("pays autorisés (appli)", () => {
   it("accepte les pays de la liste (D-034)", () => {
@@ -56,7 +58,7 @@ describe("messages d'erreur", () => {
   it("erreurs Firebase connues", () => {
     expect(describeSmsAuthError({ code: "auth/invalid-verification-code" })).toContain("Code incorrect");
     expect(describeSmsAuthError({ code: "auth/code-expired" })).toContain("expiré");
-    expect(describeSmsAuthError({ code: "auth/credential-already-in-use" })).toContain("autre compte");
+    expect(describeSmsAuthError({ code: "auth/credential-already-in-use" })).toBe("Impossible de vérifier ce numéro. Essayez un autre numéro ou contactez-nous.");
     expect(describeSmsAuthError({ code: "auth/too-many-requests" })).toContain("Trop de tentatives");
   });
   it("erreur inconnue ou sans code : message générique, jamais le texte technique", () => {
@@ -101,5 +103,35 @@ describe("numéro vérifié dans le profil (lu seulement)", () => {
   it("la décision de session porte phoneVerified", () => {
     expect(resolveClientGate({ ...base, phoneVerified: true, phoneVerifiedNumber: "+33612345678" })).toEqual({ kind: "active", displayName: "Ada L", phoneNumber: "+33612345678", phoneVerified: true });
     expect(resolveClientGate(base)).toEqual({ kind: "active", displayName: "Ada L", phoneNumber: "+33612345678", phoneVerified: false });
+  });
+});
+
+describe("round 1 : numéro neutre, longueurs, alignement serveur, projet natif", () => {
+  it("message neutre : ne dit pas que le numéro appartient à un autre compte", () => {
+    expect(describeSmsAuthError({ code: "auth/credential-already-in-use" })).not.toMatch(/autre compte|déjà utilis/);
+  });
+  it("longueurs plausibles par pays simple (comme le serveur)", () => {
+    expect(isAllowedPhone("+330612345678")).toBe(false);
+    expect(isAllowedPhone("+33812345678")).toBe(false);
+    expect(isAllowedPhone("+3361234567")).toBe(false);
+    expect(isAllowedPhone("+1415555267")).toBe(false);
+    expect(isAllowedPhone("+14155552671")).toBe(true);
+    expect(isAllowedPhone("+447911123456")).toBe(true);
+  });
+  it("toServerE164 : mêmes formats que le serveur (lib/phone/e164.ts)", () => {
+    expect(toServerE164("06 12 34 56 78")).toBe("+33612345678");
+    expect(toServerE164("0033612345678")).toBe("+33612345678");
+    expect(toServerE164("+33 (0)6 12 34 56 78")).toBe("+33612345678");
+    expect(toServerE164("6 12 34 56 78")).toBeNull();
+    expect(toServerE164("7911123456")).toBeNull();
+  });
+  it("une saisie sans zéro initial n'est pas « vérifiée » (même décision que le serveur)", () => {
+    expect(isPhoneVerified({ phoneNumber: "612345678", phoneVerified: true, phoneVerifiedNumber: "+33612345678" })).toBe(false);
+  });
+  it("garde-fou : projet natif = projet JavaScript", () => {
+    expect(nativeFirebaseProblems("izymoto-staging-1dec9", "izymoto-staging-1dec9")).toEqual([]);
+    expect(nativeFirebaseProblems("izymoto", "izymoto-staging-1dec9")).toHaveLength(1);
+    expect(nativeFirebaseProblems(undefined, "izymoto-staging-1dec9")).toHaveLength(1);
+    expect(nativeFirebaseProblems("izymoto", "")).toHaveLength(1);
   });
 });

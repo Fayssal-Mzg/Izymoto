@@ -1,7 +1,13 @@
 // Lot M4b2 (SENSIBLE) : vérification du téléphone par SMS. Pays, E.164 (D-003), plafonds, délai de renvoi, routes
 // /api/client/phone/authorize et /confirm (jeton avec et sans `phone_number`, numéro jamais lu dans le corps).
 // Émulateurs Firestore + Auth ; aucun SMS réel.
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+vi.mock("@/lib/stripe-server", () => ({
+  stripe: { customers: { del: vi.fn() }, paymentIntents: { cancel: vi.fn(), retrieve: vi.fn() }, setupIntents: { cancel: vi.fn(), retrieve: vi.fn() } },
+}));
+vi.mock("@/lib/emails/reviewRequestEmail", () => ({ sendReviewRequestEmail: vi.fn() }));
+vi.mock("resend", () => ({ Resend: class { emails = { send: vi.fn().mockResolvedValue({ data: { id: "email_test" }, error: null }) }; } }));
 import { ALLOWED_COUNTRIES, allowedCountryOf } from "@/lib/phone/countries";
 import { samePhone, toE164 } from "@/lib/phone/e164";
 import { getAdminAuth, getAdminFirestore } from "@/lib/firebase/admin-server";
@@ -13,12 +19,16 @@ import {
   PHONE_SEND_LIMITS,
   PhoneError,
   authorizeSend,
+  deviceHash,
+  ipHash,
   isPhoneVerifiedProfile,
   numberHash,
+  pairKey,
   parseAuthorizeBody,
 } from "@/lib/phone/verification";
 import { POST as authorizeRoute } from "@/app/api/client/phone/authorize/route";
 import { POST as confirmRoute } from "@/app/api/client/phone/confirm/route";
+import { deleteAccount } from "@/lib/account/deleteAccount";
 import { createAuthUser, jsonRequest, resetEmulators, seedUserDoc, signInAgain } from "./helpers";
 import * as clientPhoneCountries from "../../mobile/apps/client/src/phoneCountries";
 
@@ -133,17 +143,18 @@ describe("plafonds et délai de renvoi", () => {
 
   it(`par numéro : ${MAX_SENDS_PER_NUMBER_PER_HOUR} par heure, ${MAX_SENDS_PER_NUMBER_PER_DAY} par jour`, async () => {
     const num = "+33612345678";
+    // Plafond par COUPLE compte + numéro : un seul compte ici.
     for (let i = 0; i < MAX_SENDS_PER_NUMBER_PER_HOUR; i += 1) {
-      expect(await limitCode(`a${i}`, num, `device-${i}-aaaaaaaaaaaaaa`, T0 + i * 61_000)).toBeNull();
+      expect(await limitCode("a", num, `device-${i}-aaaaaaaaaaaaaa`, T0 + i * 61_000)).toBeNull();
     }
-    expect(await limitCode("a9", num, "device-9-aaaaaaaaaaaaaa", T0 + 4 * 61_000)).toBe("number_hourly_limit");
+    expect(await limitCode("a", num, "device-9-aaaaaaaaaaaaaa", T0 + 4 * 61_000)).toBe("number_hourly_limit");
     // Deux envois de plus après une heure, puis le plafond du jour.
-    expect(await limitCode("b1", num, "device-b1-aaaaaaaaaaaaa", T0 + H + 400_000)).toBeNull();
-    expect(await limitCode("b2", num, "device-b2-aaaaaaaaaaaaa", T0 + H + 500_000)).toBeNull();
+    expect(await limitCode("a", num, "device-b1-aaaaaaaaaaaaa", T0 + H + 400_000)).toBeNull();
+    expect(await limitCode("a", num, "device-b2-aaaaaaaaaaaaa", T0 + H + 500_000)).toBeNull();
     expect(MAX_SENDS_PER_NUMBER_PER_DAY).toBe(5);
-    expect(await limitCode("b3", num, "device-b3-aaaaaaaaaaaaa", T0 + H + 600_000)).toBe("number_daily_limit");
+    expect(await limitCode("a", num, "device-b3-aaaaaaaaaaaaa", T0 + H + 600_000)).toBe("number_daily_limit");
     // Le lendemain, c'est de nouveau possible.
-    expect(await limitCode("c1", num, "device-c1-aaaaaaaaaaaaa", T0 + 25 * H)).toBeNull();
+    expect(await limitCode("a", num, "device-c1-aaaaaaaaaaaaa", T0 + 25 * H)).toBeNull();
   });
 
   it(`par appareil : ${MAX_SENDS_PER_DEVICE_PER_DAY} par jour, quels que soient le compte et le numéro`, async () => {
@@ -166,7 +177,7 @@ describe("plafonds et délai de renvoi", () => {
     const num = "+33612345678";
     expect(await limitCode("u1", num, DEVICE, T0)).toBeNull();
     for (let i = 0; i < 4; i += 1) expect(await limitCode("u1", num, DEVICE, T0 + 1000 * (i + 1))).toBe("resend_too_soon");
-    const snap = await db().collection(PHONE_SEND_LIMITS).doc(`n_${numberHash(num)}`).get();
+    const snap = await db().collection(PHONE_SEND_LIMITS).doc(`p_${pairKey("u1", num)}`).get();
     expect(snap.get("sends")).toHaveLength(1);
   });
 
@@ -360,5 +371,151 @@ describe("POST /api/client/phone/confirm", () => {
     const u = await clientWithProfile({ isAdmin: true });
     const t = await withLinkedPhone(u, "+33612345678");
     expect((await confirmRoute(jsonRequest("/api/client/phone/confirm", { token: t.idToken }))).status).toBe(403);
+  });
+});
+
+// ----------------------------------------------------------------- aller-retour 1 (sécurité / QA)
+
+describe("confirm : le numéro ne devient pas un moyen de connexion", () => {
+  it("après confirmation, le numéro est retiré du compte Firebase ; un 2e appel avec le même jeton répond OK", async () => {
+    const u = await clientWithProfile();
+    await authorizeRoute(jsonRequest("/api/client/phone/authorize", { body: authBody(), token: u.idToken }));
+    const t = await withLinkedPhone(u, "+33612345678");
+    expect((await getAdminAuth().getUser(u.uid)).phoneNumber).toBe("+33612345678");
+    expect((await confirmRoute(jsonRequest("/api/client/phone/confirm", { token: t.idToken }))).status).toBe(200);
+    const after = await getAdminAuth().getUser(u.uid);
+    expect(after.phoneNumber).toBeUndefined();
+    expect(after.providerData.some((p) => p.providerId === "phone")).toBe(false);
+    expect((await db().collection("users").doc(u.uid).get()).get("phoneVerifiedNumber")).toBe("+33612345678");
+    // Jeton ancien (porte encore phone_number) : déjà vérifié pour ce numéro -> OK, sans réécriture.
+    expect((await confirmRoute(jsonRequest("/api/client/phone/confirm", { token: t.idToken }))).status).toBe(200);
+  });
+
+  it("jeton périmé : le numéro n'est plus celui du compte Firebase -> refus", async () => {
+    const u = await clientWithProfile();
+    await authorizeRoute(jsonRequest("/api/client/phone/authorize", { body: authBody(), token: u.idToken }));
+    const t = await withLinkedPhone(u, "+33612345678");
+    await getAdminAuth().updateUser(u.uid, { phoneNumber: "+33712345678" });
+    const res = await confirmRoute(jsonRequest("/api/client/phone/confirm", { token: t.idToken }));
+    expect(res.status).toBe(400);
+    expect((await res.json()).code).toBe("phone_not_verified");
+    expect((await db().collection("users").doc(u.uid).get()).get("phoneVerified")).toBeUndefined();
+  });
+
+  it("transfert : le nouveau porteur prend le numéro, l'ancien perd la vérification", async () => {
+    const a = await clientWithProfile();
+    await authorizeRoute(jsonRequest("/api/client/phone/authorize", { body: authBody(), token: a.idToken }));
+    const ta = await withLinkedPhone(a, "+33612345678");
+    await confirmRoute(jsonRequest("/api/client/phone/confirm", { token: ta.idToken }));
+    const b = await clientWithProfile({ phoneNumber: "+33700000000" });
+    await authorizeRoute(jsonRequest("/api/client/phone/authorize", { body: authBody({ deviceId: "device-two-aaaaaaaaaaaaa" }), token: b.idToken }));
+    // Le numéro n'est plus lié au compte de A (retiré à la confirmation) : B peut le rattacher sans conflit.
+    const tb = await withLinkedPhone(b, "+33612345678");
+    expect((await confirmRoute(jsonRequest("/api/client/phone/confirm", { token: tb.idToken }))).status).toBe(200);
+    expect((await db().collection("users").doc(a.uid).get()).get("phoneVerified")).toBe(false);
+    expect((await db().collection("users").doc(b.uid).get()).get("phoneVerified")).toBe(true);
+  });
+});
+
+describe("plafonds : adresse IP et plafond global", () => {
+  afterEach(() => {
+    delete process.env.PHONE_GLOBAL_DAILY_LIMIT;
+  });
+
+  it("par adresse IP : 10 autorisations par jour, tous comptes et numéros confondus", async () => {
+    for (let i = 0; i < 10; i += 1) {
+      await authorizeSend(`ip${i}`, { phoneNumber: `+3361234${String(i).padStart(2, "0")}00`, deviceId: `device-ip-${i}-aaaaaaaaaaaa`, ip: "203.0.113.7" }, T0 + i);
+    }
+    let code: string | null = null;
+    try {
+      await authorizeSend("ip99", { phoneNumber: "+33698765400", deviceId: "device-ip-99-aaaaaaaaaaa", ip: "203.0.113.7" }, T0 + 20);
+    } catch (e) {
+      code = e instanceof PhoneError ? e.code : "autre";
+    }
+    expect(code).toBe("ip_daily_limit");
+    // Une autre adresse n'est pas touchée.
+    await authorizeSend("ip98", { phoneNumber: "+33698765401", deviceId: "device-ip-98-aaaaaaaaaaa", ip: "203.0.113.8" }, T0 + 30);
+  });
+
+  it("l'adresse IP de x-forwarded-for est lue par la route (1re adresse) et jamais stockée en clair", async () => {
+    const u = await clientWithProfile();
+    const headers = { "x-forwarded-for": "198.51.100.23, 10.0.0.1" };
+    expect((await authorizeRoute(jsonRequest("/api/client/phone/authorize", { body: authBody(), token: u.idToken, headers }))).status).toBe(200);
+    const ids = (await db().collection(PHONE_SEND_LIMITS).get()).docs.map((d) => d.id);
+    expect(ids).toContain(`i_${ipHash("198.51.100.23")}`);
+    expect(JSON.stringify(ids)).not.toContain("198.51.100.23");
+  });
+
+  it("plafond global journalier (PHONE_GLOBAL_DAILY_LIMIT) : refus 429 au-delà, avec Retry-After jusqu'à minuit UTC", async () => {
+    process.env.PHONE_GLOBAL_DAILY_LIMIT = "3";
+    for (let i = 0; i < 3; i += 1) {
+      await authorizeSend(`g${i}`, { phoneNumber: `+3361111110${i}`, deviceId: `device-g-${i}-aaaaaaaaaaaaa` }, T0 + i);
+    }
+    try {
+      await authorizeSend("g9", { phoneNumber: "+33611111199", deviceId: "device-g-9-aaaaaaaaaaaaa" }, T0 + 10);
+      throw new Error("aurait dû échouer");
+    } catch (e) {
+      expect(e).toBeInstanceOf(PhoneError);
+      expect((e as PhoneError).code).toBe("global_daily_limit");
+      expect((e as PhoneError).retryAfterSeconds).toBe(Math.ceil((Date.UTC(2026, 11, 21) - (T0 + 10)) / 1000));
+    }
+    // Le lendemain, le compteur repart.
+    await authorizeSend("g9", { phoneNumber: "+33611111199", deviceId: "device-g-9-aaaaaaaaaaaaa" }, Date.UTC(2026, 11, 21, 0, 0, 1));
+  });
+
+  it("un refus ne consomme pas le plafond global", async () => {
+    process.env.PHONE_GLOBAL_DAILY_LIMIT = "2";
+    await authorizeSend("g1", { phoneNumber: "+33611111101", deviceId: "device-h-1-aaaaaaaaaaaaa" }, T0);
+    await authorizeSend("g1", { phoneNumber: "+33611111101", deviceId: "device-h-1-aaaaaaaaaaaaa" }, T0 + 1).catch(() => undefined); // délai de renvoi
+    await authorizeSend("g2", { phoneNumber: "+33611111102", deviceId: "device-h-2-aaaaaaaaaaaaa" }, T0 + 2);
+  });
+});
+
+describe("empreintes : secret serveur", () => {
+  afterEach(() => {
+    delete process.env.PHONE_HASH_SECRET;
+    delete process.env.VERCEL;
+  });
+
+  it("avec un secret : empreintes différentes de celles de la valeur de test, et dépendantes du secret", () => {
+    const base = numberHash("+33612345678");
+    process.env.PHONE_HASH_SECRET = "un-secret-de-test-assez-long-1";
+    const a = numberHash("+33612345678");
+    process.env.PHONE_HASH_SECRET = "un-secret-de-test-assez-long-2";
+    const b = numberHash("+33612345678");
+    expect(new Set([base, a, b]).size).toBe(3);
+    expect(deviceHash("x".repeat(20))).not.toContain("x");
+  });
+
+  it("déploiement (VERCEL) sans PHONE_HASH_SECRET : 503, aucune écriture", async () => {
+    process.env.VERCEL = "1";
+    await expect(authorizeSend("u1", { phoneNumber: "+33612345678", deviceId: DEVICE }, T0)).rejects.toMatchObject({ status: 503, code: "service_unavailable" });
+    expect((await db().collection(PHONE_SEND_LIMITS).get()).size).toBe(0);
+  });
+
+  it("route authorize sans secret sur un déploiement : 503", async () => {
+    const u = await clientWithProfile();
+    process.env.VERCEL = "1";
+    const res = await authorizeRoute(jsonRequest("/api/client/phone/authorize", { body: authBody(), token: u.idToken }));
+    expect(res.status).toBe(503);
+  });
+});
+
+describe("corps : E.164 strict et longueur par pays", () => {
+  it.each(["+330612345678", "+33812345678", "+3361234567", "+1415555267", "+33 6 12 34 56 78", "0033612345678"])("refusé : %s", (num) => {
+    expect(() => parseAuthorizeBody({ phoneNumber: num, deviceId: DEVICE })).toThrow(PhoneError);
+  });
+  it.each(["+33612345678", "+447911123456", "+14155552671", "+41791234567", "+212612345678", "+4915112345678"])("accepté : %s", (num) => {
+    expect(parseAuthorizeBody({ phoneNumber: num, deviceId: DEVICE }).phoneNumber).toBe(num);
+  });
+});
+
+describe("suppression du compte", () => {
+  it("efface les autorisations d'envoi (u_<uid>) du compte", async () => {
+    const u = await clientWithProfile();
+    await authorizeRoute(jsonRequest("/api/client/phone/authorize", { body: authBody(), token: u.idToken }));
+    expect((await db().collection(PHONE_SEND_LIMITS).doc(`u_${u.uid}`).get()).exists).toBe(true);
+    await deleteAccount(u.uid, { uid: u.uid, role: "self" });
+    expect((await db().collection(PHONE_SEND_LIMITS).doc(`u_${u.uid}`).get()).exists).toBe(false);
   });
 });

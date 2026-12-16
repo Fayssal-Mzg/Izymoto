@@ -11,6 +11,7 @@ import {
   authorizeSend,
   isPhoneVerifiedProfile,
   numberHash,
+  pairKey,
   parseAuthorizeBody,
 } from "@/lib/phone/verification";
 import { POST as authorizeRoute } from "@/app/api/client/phone/authorize/route";
@@ -60,19 +61,19 @@ describe("plafonds : frontières exactes", () => {
   it("heure : le 1er envoi sort de la fenêtre à exactement 1 h (1 ms avant : refusé, Retry-After 1)", async () => {
     const num = "+33612345678";
     const times = [0, 61_000, 122_000];
-    for (const [i, t] of times.entries()) expect(await code(`a${i}`, num, dev(i), T0 + t)).toBeNull();
-    expect(await retryAfter("a9", num, dev(9), T0 + H - 1)).toBe(1);
-    expect(await code("a9", num, dev(9), T0 + H)).toBeNull();
+    for (const [i, t] of times.entries()) expect(await code("a", num, dev(i), T0 + t)).toBeNull();
+    expect(await retryAfter("a", num, dev(9), T0 + H - 1)).toBe(1);
+    expect(await code("a", num, dev(9), T0 + H)).toBeNull();
   });
 
   it("jour : le plafond de 5/jour par numéro se lève à exactement 24 h", async () => {
     const num = "+33612345678";
     // 3 dans l'heure, puis 2 après l'heure : 5 envois dans la journée.
     const times = [0, 61_000, 122_000, H + 122_000, H + 183_000];
-    for (const [i, t] of times.entries()) expect(await code(`b${i}`, num, dev(i), T0 + t)).toBeNull();
-    expect(await code("b9", num, dev(9), T0 + H + 300_000)).toBe("number_daily_limit");
-    expect(await code("b9", num, dev(9), T0 + DAY - 1)).toBe("number_daily_limit");
-    expect(await code("b9", num, dev(9), T0 + DAY)).toBeNull();
+    for (const [i, t] of times.entries()) expect(await code("b", num, dev(i), T0 + t)).toBeNull();
+    expect(await code("b", num, dev(9), T0 + H + 300_000)).toBe("number_daily_limit");
+    expect(await code("b", num, dev(9), T0 + DAY - 1)).toBe("number_daily_limit");
+    expect(await code("b", num, dev(9), T0 + DAY)).toBeNull();
   });
 
   it("appareil : 5/jour, levé à 24 h exactement après le 1er envoi", async () => {
@@ -87,13 +88,15 @@ describe("plafonds : frontières exactes", () => {
     expect(await code("acct", "+33699999999", dev(50), T0 + DAY)).toBeNull();
   });
 
-  it("autre compte, même numéro : le plafond du numéro est commun aux comptes (pas de contournement par un 2e compte)", async () => {
+  it("autre compte, même numéro : plafond PAR COUPLE compte+numéro (un tiers ne peut pas bloquer le porteur du numéro)", async () => {
     const num = "+33612345678";
     expect(await code("acc1", num, dev(1), T0)).toBeNull();
-    expect(await code("acc2", num, dev(2), T0 + 30_000)).toBe("resend_too_soon");
-    expect(await code("acc2", num, dev(2), T0 + 61_000)).toBeNull();
-    expect(await code("acc3", num, dev(3), T0 + 122_000)).toBeNull();
-    expect(await code("acc4", num, dev(4), T0 + 183_000)).toBe("number_hourly_limit");
+    // Un autre compte n'est pas gêné par l'envoi du premier : pas de délai de renvoi ni de plafond partagé.
+    expect(await code("acc2", num, dev(2), T0 + 1000)).toBeNull();
+    expect(await code("acc3", num, dev(3), T0 + 2000)).toBeNull();
+    expect(await code("acc4", num, dev(4), T0 + 3000)).toBeNull();
+    // Mais le même compte reste limité sur ce numéro.
+    expect(await code("acc1", num, dev(5), T0 + 4000)).toBe("resend_too_soon");
   });
 
   it("le même numéro écrit différemment n'existe pas côté serveur : seul l'E.164 strict passe (pas de double compteur)", () => {
@@ -112,7 +115,7 @@ describe("plafonds : concurrence", () => {
     expect(other.map((r) => (r as PromiseRejectedResult).reason?.message)).toEqual([]);
     expect(ok).toBe(1);
     expect(refused).toBe(9);
-    const snap = await db().collection(PHONE_SEND_LIMITS).doc(`n_${numberHash("+33612345678")}`).get();
+    const snap = await db().collection(PHONE_SEND_LIMITS).doc(`p_${pairKey("race", "+33612345678")}`).get();
     expect(snap.get("sends")).toHaveLength(1);
   });
 
@@ -140,12 +143,12 @@ describe("plafonds : horloge", () => {
   it("horloge qui avance de 25 h : tout est de nouveau possible, anciens envois purgés du document", async () => {
     expect(await code("u", "+33612345678", dev(1), T0)).toBeNull();
     expect(await code("u", "+33612345678", dev(1), T0 + 25 * H)).toBeNull();
-    const snap = await db().collection(PHONE_SEND_LIMITS).doc(`n_${numberHash("+33612345678")}`).get();
+    const snap = await db().collection(PHONE_SEND_LIMITS).doc(`p_${pairKey("u", "+33612345678")}`).get();
     expect(snap.get("sends")).toEqual([T0 + 25 * H]);
   });
 
   it("document de compteur corrompu (sends non tableau, éléments non numériques) : traité comme vide, pas d'exception", async () => {
-    await db().collection(PHONE_SEND_LIMITS).doc(`n_${numberHash("+33612345678")}`).set({ sends: "x" });
+    await db().collection(PHONE_SEND_LIMITS).doc(`p_${pairKey("u", "+33612345678")}`).set({ sends: "x" });
     await db().collection(PHONE_SEND_LIMITS).doc(`u_u`).set({ sends: [null, "a", {}], numbers: "zz" });
     expect(await code("u", "+33612345678", dev(1), T0)).toBeNull();
   });
@@ -251,15 +254,17 @@ describe("pays : indicatifs limites et formats piégés", () => {
     expect(() => parseAuthorizeBody([])).toThrow(PhoneError);
   });
 
-  it("limites E.164 : 8 et 15 chiffres acceptés pour un pays de la liste", () => {
-    expect(parseAuthorizeBody({ phoneNumber: "+33123456", deviceId: dev(1) }).phoneNumber).toBe("+33123456"); // 8 chiffres
-    expect(parseAuthorizeBody({ phoneNumber: "+33123456789012", deviceId: dev(1) }).phoneNumber).toBe("+33123456789012"); // 14
-    expect(parseAuthorizeBody({ phoneNumber: "+331234567890123", deviceId: dev(1) }).phoneNumber).toBe("+331234567890123"); // 15
+  it("limites E.164 : 8 et 15 chiffres acceptés pour un pays de la liste sans forme imposée (+49)", () => {
+    expect(parseAuthorizeBody({ phoneNumber: "+49123456", deviceId: dev(1) }).phoneNumber).toBe("+49123456"); // 8 chiffres
+    expect(parseAuthorizeBody({ phoneNumber: "+49123456789012", deviceId: dev(1) }).phoneNumber).toBe("+49123456789012"); // 14
+    expect(parseAuthorizeBody({ phoneNumber: "+491234567890123", deviceId: dev(1) }).phoneNumber).toBe("+491234567890123"); // 15
+    expect(() => parseAuthorizeBody({ phoneNumber: "+4912345", deviceId: dev(1) })).toThrow(PhoneError); // 7 chiffres
+    expect(() => parseAuthorizeBody({ phoneNumber: "+4912345678901234", deviceId: dev(1) })).toThrow(PhoneError); // 16 chiffres
   });
 
-  it("un « 0 » de ligne nationale après +33 (« +33 06… ») n'est PAS nettoyé par l'autorisation : le numéro passe tel quel", () => {
-    // Constat : la route accepte +330612345678 (12 chiffres) ; l'appli, elle, normalise en +33612345678 avant l'appel.
-    expect(parseAuthorizeBody({ phoneNumber: "+330612345678", deviceId: dev(1) }).phoneNumber).toBe("+330612345678");
+  it("un « 0 » de ligne nationale après +33 (« +33 06… ») est REFUSÉ par l'autorisation (E.164 strict, forme française)", () => {
+    expect(() => parseAuthorizeBody({ phoneNumber: "+330612345678", deviceId: dev(1) })).toThrow(PhoneError);
+    expect(() => parseAuthorizeBody({ phoneNumber: "+33123456", deviceId: dev(1) })).toThrow(PhoneError);
     expect(normalizePhone("+33 (0)6 12 34 56 78")).toBe("+33612345678");
   });
 });
@@ -546,7 +551,7 @@ describe("confirm : cas hostiles", () => {
 
   // Un ancien porteur dont le jeton est encore valide (≤ 1 h, `phone_number` périmé) et dont l'autorisation a < 24 h
   // pourrait reprendre le numéro au porteur actuel : la route ne relit pas le compte Firebase.
-  it.fails("BUG jeton périmé : l'ancien porteur (numéro retiré de son compte Firebase) ne peut pas reprendre la vérification au nouveau porteur", async () => {
+  it("jeton périmé : l'ancien porteur (numéro retiré de son compte Firebase) ne peut pas reprendre la vérification au nouveau porteur", async () => {
     const a = await client();
     await authz(a.idToken);
     const ta = await link(a, "+33612345678");

@@ -44,5 +44,21 @@ export function allowedCountryOf(e164: string): string | null {
 export const PHONE_COUNTRY_ERROR =
   "La vérification par SMS n'est pas disponible pour ce pays. Utilisez un numéro de France, d'Europe, du Royaume-Uni, de Suisse, des États-Unis, du Golfe ou du Maroc, ou contactez-nous.";
 
-/** Le numéro E.164 appartient-il à un pays de la liste ? */
-export const isAllowedPhone = (e164: string): boolean => allowedCountryOf(e164) !== null;
+// Forme du numéro national (sans l'indicatif) pour les pays à longueur simple ; même table que le serveur.
+const NATIONAL_SHAPES: Record<string, RegExp> = {
+  "33": /^[1-79]\d{8}$/,
+  "1": /^[2-9]\d{9}$/,
+  "44": /^\d{9,10}$/,
+  "34": /^\d{9}$/,
+  "41": /^\d{9}$/,
+  "212": /^\d{9}$/,
+};
+
+/** Le numéro E.164 appartient-il à un pays de la liste, avec une longueur plausible ? (même règle que le serveur) */
+export function isAllowedPhone(e164: string): boolean {
+  const iso = allowedCountryOf(e164);
+  if (!iso) return false;
+  const dial = ALLOWED_COUNTRIES.find((c) => c.iso === iso)?.dial ?? "";
+  const shape = NATIONAL_SHAPES[dial];
+  return shape ? shape.test(e164.slice(1 + dial.length)) : true;
+}

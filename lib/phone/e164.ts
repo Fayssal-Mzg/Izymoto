@@ -30,8 +30,10 @@ const lastDigits = (value: unknown): string | null => {
 };
 
 /**
- * Deux téléphones désignent-ils la même ligne ? E.164 des deux côtés quand il se déduit ; sinon, repli sur les
- * 9 derniers chiffres (données anciennes sans indicatif), comme avant. Jamais vrai si un côté est vide.
+ * Deux téléphones désignent-ils la même ligne ? Si les DEUX se normalisent en E.164 : comparaison E.164 stricte (deux
+ * numéros de pays différents aux mêmes 9 derniers chiffres sont distincts). Si l'un des deux (ou les deux) ne se
+ * normalise pas (anciennes données sans indicatif) : seul cas de repli sur les 9 derniers chiffres, comme avant le
+ * lot M4b2. Jamais vrai si un côté est vide ou trop court.
  */
 export function samePhone(a: unknown, b: unknown): boolean {
   const ea = toE164(a);

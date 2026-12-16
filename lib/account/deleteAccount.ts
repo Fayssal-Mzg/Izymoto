@@ -6,6 +6,7 @@ import { stripe } from "@/lib/stripe-server";
 import { deleteDriverLocations } from "@/lib/rides/location";
 import { zoneLabel } from "@/lib/rides/pool";
 import { deletePushDataForUid } from "@/lib/push/tokens";
+import { deletePhoneDataForUid } from "@/lib/phone/verification";
 
 // Suppression complète d'un compte (lot 2.2, D-015). Décisions de Fayssal :
 // - refus tant qu'un solde portefeuille est positif (remboursement via contact@) ;
@@ -362,6 +363,8 @@ async function eraseAccountData(p: {
   });
   // Un appareil enregistré pendant la suppression ne doit pas survivre au compte.
   await deletePushDataForUid(uid);
+  // Autorisations d'envoi de SMS du compte (lot M4b2) : effacées avec le compte.
+  await deletePhoneDataForUid(uid);
   await getAdminAuth().deleteUser(uid).catch((err) => {
     if ((err as { code?: string })?.code !== "auth/user-not-found") throw err;
   });

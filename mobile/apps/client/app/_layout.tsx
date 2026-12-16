@@ -17,7 +17,9 @@ import {
   registerForPush,
   shouldResync,
 } from "@izymoto/shared";
+import { getApp } from "@react-native-firebase/app";
 import { variantConfigProblems } from "../config-guard";
+import { nativeFirebaseProblems } from "../src/nativeFirebaseGuard";
 import { SessionProvider, useSession } from "../src/session";
 import { configureClientNotifications } from "../src/notifications";
 import { takePendingPath } from "../src/pending";
@@ -200,6 +202,14 @@ export default function RootLayout() {
     authDomain: firebaseConfig.authDomain,
     storageBucket: firebaseConfig.storageBucket,
   });
+  // Module natif des SMS : même projet Firebase que la session JavaScript (sinon refus de démarrer).
+  let nativeProjectId: string | undefined;
+  try {
+    nativeProjectId = getApp().options.projectId;
+  } catch {
+    nativeProjectId = undefined;
+  }
+  if (missing.length === 0) forbidden.push(...nativeFirebaseProblems(nativeProjectId, firebaseConfig.projectId));
   if (forbidden.length > 0) {
     return (
       <Screen>

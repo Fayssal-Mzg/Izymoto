@@ -78,3 +78,26 @@ export function formatPhone(e164: string): string {
   const match = /^\+33([1-79])(\d{2})(\d{2})(\d{2})(\d{2})$/.exec(e164);
   return match ? `+33 ${match[1]} ${match[2]} ${match[3]} ${match[4]} ${match[5]}` : e164;
 }
+
+const E164_RE = /^\+[1-9]\d{7,14}$/;
+
+/** Numéro stocké en E.164 valide (« + », 8 à 15 chiffres) : forme exigée pour un numéro vérifié. */
+export const isStoredE164 = (value: unknown): value is string => typeof value === "string" && E164_RE.test(value);
+
+/**
+ * Même normalisation que le serveur (lib/phone/e164.ts, `toE164`) pour les numéros DÉJÀ STOCKÉS : « + », « 00 » ou
+ * forme nationale française « 0X XX XX XX XX ». Une saisie sans indicatif ni zéro initial (« 6 12 34 56 78 ») n'est
+ * PAS reconnue ici (contrairement à `normalizePhone`) : le serveur ne la reconnaît pas non plus.
+ */
+export function toServerE164(raw: unknown): string | null {
+  if (typeof raw !== "string" || raw.length > 40) return null;
+  const compact = raw.trim().replace(SEPARATORS, "");
+  if (!/^\+?\d+$/.test(compact)) return null;
+  let candidate: string | null = null;
+  if (compact.startsWith("+")) candidate = compact;
+  else if (compact.startsWith("00")) candidate = `+${compact.slice(2)}`;
+  else if (/^0[1-9]\d{8}$/.test(compact)) candidate = `+33${compact.slice(1)}`;
+  if (!candidate) return null;
+  if (/^\+330[1-9]\d{8}$/.test(candidate)) candidate = `+33${candidate.slice(4)}`;
+  return E164_RE.test(candidate) ? candidate : null;
+}

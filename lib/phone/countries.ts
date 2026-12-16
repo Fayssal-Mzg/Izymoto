@@ -43,3 +43,23 @@ export function allowedCountryOf(e164: string): string | null {
   }
   return null;
 }
+
+// Forme du numéro national (sans l'indicatif) pour les pays dont la longueur est simple ; les autres pays ne sont
+// contrôlés que par la norme E.164 (8 à 15 chiffres). Même table dans l'appli (src/phoneCountries.ts).
+const NATIONAL_SHAPES: Record<string, RegExp> = {
+  "33": /^[1-79]\d{8}$/, // France : « +330… » et les 08 refusés
+  "1": /^[2-9]\d{9}$/, // NANP : 10 chiffres
+  "44": /^\d{9,10}$/,
+  "34": /^\d{9}$/,
+  "41": /^\d{9}$/,
+  "212": /^\d{9}$/,
+};
+
+/** Numéro E.164 d'un pays autorisé, avec une longueur plausible pour les pays à forme simple. */
+export function isAcceptablePhone(e164: string): boolean {
+  const iso = allowedCountryOf(e164);
+  if (!iso) return false;
+  const dial = ALLOWED_COUNTRIES.find((c) => c.iso === iso)?.dial ?? "";
+  const shape = NATIONAL_SHAPES[dial];
+  return shape ? shape.test(e164.slice(1 + dial.length)) : true;
+}

@@ -68,6 +68,16 @@ export default function VerifierTelephone() {
 
   const finish = useCallback(async () => {
     await clientApi.phoneConfirm();
+    // Le serveur a retiré le numéro du compte Firebase : on relit le compte et le jeton (plus de `phone_number`).
+    const current = getFirebaseAuth().currentUser;
+    if (current) {
+      try {
+        await current.reload();
+        await current.getIdToken(true);
+      } catch (e) {
+        console.warn("Relecture du compte impossible", (e as { code?: unknown })?.code);
+      }
+    }
     await reloadGate();
     if (alive.current) leave();
   }, [leave, reloadGate]);

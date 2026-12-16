@@ -1,24 +1,31 @@
-import { createHash } from "node:crypto";
+import { createHmac } from "node:crypto";
 import { FieldValue, Timestamp } from "firebase-admin/firestore";
 import { AdminAuthError, getAdminAuth, getAdminFirestore } from "@/lib/firebase/admin-server";
-import { allowedCountryOf } from "@/lib/phone/countries";
+import { isAcceptablePhone } from "@/lib/phone/countries";
 import { isE164, toE164 } from "@/lib/phone/e164";
 
 // Vérification du téléphone par SMS (lot M4b2, D-034). Le SMS part de l'appli par Firebase Authentication ; le
-// serveur (1) autorise chaque envoi en tenant les plafonds, (2) lit le numéro vérifié dans le JETON Firebase et
-// l'écrit dans users/{uid}. L'appli n'écrit jamais `phoneVerified` : les règles Firestore ne l'autorisent pas.
+// serveur (1) autorise chaque envoi en tenant les plafonds, (2) lit le numéro vérifié dans le JETON Firebase, le
+// confirme auprès du compte Firebase, l'écrit dans users/{uid}, puis RETIRE le numéro du compte Firebase : un
+// numéro vérifié n'est pas un moyen de connexion, « vérifié » vit seulement dans Firestore (`phoneVerifiedNumber`).
+// L'appli n'écrit jamais `phoneVerified` : les règles Firestore ne l'autorisent pas.
 //
-// Collection RÉSERVÉE AU SERVEUR (aucune règle d'ouverture, refus par défaut) :
-// - phoneSendLimits/{n_<empreinte du numéro> | d_<empreinte de l'appareil> | u_<uid>} -> { sends: [ms], expiresAt }
-//   (la dernière : + `numbers` { empreinte du numéro: ms }, preuve qu'un envoi a été autorisé pour ce compte).
-// Aucun numéro en clair ; empreintes SHA-256 salées d'une constante (pas un secret : un numéro a peu d'entropie,
-// d'où la conservation de 24 h seulement, `expiresAt` pouvant servir à une règle de durée de vie Firestore).
+// Collection RÉSERVÉE AU SERVEUR (aucune règle d'ouverture, refus par défaut), documents à durée de vie de 24 h
+// (`expiresAt`), sans numéro ni adresse IP en clair (HMAC-SHA256 avec PHONE_HASH_SECRET) :
+// - phoneSendLimits/p_<couple compte+numéro> : envois (ms) pour ce compte et ce numéro ;
+// - phoneSendLimits/d_<appareil>, i_<adresse IP> : envois par appareil et par adresse IP ;
+// - phoneSendLimits/u_<uid> : envois du compte + `numbers` { empreinte du numéro: ms }, preuve qu'un envoi a été
+//   autorisé pour ce compte et ce numéro (effacé à la suppression du compte) ;
+// - phoneSendLimits/g_<jour UTC> : nombre global d'autorisations du jour.
 
 export const PHONE_SEND_LIMITS = "phoneSendLimits";
 export const MAX_SENDS_PER_NUMBER_PER_HOUR = 3;
 export const MAX_SENDS_PER_NUMBER_PER_DAY = 5;
 export const MAX_SENDS_PER_DEVICE_PER_DAY = 5;
 export const MAX_SENDS_PER_ACCOUNT_PER_DAY = 5;
+export const MAX_SENDS_PER_IP_PER_DAY = 10;
+/** Plafond global journalier d'autorisations (tous comptes) ; réglable par PHONE_GLOBAL_DAILY_LIMIT. */
+export const DEFAULT_GLOBAL_DAILY_LIMIT = 200;
 export const RESEND_DELAY_SECONDS = 60;
 const HOUR_MS = 3_600_000;
 const DAY_MS = 24 * HOUR_MS;
@@ -35,24 +42,48 @@ export class PhoneError extends Error {
   }
 }
 
-const sha = (prefix: string, value: string) => createHash("sha256").update(`izymoto-phone-v1:${prefix}:${value}`).digest("hex");
-export const numberHash = (e164: string) => sha("n", e164);
-export const deviceHash = (deviceId: string) => sha("d", deviceId);
+// Secret des empreintes. Absent en développement et en test : valeur de test explicite. Absent sur un déploiement
+// (Vercel ou NODE_ENV=production) : 503, plutôt que des empreintes sans secret.
+const TEST_ONLY_SECRET = "izymoto-test-only-phone-hash-secret";
+function hashSecret(): string {
+  const secret = process.env.PHONE_HASH_SECRET;
+  if (secret && secret.length >= 16) return secret;
+  if (process.env.VERCEL || process.env.NODE_ENV === "production") {
+    console.error("[phone] PHONE_HASH_SECRET absent ou trop court");
+    throw new PhoneError(503, "service_unavailable", "Service momentanément indisponible.");
+  }
+  return TEST_ONLY_SECRET;
+}
+const mac = (kind: string, value: string) => createHmac("sha256", hashSecret()).update(`${kind}:${value}`).digest("hex");
+export const numberHash = (e164: string) => mac("n", e164);
+export const deviceHash = (deviceId: string) => mac("d", deviceId);
+export const ipHash = (ip: string) => mac("i", ip);
+/** Compteurs par COUPLE compte + numéro : un tiers ne peut pas épuiser le plafond d'un numéro pour son porteur. */
+export const pairKey = (uid: string, e164: string) => mac("p", `${uid}:${e164}`);
 
 const DEVICE_ID_RE = /^[A-Za-z0-9_-]{16,64}$/;
 
 export interface AuthorizeInput {
   phoneNumber: string; // E.164
   deviceId: string;
+  /** Adresse IP de l'appelant (en-tête x-forwarded-for de Vercel), si connue. */
+  ip?: string | null;
 }
 
-// Corps de requête -> entrée validée. Pays refusé / format invalide -> PhoneError 400. Tout autre champ est ignoré.
-export function parseAuthorizeBody(body: unknown): AuthorizeInput {
+/** Première adresse de x-forwarded-for (posée par Vercel), sinon x-real-ip ; null si absente ou illisible. */
+export function clientIp(request: Request): string | null {
+  const raw = request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || request.headers.get("x-real-ip")?.trim() || "";
+  return raw && raw.length <= 64 && /^[0-9A-Fa-f:.]+$/.test(raw) ? raw : null;
+}
+
+// Corps de requête -> entrée validée. Format E.164 STRICT (aucun séparateur, un seul compteur par numéro), pays
+// autorisé et longueur plausible : sinon PhoneError 400. Tout autre champ est ignoré.
+export function parseAuthorizeBody(body: unknown): { phoneNumber: string; deviceId: string } {
   const b = (body ?? {}) as Record<string, unknown>;
-  const e164 = typeof b.phoneNumber === "string" && isE164(b.phoneNumber) ? b.phoneNumber : null;
+  const e164 = typeof b.phoneNumber === "string" && isE164(b.phoneNumber) && toE164(b.phoneNumber) === b.phoneNumber ? b.phoneNumber : null;
   if (!e164) throw new PhoneError(400, "invalid_phone", "Numéro de téléphone invalide : saisissez-le avec son indicatif.");
-  if (!allowedCountryOf(e164)) {
-    throw new PhoneError(400, "country_not_allowed", "Les SMS ne sont pas disponibles pour ce pays. Contactez-nous pour réserver.");
+  if (!isAcceptablePhone(e164)) {
+    throw new PhoneError(400, "country_not_allowed", "Les SMS ne sont pas disponibles pour ce numéro. Contactez-nous pour réserver.");
   }
   if (typeof b.deviceId !== "string" || !DEVICE_ID_RE.test(b.deviceId)) {
     throw new PhoneError(400, "invalid_request", "Requête invalide.");
@@ -71,52 +102,91 @@ function waitFor(sends: number[], windowMs: number, max: number, now: number): n
   return Math.max(1, Math.ceil((blocking + windowMs - now) / 1000));
 }
 
+function globalLimit(): number {
+  const n = Number.parseInt(process.env.PHONE_GLOBAL_DAILY_LIMIT ?? "", 10);
+  return Number.isFinite(n) && n > 0 ? n : DEFAULT_GLOBAL_DAILY_LIMIT;
+}
+
 export type AuthorizeResult = { alreadyVerified: true } | { alreadyVerified: false; resendAfterSeconds: number };
 
 /**
  * Autorise (et compte) l'envoi d'un SMS. Un numéro déjà vérifié pour ce compte n'est pas recompté.
- * Plafonds (code d'erreur 429 : `resend_too_soon`, `number_hourly_limit`, `number_daily_limit`, `device_daily_limit`,
- * `account_daily_limit`) : voir les constantes. Aucun SMS n'est envoyé par le serveur : l'autorisation n'est qu'un
- * contrôle ; le plafond réel est donc aussi tenu par Firebase (quota, régions SMS) et par l'attestation de l'appli.
+ * Plafonds (429, `code`) : `resend_too_soon` (60 s), `number_hourly_limit` et `number_daily_limit` (par couple compte +
+ * numéro), `device_daily_limit`, `account_daily_limit`, `ip_daily_limit`, `global_daily_limit` (tous comptes). Aucun
+ * SMS n'est envoyé par le serveur : l'autorisation n'est qu'un contrôle ; le plafond réel est aussi tenu par Firebase
+ * (quota, régions SMS, attestation de l'appli) : voir mobile/README.md.
  */
 export async function authorizeSend(uid: string, input: AuthorizeInput, now: number = Date.now()): Promise<AuthorizeResult> {
   const db = getAdminFirestore();
+  // Secret contrôlé avant toute lecture : 503 sans effet de bord s'il manque.
+  const nHash = numberHash(input.phoneNumber);
   const userSnap = await db.collection("users").doc(uid).get();
   if (userSnap.exists && isPhoneVerifiedProfile(userSnap.data()) && userSnap.get("phoneVerifiedNumber") === input.phoneNumber) {
     return { alreadyVerified: true };
   }
-  const nHash = numberHash(input.phoneNumber);
   const col = db.collection(PHONE_SEND_LIMITS);
-  const numberRef = col.doc(`n_${nHash}`);
+  const pairRef = col.doc(`p_${pairKey(uid, input.phoneNumber)}`);
   const deviceRef = col.doc(`d_${deviceHash(input.deviceId)}`);
   const accountRef = col.doc(`u_${uid}`);
+  const ipRef = input.ip ? col.doc(`i_${ipHash(input.ip)}`) : null;
+  const day = new Date(now).toISOString().slice(0, 10);
+  const globalRef = col.doc(`g_${day}`);
+  // Plafond global : lu AVANT la transaction et incrémenté APRÈS (document unique partagé par tous les envois : le
+  // mettre dans la transaction ferait échouer les autorisations simultanées). Il est donc approximatif de quelques
+  // unités sous forte concurrence ; les plafonds par compte, appareil, adresse et couple restent exacts.
+  const globalSnap = await globalRef.get();
+  const globalCount = typeof globalSnap.get("count") === "number" ? (globalSnap.get("count") as number) : 0;
+  if (globalCount >= globalLimit()) {
+    const d = new Date(now);
+    const midnight = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() + 1);
+    throw new PhoneError(429, "global_daily_limit", "La vérification par SMS est très sollicitée. Réessayez demain.", Math.max(1, Math.ceil((midnight - now) / 1000)));
+  }
   await db.runTransaction(async (tx) => {
-    const [nSnap, dSnap, aSnap] = await Promise.all([tx.get(numberRef), tx.get(deviceRef), tx.get(accountRef)]);
-    const nSends = recent(nSnap.get("sends"), now);
+    const [pSnap, dSnap, aSnap, iSnap] = await Promise.all([
+      tx.get(pairRef),
+      tx.get(deviceRef),
+      tx.get(accountRef),
+      ipRef ? tx.get(ipRef) : Promise.resolve(null),
+    ]);
+    const pSends = recent(pSnap.get("sends"), now);
     const dSends = recent(dSnap.get("sends"), now);
     const aSends = recent(aSnap.get("sends"), now);
-    const last = nSends.length ? nSends[nSends.length - 1] : null;
+    const iSends = recent(iSnap?.get("sends"), now);
+    const last = pSends.length ? pSends[pSends.length - 1] : null;
     if (last !== null && now - last < RESEND_DELAY_SECONDS * 1000) {
       throw new PhoneError(429, "resend_too_soon", "Patientez avant de redemander un code.", Math.max(1, Math.ceil((last + RESEND_DELAY_SECONDS * 1000 - now) / 1000)));
     }
-    const hourly = waitFor(nSends, HOUR_MS, MAX_SENDS_PER_NUMBER_PER_HOUR, now);
+    const hourly = waitFor(pSends, HOUR_MS, MAX_SENDS_PER_NUMBER_PER_HOUR, now);
     if (hourly) throw new PhoneError(429, "number_hourly_limit", "Trop de codes demandés pour ce numéro. Réessayez plus tard.", hourly);
-    const daily = waitFor(nSends, DAY_MS, MAX_SENDS_PER_NUMBER_PER_DAY, now);
+    const daily = waitFor(pSends, DAY_MS, MAX_SENDS_PER_NUMBER_PER_DAY, now);
     if (daily) throw new PhoneError(429, "number_daily_limit", "Trop de codes demandés pour ce numéro aujourd'hui. Réessayez demain.", daily);
     const device = waitFor(dSends, DAY_MS, MAX_SENDS_PER_DEVICE_PER_DAY, now);
     if (device) throw new PhoneError(429, "device_daily_limit", "Trop de codes demandés depuis cet appareil aujourd'hui. Réessayez demain.", device);
     const account = waitFor(aSends, DAY_MS, MAX_SENDS_PER_ACCOUNT_PER_DAY, now);
     if (account) throw new PhoneError(429, "account_daily_limit", "Trop de codes demandés pour ce compte aujourd'hui. Réessayez demain.", account);
+    const ip = waitFor(iSends, DAY_MS, MAX_SENDS_PER_IP_PER_DAY, now);
+    if (ip) throw new PhoneError(429, "ip_daily_limit", "Trop de codes demandés depuis ce réseau aujourd'hui. Réessayez demain.", ip);
     const expiresAt = Timestamp.fromMillis(now + DAY_MS);
-    tx.set(numberRef, { sends: [...nSends, now], expiresAt });
+    tx.set(pairRef, { sends: [...pSends, now], expiresAt });
     tx.set(deviceRef, { sends: [...dSends, now], expiresAt });
-    const prevNumbers = (aSnap.get("numbers") ?? {}) as Record<string, unknown>;
+    if (ipRef) tx.set(ipRef, { sends: [...iSends, now], expiresAt });
+    const prevNumbers = aSnap.get("numbers");
     const numbers: Record<string, number> = {};
-    for (const [k, v] of Object.entries(prevNumbers)) if (typeof v === "number" && now - v < DAY_MS) numbers[k] = v;
+    if (prevNumbers && typeof prevNumbers === "object") {
+      for (const [k, v] of Object.entries(prevNumbers as Record<string, unknown>)) if (typeof v === "number" && now - v < DAY_MS) numbers[k] = v;
+    }
     numbers[nHash] = now;
     tx.set(accountRef, { sends: [...aSends, now], numbers, expiresAt });
   });
+  await globalRef
+    .set({ count: FieldValue.increment(1), expiresAt: Timestamp.fromMillis(now + 2 * DAY_MS) }, { merge: true })
+    .catch((e) => console.error("[phone] compteur global non mis à jour:", (e as { code?: unknown })?.code));
   return { alreadyVerified: false, resendAfterSeconds: RESEND_DELAY_SECONDS };
+}
+
+/** Efface les données SMS d'un compte supprimé (autorisations `u_<uid>`) ; les autres compteurs expirent en 24 h. */
+export async function deletePhoneDataForUid(uid: string): Promise<void> {
+  await getAdminFirestore().collection(PHONE_SEND_LIMITS).doc(`u_${uid}`).delete();
 }
 
 /** Un téléphone est « vérifié » si `phoneVerified` est vrai ET si le numéro vérifié est encore celui du profil. */
@@ -163,22 +233,51 @@ export async function requirePhoneClient(request: Request): Promise<PhoneAuthCon
 
 // --- Confirmation ------------------------------------------------------------------------------------------------
 
+// Retire le numéro du compte Firebase Authentication : il ne sert qu'à prouver la possession, jamais à se connecter.
+// Un échec est remonté (le profil est déjà écrit : un nouvel appel de /confirm relance le retrait).
+async function detachPhoneFromAuth(uid: string): Promise<void> {
+  try {
+    await getAdminAuth().updateUser(uid, { phoneNumber: null });
+  } catch (e) {
+    if ((e as { code?: string })?.code === "auth/user-not-found") return;
+    console.error("[phone] retrait du numéro du compte Firebase impossible:", (e as { code?: string })?.code ?? "erreur");
+    throw e;
+  }
+}
+
 /**
- * Écrit `phoneVerified` pour le numéro du jeton. Conditions : numéro dans le jeton, pays autorisé, envoi autorisé
- * dans les dernières 24 h pour ce compte et ce numéro, profil `users/{uid}` existant. Un autre profil qui portait ce
- * numéro comme « vérifié » le perd (un numéro = un compte).
+ * Écrit `phoneVerified` pour le numéro du jeton, puis retire le numéro du compte Firebase. Conditions : numéro dans
+ * le jeton ET encore rattaché au compte (relu côté Firebase : un jeton périmé ne rejoue rien), pays autorisé, envoi
+ * autorisé dans les dernières 24 h pour ce compte et ce numéro, profil `users/{uid}` existant. Un autre profil qui
+ * portait ce numéro comme « vérifié » le perd (un numéro vérifié n'appartient qu'à un compte). Déjà vérifié pour ce
+ * numéro : réponse OK sans réécriture (le retrait du compte Firebase est relancé).
  */
 export async function confirmVerifiedPhone(ctx: PhoneAuthContext, now: number = Date.now()): Promise<{ phoneNumber: string }> {
   const e164 = ctx.tokenPhone;
   if (!e164) throw new PhoneError(400, "phone_not_verified", "Aucun numéro vérifié sur ce compte. Recommencez la vérification.");
-  if (!allowedCountryOf(e164)) throw new PhoneError(400, "country_not_allowed", "Les SMS ne sont pas disponibles pour ce pays.");
+  if (!isAcceptablePhone(e164)) throw new PhoneError(400, "country_not_allowed", "Les SMS ne sont pas disponibles pour ce numéro.");
   const db = getAdminFirestore();
+  const userRef = db.collection("users").doc(ctx.uid);
+  const current = await userRef.get();
+  if (current.exists && isPhoneVerifiedProfile(current.data()) && current.get("phoneVerifiedNumber") === e164) {
+    await detachPhoneFromAuth(ctx.uid);
+    return { phoneNumber: e164 };
+  }
+  // Anti-rejeu : le numéro doit encore être celui du compte Firebase (un ancien jeton garde `phone_number` jusqu'à 1 h).
+  let record;
+  try {
+    record = await getAdminAuth().getUser(ctx.uid);
+  } catch (e) {
+    if ((e as { code?: string })?.code === "auth/user-not-found") throw new AdminAuthError("Token invalide ou expiré", 401);
+    throw e;
+  }
+  if (record.phoneNumber !== e164) throw new PhoneError(400, "phone_not_verified", "Ce numéro n'est plus rattaché à votre compte. Recommencez la vérification.");
   const accountSnap = await db.collection(PHONE_SEND_LIMITS).doc(`u_${ctx.uid}`).get();
-  const at = (accountSnap.get("numbers") ?? {})[numberHash(e164)];
+  const numbers = accountSnap.get("numbers");
+  const at = numbers && typeof numbers === "object" ? (numbers as Record<string, unknown>)[numberHash(e164)] : undefined;
   if (typeof at !== "number" || now - at >= DAY_MS) {
     throw new PhoneError(403, "not_authorized", "Vérification non autorisée. Recommencez en demandant un nouveau code.");
   }
-  const userRef = db.collection("users").doc(ctx.uid);
   await db.runTransaction(async (tx) => {
     const snap = await tx.get(userRef);
     if (!snap.exists) throw new PhoneError(409, "profile_required", "Complétez d'abord votre profil.");
@@ -190,7 +289,7 @@ export async function confirmVerifiedPhone(ctx: PhoneAuthContext, now: number = 
       updatedAt: FieldValue.serverTimestamp(),
     });
   });
-  // Un numéro = un compte : l'ancien porteur (numéro libéré côté Firebase Authentication) perd la vérification.
+  // Un numéro vérifié n'appartient qu'à un compte : l'ancien porteur perd la vérification.
   const others = await db.collection("users").where("phoneVerifiedNumber", "==", e164).get();
   const batch = db.batch();
   let n = 0;
@@ -200,5 +299,6 @@ export async function confirmVerifiedPhone(ctx: PhoneAuthContext, now: number = 
     n += 1;
   }
   if (n > 0) await batch.commit();
+  await detachPhoneFromAuth(ctx.uid);
   return { phoneNumber: e164 };
 }

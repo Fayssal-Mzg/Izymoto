@@ -19,7 +19,8 @@ export function resendWaitSeconds(sentAt: number | null, now: number, delay = RE
   return left > 0 ? Math.min(left, delay) : 0;
 }
 
-const ALREADY_USED = "Ce numéro est déjà utilisé par un autre compte Izymoto. Utilisez un autre numéro, ou connectez-vous avec le compte qui le porte.";
+// Message volontairement neutre : il ne révèle pas qu'un numéro appartient à un autre compte.
+const ALREADY_USED = "Impossible de vérifier ce numéro. Essayez un autre numéro ou contactez-nous.";
 
 // Codes d'erreur Firebase Authentication (SDK natif et SDK JavaScript) -> message court.
 const AUTH_MESSAGES: Record<string, string> = {
@@ -68,6 +69,9 @@ const SERVER_MESSAGES: Record<string, string> = {
   number_daily_limit: "Trop de codes demandés pour ce numéro aujourd'hui. Réessayez demain.",
   device_daily_limit: "Trop de codes demandés depuis cet appareil aujourd'hui. Réessayez demain.",
   account_daily_limit: "Trop de codes demandés pour ce compte aujourd'hui. Réessayez demain.",
+  ip_daily_limit: "Trop de codes demandés depuis ce réseau aujourd'hui. Réessayez demain.",
+  global_daily_limit: "La vérification par SMS est très sollicitée. Réessayez demain.",
+  service_unavailable: "Service momentanément indisponible. Réessayez dans un instant.",
   phone_not_verified: "Le numéro n'a pas pu être confirmé. Recommencez la vérification.",
   not_authorized: "Vérification non autorisée. Demandez un nouveau code.",
   profile_required: "Complétez d'abord votre profil.",
