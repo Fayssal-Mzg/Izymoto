@@ -41,6 +41,8 @@ const BOOKING_KEPT_FIELDS = [
   "driverId", "commissionRate", "platformShareCents", "driverShareCents",
   "driverAcceptedAt", "driverEnRouteAt", "driverArrivedAt", "driverStartedAt", "driverCompletedAt",
   "deferredHold", "holdScheduledFor", "captureBefore", "serverFinalized",
+  // M4a : origine, type de course et annulation (montants et dates seulement).
+  "source", "rideKind", "cancelledAt", "cancelledBy", "cancellation",
 ];
 
 export interface DeletionCheck {
@@ -257,6 +259,18 @@ async function eraseAccountData(p: {
   for (const field of ["previousOwner", "newOwner", "targetUid"]) {
     await forEachDoc(db.collection("auditLogs").where(field, "==", uid), (batch, d) => batch.update(d.ref, { [field]: anon }));
   }
+
+  // 4 bis. Données de l'appli Client (M4a) : lieux enregistrés, devis, liens de partage et compteurs
+  //        de débit supprimés ; notes conservées sans auteur ni commentaire (moyenne du chauffeur).
+  await forEachDoc(userRef.collection("savedPlaces"), (batch, d) => batch.delete(d.ref));
+  await forEachDoc(db.collection("clientQuotes").where("uid", "==", uid), (batch, d) => batch.delete(d.ref));
+  await forEachDoc(db.collection("clientPlaces").where("uid", "==", uid), (batch, d) => batch.delete(d.ref));
+  await forEachDoc(db.collection("clientMapsUsage").where("uid", "==", uid), (batch, d) => batch.delete(d.ref));
+  await forEachDoc(db.collection("rideShares").where("userId", "==", uid), (batch, d) => batch.delete(d.ref));
+  await forEachDoc(db.collection("clientRateLimits").where("uid", "==", uid), (batch, d) => batch.delete(d.ref));
+  await forEachDoc(db.collection("ratings").where("userId", "==", uid), (batch, d) =>
+    batch.update(d.ref, { userId: anon, comment: FieldValue.delete(), pseudonymizedAt: now })
+  );
 
   // 5. Invitations : toutes celles adressées à son e-mail ou acceptées par lui sont
   //    supprimées ; celles qu'il a envoyées gardent la trace sans son identité.

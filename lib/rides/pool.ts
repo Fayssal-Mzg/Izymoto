@@ -129,6 +129,9 @@ export function driverHistoryEntryFor(bookingId: string, b: DocumentData) {
     paymentStatus: typeof b.paymentStatus === "string" ? b.paymentStatus : null,
     prix: Number(b.prix ?? 0),
     driverShareCents: typeof b.driverShareCents === "number" ? b.driverShareCents : sharesFor(b.prix).driverShareCents,
+    // M4a : course annulée avec frais (annulation client, client absent) : la part du chauffeur
+    // ci-dessus porte sur les frais ; leur montant est indiqué à part.
+    ...(typeof b.cancellation?.feeCents === "number" && b.cancellation.feeCents > 0 ? { cancellationFeeCents: b.cancellation.feeCents } : {}),
     updatedAt: Timestamp.now(),
   };
 }

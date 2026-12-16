@@ -11,7 +11,7 @@ import { PUSH_EVENTS } from "@/lib/push/tokens";
 // partir des zones, de la date, de la part chauffeur et de libellés fixes — jamais un
 // nom, un téléphone, un e-mail, une adresse exacte ni une note.
 
-export type ClientEventType = "ride_accepted" | "ride_en_route" | "ride_arrived" | "ride_started" | "ride_completed" | "payment_action_required";
+export type ClientEventType = "ride_accepted" | "ride_en_route" | "ride_arrived" | "ride_started" | "ride_completed" | "ride_cancelled" | "payment_action_required";
 
 const PARIS = "Europe/Paris";
 
@@ -53,6 +53,12 @@ export function clientMessage(type: ClientEventType, bookingId: string, booking:
     ride_arrived: { title: "Chauffeur arrivé", body: "Votre chauffeur vous attend au point de départ." },
     ride_started: { title: "Course démarrée", body: "Votre course a démarré." },
     ride_completed: { title: "Course terminée", body: "Course terminée. Merci d'avoir choisi Izymoto." },
+    ride_cancelled: {
+      title: "Course annulée",
+      body: booking.cancellation?.by === "driver_no_show"
+        ? "Votre chauffeur vous a attendu sur place : la course est annulée (client absent)."
+        : "Votre course a été annulée.",
+    },
     payment_action_required: { title: "Paiement à confirmer", body: `Action requise : confirmez le paiement de votre course${of}.`.replace(/\.\.$/, ".") },
   };
   return { ...texts[type], data: { type, bookingId } };
@@ -136,6 +142,13 @@ export async function notifyRideStatus(
     console.error(`[push] notification ${type} impossible pour ${bookingId}:`, err);
     return false;
   }
+}
+
+// Course annulée par l'admin ou par la libération de l'empreinte : prévient le client (appli Client).
+// Une seule notification par course (clé fixe) ; pas de notification quand le client a annulé lui-même.
+export async function notifyClientRideCancelled(bookingId: string, booking: DocumentData): Promise<void> {
+  if (booking.cancellation?.by === "client") return;
+  await notifyRideStatus("ride_cancelled", bookingId, booking, Timestamp.fromMillis(0));
 }
 
 // Message destiné au chauffeur d'une course annulée (lot M3f). Libellés fixes + date/heure

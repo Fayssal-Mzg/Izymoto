@@ -12,7 +12,9 @@ import { creditCompanyWallet } from "@/lib/wallet/companyServer";
 import { sendReviewRequestEmail } from "@/lib/emails/reviewRequestEmail";
 import { recordAuthorizedHold } from "@/lib/payments/deferredHold";
 import { refreshRidePoolSafe } from "@/lib/rides/pool";
-import { notifyRidesAvailable } from "@/lib/push/events";
+import { notifyClientRideCancelled, notifyRidesAvailable } from "@/lib/push/events";
+import { finalizeFromWebhook } from "@/lib/client/orders";
+import { liveStripeKeyOutsideProduction } from "@/lib/client/route";
 
 // Webhook Stripe — source unique de vérité pour les transitions de statut.
 // Côtés client/admin appellent les endpoints (capture/cancel/increment) puis
@@ -241,6 +243,15 @@ export async function POST(request) {
 
       case "payment_intent.amount_capturable_updated":
         if (isWalletRecharge) break; // wallet = capture immédiate, pas de hold
+        // M4a : intention de l'appli Client autorisée sans appel à `finalize` -> la réservation est
+        // créée ici (même chemin idempotent, verrou paymentClaims). Clé live refusée hors production.
+        if (obj.metadata?.source === "client_app") {
+          if (liveStripeKeyOutsideProduction()) {
+            console.error("[stripe-webhook] clé Stripe de production refusée hors production : intention de l'appli ignorée.");
+            break;
+          }
+          await finalizeFromWebhook(obj);
+        }
         // Le hold est actif côté Stripe → la course peut désormais être
         // proposée au pool des chauffeurs (FCFS). Au stade "amount_capturable_updated"
         // la course n'a jamais pu être acceptée (booking encore en "pending"),
@@ -274,7 +285,8 @@ export async function POST(request) {
           }
           await Promise.all(
             bookings
-              .filter((b) => NOT_YET_AUTHORIZED.has(b.paymentStatus) && b.deferredHold !== true)
+              // M4a : une course annulée depuis l'appli (frais figés) ne repasse jamais en « authorized ».
+              .filter((b) => NOT_YET_AUTHORIZED.has(b.paymentStatus) && b.deferredHold !== true && !(b.status === "cancelled" && b.cancellation))
               .map((b) =>
                 getAdminFirestore().collection("bookings").doc(b.id).update({
                   paymentStatus: "authorized",
@@ -292,6 +304,22 @@ export async function POST(request) {
 
       case "payment_intent.succeeded": {
         if (isWalletRecharge) break; // déjà géré par checkout.session.completed
+        // M4a : une course annulée dont les frais d'annulation viennent d'être encaissés (capture
+        // partielle) reste « cancelled » : seul le paiement est mis à jour, sans demande d'avis.
+        const allForPi = await findBookingsByPaymentIntent(obj.id);
+        const cancelledWithFee = allForPi.filter((x) => x.status === "cancelled" && x.cancellation);
+        if (cancelledWithFee.length > 0) {
+          await Promise.all(
+            cancelledWithFee.map((x) =>
+              getAdminFirestore().collection("bookings").doc(x.id).update({
+                paymentStatus: "captured",
+                amountCaptured: obj.amount_received / 100,
+                paymentUpdatedAt: Timestamp.now(),
+              })
+            )
+          );
+          if (cancelledWithFee.length === allForPi.length) break;
+        }
         const captured = await updateBookingByPaymentIntent(obj.id, {
           paymentStatus: "captured",
           amountCaptured: obj.amount_received / 100,
@@ -308,6 +336,10 @@ export async function POST(request) {
           status: "cancelled",
         });
         await refundHybridBookings(bookings, event.id);
+        // M4a : le client de l'appli est prévenu (sauf s'il a lui-même annulé).
+        for (const b of bookings) {
+          if (b.status !== "cancelled") await notifyClientRideCancelled(b.id, { ...b, status: "cancelled" });
+        }
         break;
       }
 
