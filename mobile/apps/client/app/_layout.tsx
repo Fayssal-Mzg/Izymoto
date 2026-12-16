@@ -153,7 +153,11 @@ function RootStack() {
           <Stack.Screen name="completer-profil" options={{ title: "Votre profil", headerBackVisible: false }} />
         </Stack.Protected>
         <Stack.Protected guard={kind === "active"}>
-          <Stack.Screen name="index" options={{ title: "Izymoto" }} />
+          <Stack.Screen name="index" options={{ headerShown: false }} />
+          <Stack.Screen name="recherche" options={{ title: "Recherche" }} />
+          <Stack.Screen name="mes-courses" options={{ title: "Mes courses" }} />
+          <Stack.Screen name="lieux" options={{ title: "Lieux" }} />
+          <Stack.Screen name="permission-position" options={{ title: "Position", presentation: "modal", headerBackVisible: false }} />
           <Stack.Screen name="compte" options={{ title: "Compte" }} />
           <Stack.Screen name="aide" options={{ title: "Aide" }} />
           <Stack.Screen name="notifications" options={{ title: "Notifications", presentation: "modal" }} />

@@ -10,17 +10,9 @@ import {
   type TextInputProps,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
+import { colors } from "./theme";
 
-export const colors = {
-  navy: "#0B1B3A",
-  mint: "#5CD6B4",
-  cream: "#F7F3EA",
-  text: "#14213D",
-  muted: "#5B667A",
-  danger: "#B3261E",
-  border: "#D9D4C7",
-  white: "#FFFFFF",
-};
+export { colors };
 
 export function Screen({ children }: { children: ReactNode }) {
   return (
@@ -105,7 +97,7 @@ export function Card({ children }: { children: ReactNode }) {
 
 export function Chip({ label, tone = "neutral" }: { label: string; tone?: "neutral" | "success" | "warning" }) {
   return (
-    <View style={[styles.chip, tone === "success" && { backgroundColor: "#DDF5EC" }, tone === "warning" && { backgroundColor: "#FFF1CC" }]}>
+    <View style={[styles.chip, tone === "success" && { backgroundColor: colors.mintSoft }, tone === "warning" && { backgroundColor: "#FFF1CC" }]}>
       <Text style={styles.chipLabel}>{label}</Text>
     </View>
   );
@@ -139,7 +131,7 @@ const styles = StyleSheet.create({
   error: { fontSize: 15, color: colors.danger },
   heading: { fontSize: 18, fontWeight: "700", color: colors.navy },
   card: { backgroundColor: colors.white, borderWidth: 1, borderColor: colors.border, borderRadius: 12, padding: 16, gap: 8 },
-  chip: { alignSelf: "flex-start", backgroundColor: "#ECE8DC", borderRadius: 999, paddingHorizontal: 10, paddingVertical: 4 },
+  chip: { alignSelf: "flex-start", backgroundColor: colors.mintSoft, borderRadius: 999, paddingHorizontal: 10, paddingVertical: 4 },
   chipLabel: { fontSize: 13, fontWeight: "600", color: colors.navy },
   label: { fontSize: 14, fontWeight: "600", color: colors.text },
   input: {

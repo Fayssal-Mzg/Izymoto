@@ -11,3 +11,7 @@ export const PUSH_RESYNC_MIN_GAP_MS = 30_000;
 export const SUPPORT_PHONE_DISPLAY = "+33 6 49 50 25 25";
 export const SUPPORT_PHONE_TEL = "+33649502525";
 export const SUPPORT_EMAIL = "contact@izymoto.com";
+
+// Clé locale : écran d'explication de la position déjà vu (appareil). Ne mémorise jamais d'autorisation :
+// l'état réel vient toujours du système.
+export const LOCATION_INTRO_KEY = "izymoto.client.location.intro.seen";
