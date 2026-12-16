@@ -6,6 +6,8 @@ import { ClientApiError } from "../api/errors";
 
 export const POLL_INTERVAL_MS = 5_000;
 export const POLL_MAX_BACKOFF_MS = 30_000;
+/** Réponses illisibles consécutives (statut inconnu d'une version plus récente du serveur…) après lesquelles on arrête. */
+export const MAX_INVALID_READS = 3;
 
 export interface Timers {
   set(fn: () => void, ms: number): unknown;
@@ -44,6 +46,7 @@ export function createPoller<T>(options: PollerOptions<T>) {
   let inFlight = false;
   let handle: unknown = null;
   let failures = 0;
+  let invalidReads = 0;
 
   const schedule = (gen: number, ms: number) => {
     if (handle !== null) timers.clear(handle);
@@ -60,6 +63,7 @@ export function createPoller<T>(options: PollerOptions<T>) {
       const value = await options.fetch();
       if (gen !== generation) return;
       failures = 0;
+      invalidReads = 0;
       options.onData(value);
       if (options.isDone(value)) {
         running = false;
@@ -67,7 +71,8 @@ export function createPoller<T>(options: PollerOptions<T>) {
       }
     } catch (error) {
       if (gen !== generation) return;
-      const fatal = isFatalPollError(error);
+      invalidReads = error instanceof ClientApiError && error.code === "invalid_response" ? invalidReads + 1 : 0;
+      const fatal = isFatalPollError(error) || invalidReads >= MAX_INVALID_READS;
       options.onError(error, fatal);
       if (fatal) {
         running = false;
@@ -86,6 +91,7 @@ export function createPoller<T>(options: PollerOptions<T>) {
       if (running) return;
       running = true;
       failures = 0;
+      invalidReads = 0;
       generation += 1;
       inFlight = false;
       void tick(generation);

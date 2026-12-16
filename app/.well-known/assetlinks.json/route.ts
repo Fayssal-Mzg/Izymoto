@@ -4,9 +4,10 @@
 export const dynamic = "force-dynamic";
 
 // Appli Client (lot M4e, D-033) : liens /t/{jeton}. ANDROID_CLIENT_SIGNING_CERT_SHA256 (non secret, même format)
-// couvre les deux variantes (staging et production) ; absente ou invalide, aucune entrée Client.
+// ; seul le paquet de l'environnement courant est listé (production : com.izymoto.client, sinon staging) ;
+// absente ou invalide, aucune entrée Client.
 const PACKAGE_NAME = "com.izymoto.chauffeur";
-const CLIENT_PACKAGES = ["com.izymoto.client.staging", "com.izymoto.client"];
+const clientPackages = () => (process.env.VERCEL_ENV === "production" ? ["com.izymoto.client"] : ["com.izymoto.client.staging"]);
 const FINGERPRINT_RE = /^([0-9A-F]{2}:){31}[0-9A-F]{2}$/;
 
 function fingerprintsOf(name: string): string[] {
@@ -26,7 +27,7 @@ export function GET() {
   const client = fingerprintsOf("ANDROID_CLIENT_SIGNING_CERT_SHA256");
   const body = [
     ...(driver.length ? [statement(PACKAGE_NAME, driver)] : []),
-    ...(client.length ? CLIENT_PACKAGES.map((p) => statement(p, client)) : []),
+    ...(client.length ? clientPackages().map((p) => statement(p, client)) : []),
   ];
 
   return new Response(JSON.stringify(body), {

@@ -4,6 +4,7 @@ import { getAdminFirestore } from "@/lib/firebase/admin-server";
 import { fail } from "@/lib/client/route";
 import { clientStatusOf, ownBooking, trackingOf, type ClientRideStatus } from "@/lib/client/rides";
 import { rideStepLabel } from "@/lib/rides/steps";
+import { consumeRate } from "@/lib/client/rateLimit";
 
 // Partage du trajet (lot M4a). Jeton aléatoire de 256 bits ; seule son empreinte SHA-256 est
 // stockée (`rideShares/{empreinte}`, Admin SDK seulement). Le lien est « vivant » tant que la
@@ -13,6 +14,21 @@ import { rideStepLabel } from "@/lib/rides/steps";
 export const hashToken = (token: string): string => createHash("sha256").update(token).digest("hex");
 export const TOKEN_RE = /^[A-Za-z0-9_-]{43}$/;
 const SHAREABLE = new Set<ClientRideStatus>(["searching", "accepted", "driver_en_route", "driver_arrived", "in_progress"]);
+
+// Limite de débit des pages publiques de suivi, par adresse IP hachée (jamais stockée en clair) : 30 lectures par minute.
+// Renvoie le nombre de secondes à attendre, ou null si la lecture est permise. Une panne du compteur n'empêche pas la lecture.
+export const PUBLIC_SHARE_MAX_PER_MIN = 30;
+export async function publicShareRetryAfter(ip: string | null, nowMs: number = Date.now()): Promise<number | null> {
+  // Adresse inconnue (jamais sur Vercel) : pas de limite plutôt qu'un compteur commun à tous les visiteurs.
+  if (!ip) return null;
+  const key = createHash("sha256").update(`public-share:${ip}`).digest("hex").slice(0, 32);
+  try {
+    return await consumeRate(`ip_${key}`, "share_public", PUBLIC_SHARE_MAX_PER_MIN, nowMs);
+  } catch (err) {
+    console.error("[share] compteur de débit indisponible:", err);
+    return null;
+  }
+}
 
 export function siteUrl(): string {
   return (process.env.NEXT_PUBLIC_SITE_URL || "https://izymoto.com").replace(/\/+$/, "");

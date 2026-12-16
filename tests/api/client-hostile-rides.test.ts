@@ -263,7 +263,7 @@ describe("annulation : frontières exactes, horloge, concurrence", () => {
         prix, paymentId: `pi_f${i}`, rideKind: kind, driverAcceptedAt: ts(now() - 8 * MIN),
         ...(kind === "scheduled" ? { reservationDate: ts(now() + 20 * MIN), createdAt: ts(now() - 5 * 3600_000) } : {}),
       });
-      const r = await json(await req(cancelRoute, c, { id, body: {} }));
+      const r = await json(await req(cancelRoute, c, { id, body: { expectedFeeCents: fee } }));
       expect(r.feeCents, id).toBe(fee);
       const captured = stripeMock.paymentIntents.capture.mock.calls.filter((x: any[]) => x[0] === `pi_f${i}`);
       if (fee > 0) expect(captured[0][1].amount_to_capture).toBeLessThanOrEqual(Math.round(prix * 100));
@@ -273,7 +273,7 @@ describe("annulation : frontières exactes, horloge, concurrence", () => {
   it("frais supérieurs à l'empreinte : prix 100 € mais 5 € autorisés -> frais et capture plafonnés à 5 €", async () => {
     const c = await mkClient("c");
     await assigned(c, "big", { prix: 100, amountAuthorized: 5, driverAcceptedAt: ts(now() - 8 * MIN) });
-    await req(cancelRoute, c, { id: "big", body: {} });
+    await req(cancelRoute, c, { id: "big", body: { expectedFeeCents: 500 } });
     const call = stripeMock.paymentIntents.capture.mock.calls[0];
     expect(call[1].amount_to_capture).toBeLessThanOrEqual(500);
   });
@@ -307,7 +307,7 @@ describe("annulation : frontières exactes, horloge, concurrence", () => {
   it("quatre annulations simultanées avec frais : une course annulée, mêmes réponses, mêmes clés et montants Stripe, une seule trace d'audit", async () => {
     const c = await mkClient("c");
     await assigned(c, "k1", { driverAcceptedAt: ts(now() - 8 * MIN) });
-    const rs = await Promise.all([1, 2, 3, 4].map(() => req(cancelRoute, c, { id: "k1", body: {} })));
+    const rs = await Promise.all([1, 2, 3, 4].map(() => req(cancelRoute, c, { id: "k1", body: { expectedFeeCents: 1000 } })));
     const bodies = await Promise.all(rs.map(snap));
     expect(new Set(bodies.map((b) => b.status))).toEqual(new Set([200]));
     expect(new Set(bodies.map((b) => JSON.stringify(b.body))).size).toBe(1);
@@ -332,7 +332,7 @@ describe("annulation : frontières exactes, horloge, concurrence", () => {
     const c = await mkClient("c");
     await db().collection("wallets").doc(c.uid).set({ userId: c.uid, balanceCents: 0, currency: "EUR" });
     await assigned(c, "w1", { paymentStatus: "paid_wallet", paymentMethod: "wallet", paymentId: null, driverAcceptedAt: ts(now() - 8 * MIN) });
-    const rs = await Promise.all([1, 2, 3].map(() => req(cancelRoute, c, { id: "w1", body: {} })));
+    const rs = await Promise.all([1, 2, 3].map(() => req(cancelRoute, c, { id: "w1", body: { expectedFeeCents: 1000 } })));
     expect(rs.map((r) => r.status)).toEqual([200, 200, 200]);
     expect((await db().collection("wallets").doc(c.uid).get()).data()!.balanceCents).toBe(9000);
   });
@@ -420,7 +420,7 @@ describe("annulation : frontières exactes, horloge, concurrence", () => {
     await assigned(c, "u1", { driverAcceptedAt: ts(now() - 8 * MIN) });
     stripeMock.paymentIntents.capture.mockRejectedValueOnce(Object.assign(new Error("state"), { code: "payment_intent_unexpected_state" }));
     stripeMock.paymentIntents.retrieve.mockResolvedValue({ status: "succeeded", amount_received: 1000 });
-    const r = await req(cancelRoute, c, { id: "u1", body: {} });
+    const r = await req(cancelRoute, c, { id: "u1", body: { expectedFeeCents: 1000 } });
     expect(r.status).toBe(200);
     expect(await bk("u1")).toMatchObject({ paymentStatus: "captured", amountCaptured: 10 });
   });

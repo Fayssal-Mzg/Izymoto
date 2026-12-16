@@ -4,7 +4,9 @@
 let pending: { path: string; at: number } | null = null;
 
 export function setPendingPath(path: string): void {
-  pending = path === "/" ? null : { path, at: Date.now() };
+  // Un lien refusé (accueil) n'efface pas un lien légitime déjà en attente.
+  if (path === "/") return;
+  pending = { path, at: Date.now() };
 }
 
 export function takePendingPath(maxAgeMs = 60_000): string | null {

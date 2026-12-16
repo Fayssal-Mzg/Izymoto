@@ -59,21 +59,23 @@ async function assigned(c: TestClient, id: string, over: Record<string, unknown>
 // ============================================================================ Annulation : frais affichés
 
 describe("annulation : frais affichés (expectedFeeCents) et empreinte", () => {
-  it.fails("BUG : annulation SANS expectedFeeCents alors que des frais s'appliquent (10 €) -> doit être refusée (400/409), la course ne doit pas être annulée ni facturée", async () => {
+  it("annulation SANS expectedFeeCents alors que des frais s'appliquent (10 €) -> refusée 409 fee_confirmation_required, la course n'est ni annulée ni facturée", async () => {
     const c = await mkClient("c");
     await assigned(c, "nofee");
     const preview = await (await get(previewRoute, c, "nofee")).json();
     expect(preview.feeCents).toBe(1000);
     const r = await req(cancelRoute, c, { id: "nofee", body: {} });
-    expect([400, 409]).toContain(r.status);
+    expect(r.status).toBe(409);
+    expect(await r.json()).toMatchObject({ code: "fee_confirmation_required", newFeeCents: 1000 });
     expect((await bk("nofee")).status).toBe("assigned");
     expect(captures()).toHaveLength(0);
   });
-  it.fails("BUG : expectedFeeCents: null avec frais -> doit être refusé de la même façon", async () => {
+  it("expectedFeeCents: null avec frais -> refusé de la même façon", async () => {
     const c = await mkClient("c");
     await assigned(c, "nullfee");
     const r = await req(cancelRoute, c, { id: "nullfee", body: { expectedFeeCents: null } });
-    expect([400, 409]).toContain(r.status);
+    expect(r.status).toBe(409);
+    expect((await r.json()).code).toBe("fee_confirmation_required");
     expect((await bk("nullfee")).status).toBe("assigned");
   });
   it("sans frais (gratuit), l'annulation sans montant reste acceptée (course sans chauffeur, ou dans le délai gratuit)", async () => {
@@ -397,8 +399,10 @@ describe(".well-known : entrée Chauffeur intacte, entrées Client bornées, emp
     const json = await aasa().json();
     const [driver, client] = json.applinks.details;
     expect(driver).toEqual({ appIDs: ["ABCDE12345.com.izymoto.chauffeur"], components: DRIVER_COMPONENTS });
-    expect(client.appIDs).toEqual(["ABCDE12345.com.izymoto.client.staging", "ABCDE12345.com.izymoto.client"]);
-    expect(client.components).toEqual([expect.objectContaining({ "/": "/t/*" })]);
+    expect(client.appIDs).toEqual(["ABCDE12345.com.izymoto.client.staging"]);
+    expect(client.components).toEqual([expect.objectContaining({ "/": "/t/*/vue", exclude: true }), expect.objectContaining({ "/": "/t/*" })]);
+    vi.stubEnv("VERCEL_ENV", "production");
+    expect((await aasa().json()).applinks.details[1].appIDs).toEqual(["ABCDE12345.com.izymoto.client"]);
     expect(json.applinks.details).toHaveLength(2);
     expect(JSON.stringify(client)).not.toMatch(/chauffeur|admin|api|\*\*/);
     expect(JSON.stringify(driver)).not.toContain("client");
@@ -423,17 +427,19 @@ describe(".well-known : entrée Chauffeur intacte, entrées Client bornées, emp
     vi.stubEnv("ANDROID_SIGNING_CERT_SHA256", DRIVER_FP);
     vi.stubEnv("ANDROID_CLIENT_SIGNING_CERT_SHA256", `nimporte, ${CLIENT_FP.toLowerCase()} ,AA:BB`);
     const body = await assetlinks().json();
-    expect(body.map((s: any) => s.target.package_name)).toEqual(["com.izymoto.chauffeur", "com.izymoto.client.staging", "com.izymoto.client"]);
+    expect(body.map((s: any) => s.target.package_name)).toEqual(["com.izymoto.chauffeur", "com.izymoto.client.staging"]);
     expect(body[0].target.sha256_cert_fingerprints).toEqual([DRIVER_FP]);
     expect(body[1].target.sha256_cert_fingerprints).toEqual([CLIENT_FP]);
-    expect(body[2].target.sha256_cert_fingerprints).toEqual([CLIENT_FP]);
+    vi.stubEnv("VERCEL_ENV", "production");
+    expect((await assetlinks().json()).map((s: any) => s.target.package_name)).toEqual(["com.izymoto.chauffeur", "com.izymoto.client"]);
+    vi.stubEnv("VERCEL_ENV", "");
     expect(JSON.stringify(body[0])).not.toContain(CLIENT_FP);
     expect(JSON.stringify(body[1])).not.toContain(DRIVER_FP);
   });
   it("assetlinks : Chauffeur absent ou invalide + Client valide -> seules les entrées Client ; l'empreinte Chauffeur n'est jamais reprise pour le Client", async () => {
     vi.stubEnv("ANDROID_SIGNING_CERT_SHA256", "invalide");
     vi.stubEnv("ANDROID_CLIENT_SIGNING_CERT_SHA256", CLIENT_FP);
-    expect((await assetlinks().json()).map((s: any) => s.target.package_name)).toEqual(["com.izymoto.client.staging", "com.izymoto.client"]);
+    expect((await assetlinks().json()).map((s: any) => s.target.package_name)).toEqual(["com.izymoto.client.staging"]);
     vi.stubEnv("ANDROID_SIGNING_CERT_SHA256", DRIVER_FP);
     vi.stubEnv("ANDROID_CLIENT_SIGNING_CERT_SHA256", "");
     expect((await assetlinks().json()).map((s: any) => s.target.package_name)).toEqual(["com.izymoto.chauffeur"]);

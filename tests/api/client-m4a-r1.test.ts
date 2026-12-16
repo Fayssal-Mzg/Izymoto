@@ -103,7 +103,7 @@ describe("course payée par l'entreprise : annulation et client absent", () => {
     await member(c.uid, 10_000);
     await db().collection("wallets").doc(c.uid).set({ userId: c.uid, balanceCents: 500, currency: "EUR" });
     await assigned(c, "co_a", { ...paid, actorUid: c.uid, driverAcceptedAt: ts(now() - 8 * MIN), paymentId: null });
-    const r = await json(await call(cancelRoute, c, {}, "POST", { id: "co_a" }));
+    const r = await json(await call(cancelRoute, c, { expectedFeeCents: 1000 }, "POST", { id: "co_a" }));
     expect(r).toMatchObject({ feeCents: 1000, paymentOutcome: "refunded_company" });
     expect((await db().collection("companies").doc("co1").get()).data()!.walletBalanceCents).toBe(1000 + 9000);
     expect((await db().collection("companies").doc("co1").collection("members").doc(c.uid).get()).data()!.spentThisPeriodCents).toBe(1000);
@@ -111,7 +111,7 @@ describe("course payée par l'entreprise : annulation et client absent", () => {
     expect((await db().collection("walletTransactions").where("userId", "==", c.uid).get()).size).toBe(0);
     const ledger = (await db().collection("walletTransactions").doc("cancel_refund_company_co_a").get()).data()!;
     expect(ledger).toMatchObject({ companyId: "co1", type: "refund", amountCents: 9000, bookingId: "co_a" });
-    expect(await json(await call(cancelRoute, c, {}, "POST", { id: "co_a" }))).toMatchObject({ paymentOutcome: "refunded_company" });
+    expect(await json(await call(cancelRoute, c, { expectedFeeCents: 1000 }, "POST", { id: "co_a" }))).toMatchObject({ paymentOutcome: "refunded_company" });
     expect((await db().collection("companies").doc("co1").get()).data()!.walletBalanceCents).toBe(10_000);
     expect(stripeMock.paymentIntents.capture).not.toHaveBeenCalled();
   });
@@ -120,7 +120,7 @@ describe("course payée par l'entreprise : annulation et client absent", () => {
     await company(0);
     await member(c.uid, 10_000);
     await assigned(c, "co_w", { ...paid, actorUid: c.uid, paymentId: null, walletAmountCents: 6000, driverAcceptedAt: ts(now() - 8 * MIN) });
-    const r = await json(await call(cancelRoute, c, {}, "POST", { id: "co_w" }));
+    const r = await json(await call(cancelRoute, c, { expectedFeeCents: 1000 }, "POST", { id: "co_w" }));
     expect(r).toMatchObject({ feeCents: 1000, paymentOutcome: "refunded_company" });
     expect((await db().collection("walletTransactions").doc("cancel_refund_company_co_w").get()).data()!.amountCents).toBe(5000);
   });

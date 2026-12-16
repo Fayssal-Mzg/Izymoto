@@ -235,12 +235,15 @@ Une course **du compte** (sinon 404 `not_found`). 200 :
 `rule` : `no_driver` (aucun chauffeur : gratuit), `immediate_free` (dans les 5 min après acceptation), `immediate_after_grace` (frais fixes), `scheduled_free` (jusqu'à 1 h avant le départ), `scheduled_fee` (pourcentage du prix). `freeUntil` : fin de la gratuité (ISO) quand elle existe. `cancellable: false` (+ `code`) si la course est démarrée, terminée ou déjà annulée.
 
 ### `POST /api/client/rides/{id}/cancel`
-Corps : `{ "dryRun": true }` (booléen strict, sinon 400) = même réponse que le `GET` ; sinon `{}` ou `{ "expectedFeeCents": 1000 }` (frais affichés ; s'ils diffèrent du calcul serveur → 409 `fee_changed` avec le nouveau montant, rien n'est annulé).
+Corps : `{ "dryRun": true }` (booléen strict, sinon 400) = même réponse que le `GET` ; sinon `{}` ou `{ "expectedFeeCents": 1000 }` (frais affichés ; s'ils diffèrent du calcul serveur → 409 `fee_changed` avec le nouveau montant, rien n'est annulé). **Des frais > 0 exigent `expectedFeeCents`** : absent ou `null` → 409 `fee_confirmation_required` (même forme que `fee_changed` : `newFeeCents`, `rule`, `message`), rien n'est annulé ni facturé ; sans frais, le montant reste facultatif.
 
 Effets (transaction Firestore) : course `cancelled` (`cancelledBy: "client"`), sortie du pool, historique du chauffeur mis à jour, notification « course annulée » au chauffeur assigné. Paiement : frais 0 → empreinte libérée ; frais > 0 → encaissement partiel du montant des frais sur l'empreinte (le reste est libéré) ; carte enregistrée sans empreinte → frais notés « à encaisser » (admin). Part chauffeur des frais (80 %) écrite dans `driverRides/{chauffeur}/rides/{course}` (`driverShareCents`, `cancellationFeeCents`) ; 20 % Izymoto. Les frais ne dépassent jamais l'empreinte autorisée. Course payée par l'**entreprise** (`paidBy: "company"`) : le solde de la société est recrédité du prix moins les frais (`paymentOutcome: "refunded_company"`) et le budget du membre libéré (même période), jamais le portefeuille personnel. Paiement mixte ou déjà encaissé : 409 `contact_support`. **Idempotente** : rappeler renvoie le même résultat ; un paiement resté en échec est retenté.
 
 200 : `{ "status": "cancelled", "feeCents": 1000, "rule": "immediate_after_grace", "paymentOutcome": "captured" }`
-Erreurs : 404 ; 409 `not_cancellable` (`ride_started`, `already_completed`), `fee_changed` ; 429 ; 502 `payment_provider_failed` (course annulée, paiement à retenter : rappeler la route).
+Erreurs : 404 ; 409 `not_cancellable` (`ride_started`, `already_completed`), `fee_changed`, `fee_confirmation_required` ; 429 ; 502 `payment_provider_failed` (course annulée, paiement à retenter : rappeler la route).
+
+### Annulation automatique faute de chauffeur (D-038)
+Course de l'appli sans chauffeur 10 minutes après la commande (immédiate), ou à l'heure prévue (réservation) : annulée sans frais (`status: "cancelled"`, `cancellation: { by: "no_driver", rule: "no_driver_expired", feeCents: 0 }`), empreinte libérée (même règlement que l'annulation sans frais, réessayé tant qu'il n'a pas abouti), retirée du pool, push « Aucun chauffeur disponible. Aucune somme n'est débitée. » (une seule fois). Un chauffeur ne peut plus l'accepter (409 `EXPIRED`). Déclencheurs, idempotents : lecture `GET /api/client/rides` et `…/{id}`, tentative d'acceptation, tâche `GET /api/cron/expire-rides` (`Authorization: Bearer <CRON_SECRET>` ; `vercel.json` : quotidienne en Hobby, à passer à `*/5 * * * *` sur Vercel Pro).
 
 ### `POST /api/client/rides/{id}/share` et `DELETE …/share`
 `POST` : crée (ou renvoie) le lien de partage de la course du compte, tant qu'elle est en attente, acceptée ou en cours. 200 : `{ "url": "https://<domaine>/t/<jeton>", "token": "…" }`. Jeton aléatoire de 256 bits (seule son empreinte est stockée). `DELETE` : révoque. Erreurs : 404, 409 `not_shareable` (course terminée ou annulée).
@@ -256,6 +259,8 @@ Page publique `GET /t/{jeton}` (sans connexion, `noindex`) : moto (modèle, coul
 { "rated": true, "stars": 5, "suggestGoogleReview": true, "googleReviewUrl": "https://g.page/r/Cdn8LqQQF9TKEBM/review" }
 ```
 Erreurs : 404 ; 409 `already_rated`, `not_completed` ; 400 `invalid_request`.
+
+Pages publiques `/t/{jeton}` et `/t/{jeton}/vue` : 30 lectures par minute et par adresse IP (hachée, jamais stockée en clair), au-delà 429 avec `Retry-After` (la page affiche « Trop de demandes »). Le jeton figure dans l'URL : il apparaît donc dans les journaux d'accès (Vercel, proxys) ; il est à usage limité (révocable, expire à la fin de la course) et n'est jamais écrit dans nos propres journaux applicatifs. Le téléphone du chauffeur n'est renvoyé que s'il est au format E.164 valide. `/.well-known` ne liste que les paquets de l'environnement courant (`VERCEL_ENV=production` : `com.izymoto.client`, sinon `.staging`) et exclut `/t/*/vue` des liens universels.
 
 ## 7. Lieux enregistrés
 

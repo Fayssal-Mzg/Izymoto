@@ -68,6 +68,8 @@ const rec = (v: unknown): Record<string, unknown> => (v && typeof v === "object"
 const optRec = (v: unknown): Record<string, unknown> | null => (v === null || v === undefined ? null : rec(v));
 const text = (v: unknown, max: number): string => (typeof v === "string" && v.length <= max ? v : bad());
 const optText = (v: unknown, max: number): string => (v === undefined || v === null ? "" : text(v, max));
+// Adresse d'affichage : une adresse trop longue est tronquée (jamais une course entière refusée pour cela).
+const clipText = (v: unknown, max: number): string => (v === undefined || v === null ? "" : typeof v === "string" ? v.slice(0, max) : bad());
 const finite = (v: unknown): number => (typeof v === "number" && Number.isFinite(v) ? v : bad());
 const isoOrNull = (v: unknown): string | null => (typeof v === "string" && v.length <= 40 && Number.isFinite(Date.parse(v)) ? v : null);
 const centsOrNull = (v: unknown): number | null => (typeof v === "number" && Number.isInteger(v) && v >= 0 && v <= 1_000_000 ? v : null);
@@ -131,26 +133,32 @@ function parseTracking(v: unknown): RideTracking | null {
   return { position, eta, polyline };
 }
 
+const LIVE_STATUSES: readonly RideStatus[] = ["accepted", "driver_en_route", "driver_arrived", "in_progress"];
+
 export function parseRide(raw: unknown): RideView {
   const root = rec(raw);
   const r = rec(root.ride);
   const id = text(r.id, 200);
   if (!isRideId(id)) bad();
   const c = optRec(r.cancellation);
+  const parsedStatus = status(r.status);
+  // Défense en profondeur : téléphone et position du chauffeur ne sont gardés que de l'acceptation au trajet en cours.
+  const live = LIVE_STATUSES.includes(parsedStatus);
+  const driver = parseDriver(root.driver);
   return {
     id,
     reservationId: optText(r.reservationId, 60),
-    status: status(r.status),
-    depart: optText(r.depart, 300),
-    arrivee: optText(r.arrivee, 300),
+    status: parsedStatus,
+    depart: clipText(r.depart, 300),
+    arrivee: clipText(r.arrivee, 300),
     departCoords: coords(r.departCoords),
     arriveeCoords: coords(r.arriveeCoords),
     departureAt: isoOrNull(r.departureAt),
     totalCents: centsOrNull(r.totalCents),
     capturedCents: centsOrNull(r.capturedCents),
     cancellation: c ? { by: typeof c.by === "string" ? c.by : null, feeCents: centsOrNull(c.feeCents) ?? 0, paymentOutcome: typeof c.paymentOutcome === "string" ? c.paymentOutcome : null } : null,
-    driver: parseDriver(root.driver),
-    tracking: parseTracking(root.tracking),
+    driver: driver && !live ? { ...driver, phone: null } : driver,
+    tracking: live ? parseTracking(root.tracking) : null,
     shareActive: root.shareActive === true,
   };
 }
@@ -196,7 +204,8 @@ export const showsDriver = (view: RideView): boolean => view.driver !== null && 
  * ne doit pas ressusciter la course) ; sinon la dernière lecture du serveur fait foi.
  */
 export function mergeRide(previous: RideView | null, next: RideView): RideView {
-  if (previous && isTerminal(previous.status) && !isTerminal(next.status) && previous.id === next.id) return previous;
+  // Un état terminal est gelé : ni retour en arrière, ni passage d'un état terminal à l'autre (annulée <-> terminée).
+  if (previous && isTerminal(previous.status) && previous.id === next.id && previous.status !== next.status) return previous;
   return next;
 }
 
@@ -248,6 +257,8 @@ export function cancelledMessage(view: Pick<RideView, "cancellation">): string {
       return `Vous avez annulé la course.${fee || " Aucun frais."}`;
     case "driver_no_show":
       return `Votre chauffeur vous a attendu sur place : la course est annulée.${fee}`;
+    case "no_driver":
+      return "Aucun chauffeur disponible. Aucune somme n'est débitée.";
     case "admin":
       return `Votre course a été annulée par Izymoto.${fee || " Aucune somme n'est débitée."}`;
     default:

@@ -25,7 +25,7 @@ import { clientStatusOf, validBookingId } from "@/lib/client/rides";
 // Ordre : transaction Firestore d'abord (course annulée, frais figés), puis Stripe (clés
 // d'idempotence), puis résultat noté ; un paiement resté en échec est retenté à l'appel suivant.
 
-export type CancelRule = "no_driver" | "immediate_free" | "immediate_after_grace" | "scheduled_free" | "scheduled_fee" | "no_show";
+export type CancelRule = "no_driver" | "no_driver_expired" | "immediate_free" | "immediate_after_grace" | "scheduled_free" | "scheduled_fee" | "no_show";
 
 export interface CancelQuote {
   cancellable: boolean;
@@ -115,7 +115,7 @@ const UNSUPPORTED_PAYMENT = new Set(["captured"]);
 // Montant réellement débité du portefeuille (repli : le prix de la course).
 const refundableCents = (b: DocumentData, total: number): number =>
   typeof b.walletAmountCents === "number" && Number.isFinite(b.walletAmountCents) && b.walletAmountCents > 0 ? Math.round(b.walletAmountCents) : total;
-const SETTLED = new Set(["captured", "released", "none", "refunded_wallet", "refunded_company", "fee_uncollected"]);
+export const SETTLED = new Set(["captured", "released", "none", "refunded_wallet", "refunded_company", "fee_uncollected"]);
 
 export async function cancelRide(
   actor: Actor,
@@ -157,6 +157,10 @@ export async function cancelRide(
     if (actor.kind === "client") {
       const q = computeCancellation(b, config, now.getTime());
       if (!q.cancellable) return fail(409, "not_cancellable", q.message, { reason: q.code });
+      // Frais > 0 : le client doit avoir vu et confirmé le montant (aucune facturation « à l'aveugle »).
+      if (q.feeCents > 0 && (opts.expectedFeeCents === undefined || opts.expectedFeeCents === null)) {
+        return fail(409, "fee_confirmation_required", "Des frais d'annulation s'appliquent : confirmez le montant avant d'annuler.", { newFeeCents: q.feeCents, rule: q.rule, message: q.message });
+      }
       if (opts.expectedFeeCents !== undefined && opts.expectedFeeCents !== null && opts.expectedFeeCents !== q.feeCents) {
         return fail(409, "fee_changed", "Les frais d'annulation ont changé. Vérifiez le montant avant de confirmer.", { newFeeCents: q.feeCents, rule: q.rule, message: q.message });
       }

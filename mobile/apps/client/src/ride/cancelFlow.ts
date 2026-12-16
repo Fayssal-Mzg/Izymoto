@@ -59,7 +59,7 @@ export type CancelFailure =
 
 export function classifyCancelError(error: unknown): CancelFailure {
   if (error instanceof ClientApiError) {
-    if (error.code === "fee_changed") {
+    if (error.code === "fee_changed" || error.code === "fee_confirmation_required") {
       const newFee = fee(error.extra.newFeeCents);
       if (newFee >= 0) {
         const message = typeof error.extra.message === "string" && error.extra.message.length <= 200 ? error.extra.message : "";

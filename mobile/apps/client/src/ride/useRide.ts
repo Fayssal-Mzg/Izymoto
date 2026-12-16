@@ -3,7 +3,7 @@ import { AppState } from "react-native";
 import { useFocusEffect } from "expo-router";
 import * as Notifications from "expo-notifications";
 import { clientApi } from "../api/instance";
-import { describeApiError } from "../api/errors";
+import { ClientApiError, describeApiError } from "../api/errors";
 import { createPoller } from "./poller";
 import { isTerminal, mergeRide, type RideView } from "./ride";
 
@@ -42,7 +42,7 @@ export function useRide(id: string): UseRide {
         setLoading(false);
       },
       onError: (e, isFatal) => {
-        setError(describeApiError(e));
+        setError(isFatal && e instanceof ClientApiError && e.code === "invalid_response" ? "Statut indisponible. Mettez l'appli à jour ou contactez le support." : describeApiError(e));
         setFatal(isFatal);
         setLoading(false);
       },

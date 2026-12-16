@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useReducer, useState } from "react";
+import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 import { ActivityIndicator, Linking, Pressable, Share, StyleSheet, Text, View } from "react-native";
 import { Redirect, Stack, useLocalSearchParams, useRouter } from "expo-router";
 import AsyncStorage from "@react-native-async-storage/async-storage";
@@ -70,17 +70,23 @@ function CourseScreen({ id }: { id: string }) {
       .catch((e: unknown) => dispatch({ type: "failure", failure: classifyCancelError(e) }));
   }, [id]);
 
+  const submitting = useRef(false);
   const confirmCancel = useCallback(() => {
     if (cancel.step !== "confirm" && cancel.step !== "retry") return;
+    // Double appui : le garde est synchrone (l'état React n'est pas encore à jour au deuxième appui).
+    if (submitting.current) return;
+    submitting.current = true;
     const fee = cancel.quote.feeCents;
     dispatch({ type: "submit" });
     clientApi
       .cancelRide(id, fee)
       .then(() => {
+        submitting.current = false;
         dispatch({ type: "done" });
         refresh();
       })
       .catch((e: unknown) => {
+        submitting.current = false;
         const failure = classifyCancelError(e);
         dispatch({ type: "failure", failure });
         // Plus annulable (démarrée, déjà annulée) : relire la course pour afficher son vrai état.

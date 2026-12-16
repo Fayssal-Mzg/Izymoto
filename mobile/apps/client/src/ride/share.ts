@@ -17,13 +17,15 @@ export interface ShareLink {
 }
 
 /** Réponse de `POST /api/client/rides/{id}/share` : https, chemin exactement `/t/{jeton}`, sans requête ni fragment. */
-export function parseShareLink(raw: unknown): ShareLink {
+export function parseShareLink(raw: unknown, hosts: readonly string[] = linkHostsFor(process.env.EXPO_PUBLIC_API_BASE_URL)): ShareLink {
   const o = raw && typeof raw === "object" && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
   const { url, token } = o;
   if (typeof url !== "string" || typeof token !== "string" || !SHARE_TOKEN_RE.test(token)) throw new ClientApiError(0, "invalid_response", "Réponse inattendue.");
   if (!/^https:\/\/[A-Za-z0-9.-]+(:\d{1,5})?\/t\/[A-Za-z0-9_-]{43}$/.test(url) || !url.endsWith(`/t/${token}`)) {
     throw new ClientApiError(0, "invalid_response", "Réponse inattendue.");
   }
+  // Le lien doit pointer vers le serveur configuré (hors développement en http, où aucun hôte https n'est configuré).
+  if (hosts.length > 0 && !hosts.includes(new URL(url).host.toLowerCase())) throw new ClientApiError(0, "invalid_response", "Réponse inattendue.");
   return { url, token };
 }
 

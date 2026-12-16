@@ -117,7 +117,7 @@ describe("machine d'états : transitions dans le désordre", () => {
     expect(showsCancel("completed")).toBe(false);
     expect(showsCancel("cancelled")).toBe(false);
   });
-  it.fails("BUG (durcissement) : un état terminal ne doit pas être remplacé par l'autre état terminal (cancelled -> completed)", () => {
+  it("durcissement : un état terminal ne doit pas être remplacé par l'autre état terminal (cancelled -> completed)", () => {
     const merged = mergeRide(at("cancelled"), at("completed"));
     expect(merged.status).toBe("cancelled");
   });
@@ -148,7 +148,7 @@ describe("machine d'états : transitions dans le désordre", () => {
     const c = ride({ status: "cancelled", cancellation: { by: 5, feeCents: -50, paymentOutcome: {} } }, null).cancellation;
     expect(c).toEqual({ by: null, feeCents: 0, paymentOutcome: null });
     expect(() => ride({ cancellation: [] })).toThrowError(ClientApiError);
-    expect(() => ride({ depart: "x".repeat(301) })).toThrowError(ClientApiError);
+    expect(ride({ depart: "x".repeat(301) }).depart).toHaveLength(300);
     expect(shareActiveOf({ shareActive: "true" })).toBe(false);
   });
   it("liste : statut inconnu refusé, identifiants douteux écartés, jamais de doublon d'objet", () => {
@@ -462,7 +462,7 @@ describe("fiche chauffeur : téléphone, photo, note", () => {
     expect(showsDriver(ride({ status: "completed" }, DRIVER))).toBe(true);
     expect(showsDriver(ride({ status: "accepted" }, null))).toBe(false);
   });
-  it.fails("BUG (défense en profondeur) : un numéro reçu hors étapes « en route / arrivé / en course » (recherche, annulée, terminée) doit être écarté par l'appli", () => {
+  it("défense en profondeur : un numéro reçu hors étapes « en route / arrivé / en course » (recherche, annulée, terminée) doit être écarté par l'appli", () => {
     for (const status of ["searching", "cancelled", "completed"] as const) expect(ride({ status }, DRIVER).driver?.phone ?? null, status).toBeNull();
   });
   it("photo : https uniquement ; http, javascript, data, file, espaces, vide, trop longue et types douteux -> initiales", () => {
@@ -510,7 +510,7 @@ describe("position : seulement celle fournie pour cette course, valeurs bornées
     const t = ride({}, DRIVER, { position: null, eta: { arrivalAt: "demain", approximate: true, phase: "pickup" }, route: { polyline: "a".repeat(200_001) } }).tracking;
     expect(t).toEqual({ position: null, eta: null, polyline: null });
   });
-  it.fails("BUG (durcissement) : une position reçue pour une course terminée, annulée ou en recherche ne doit pas être gardée (la carte l'afficherait)", () => {
+  it("durcissement : une position reçue pour une course terminée, annulée ou en recherche ne doit pas être gardée (la carte l'afficherait)", () => {
     for (const status of ["completed", "cancelled", "searching"] as const) {
       expect(ride({ status }, DRIVER, { position: { lat: 48.85, lng: 2.35 }, eta: null, route: null }).tracking?.position ?? null, status).toBeNull();
     }
@@ -533,8 +533,9 @@ describe("partage : lien du serveur, mémoire locale, vue publique", () => {
     }
     for (const raw of [null, undefined, [], "x", {}]) expect(() => parseShareLink(raw)).toThrowError(ClientApiError);
   });
-  it.fails("BUG : un lien de partage vers un AUTRE hôte que le serveur configuré devrait être refusé (seul le chemin et le schéma sont contrôlés)", () => {
-    expect(() => parseShareLink({ url: `https://evil.test/t/${TOKEN}`, token: TOKEN })).toThrow();
+  it("un lien de partage vers un AUTRE hôte que le serveur configuré devrait être refusé (seul le chemin et le schéma sont contrôlés)", () => {
+    expect(() => parseShareLink({ url: `https://evil.test/t/${TOKEN}`, token: TOKEN }, ["izymoto.com"])).toThrow();
+    expect(parseShareLink({ url: `https://izymoto.com/t/${TOKEN}`, token: TOKEN }, ["izymoto.com"]).token).toBe(TOKEN);
   });
   it("mémoire locale : jeton d'un autre compte jamais résolu ; contenu corrompu / énorme / __proto__ ignoré", async () => {
     const data = new Map<string, string>();
@@ -682,7 +683,7 @@ describe("liens entrants : point d'entrée natif (+native-intent)", () => {
     expect(handleURLCallback).not.toHaveBeenCalled();
     fetchSpy.mockRestore();
   });
-  it.fails("BUG (mineur) : un lien refusé reçu avant la session ne doit pas effacer le lien de suivi légitime déjà mémorisé", () => {
+  it("un lien refusé reçu avant la session ne doit pas effacer le lien de suivi légitime déjà mémorisé", () => {
     redirectSystemPath({ path: `https://izymoto.com/t/${TOKEN}`, initial: true });
     expect(redirectSystemPath({ path: `https://evil.test/t/${TOKEN}`, initial: false })).toBe("/");
     expect(takePendingPath()).toBe(`/suivi/${TOKEN}`);
