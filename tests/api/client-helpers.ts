@@ -2,6 +2,7 @@ import { Timestamp } from "firebase-admin/firestore";
 import { detailsCache } from "@/lib/client/mapsCache";
 import { getAdminFirestore } from "@/lib/firebase/admin-server";
 import { createAuthUser, seedUserDoc } from "./helpers";
+import { toE164 } from "@/lib/phone/e164";
 
 // Aides communes des tests de l'appli Client (lot M4a).
 
@@ -20,7 +21,7 @@ export async function mkClient(label: string, over: Record<string, unknown> = {}
   const u = await createAuthUser(uniqueEmail(label));
   const phoneNumber = typeof over.phoneNumber === "string" ? over.phoneNumber : "+33612345678";
   await seedUserDoc(u.uid, {
-    uid: u.uid, email: u.email, displayName: `Client ${label}`, phoneNumber, phoneVerified: true, phoneVerifiedNumber: phoneNumber,
+    uid: u.uid, email: u.email, displayName: `Client ${label}`, phoneNumber, phoneVerified: true, phoneVerifiedNumber: toE164(phoneNumber) ?? phoneNumber,
     role: "client", isAdmin: false, ...over,
   });
   return { uid: u.uid, token: u.idToken, email: u.email };
