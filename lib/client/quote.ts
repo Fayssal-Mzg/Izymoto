@@ -23,6 +23,7 @@ import { coordsMatchZone } from "@/lib/client/zoneGeo";
 import { PLACE_ID_RE, placeDetails } from "@/lib/client/places";
 import { COLLECTION_REVERSE_REFS } from "@/lib/client/reverse";
 import { SHORTCUTS } from "@/lib/client/shortcuts";
+import { clientStatusOf, validBookingId } from "@/lib/client/rides";
 
 // Devis instantané de l'appli Client (lot M4a). La formule est celle du site (`lib/pricing`) ;
 // seule la configuration serveur (supplément priorité) et la distance routière (Google Routes,
@@ -48,7 +49,9 @@ export type WhenInput = { mode: "now" } | { mode: "later"; at: string };
 export type PointRef =
   | { kind: "place"; placeId: string }
   | { kind: "reverse"; reverseId: string }
-  | { kind: "shortcut"; shortcutId: string };
+  | { kind: "shortcut"; shortcutId: string }
+  // « Recommander » : départ ou arrivée d'une course PASSÉE du même compte, relus par le serveur (lot M4f).
+  | { kind: "ride"; rideId: string; point: "depart" | "arrivee" };
 
 export interface QuoteRequest {
   depart: PointRef;
@@ -59,20 +62,42 @@ export interface QuoteRequest {
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
+const RIDE_ID_RE = /^[A-Za-z0-9_-]{1,200}$/;
+
 const asRef = (v: unknown, label: string): PointRef => {
   const o = (v && typeof v === "object" && !Array.isArray(v) ? v : {}) as Record<string, unknown>;
   const bad = () => fail(400, "invalid_address", `Adresse de ${label} invalide : sélectionnez-la dans la recherche d'adresses.`);
+  if (o.rideId !== undefined) {
+    const keys = Object.keys(o);
+    if (keys.length !== 2 || typeof o.rideId !== "string" || (o.point !== "depart" && o.point !== "arrivee")) return bad();
+    return RIDE_ID_RE.test(o.rideId) ? { kind: "ride", rideId: o.rideId, point: o.point } : bad();
+  }
   if (typeof o.placeId === "string") return PLACE_ID_RE.test(o.placeId) ? { kind: "place", placeId: o.placeId } : bad();
   if (typeof o.reverseId === "string") return UUID_RE.test(o.reverseId) ? { kind: "reverse", reverseId: o.reverseId } : bad();
   if (typeof o.shortcutId === "string") return SHORTCUTS.some((s) => s.id === o.shortcutId) ? { kind: "shortcut", shortcutId: o.shortcutId } : bad();
   return bad();
 };
 
+// Adresse et coordonnées d'une course passée (terminée ou annulée) du compte. Course inconnue, d'un autre compte, non
+// passée ou sans coordonnées valides : 404 identique. Les contrôles de zone et de cohérence du devis s'appliquent ensuite.
+async function pointOfPastRide(uid: string, rideIdRaw: string, which: "depart" | "arrivee"): Promise<Point> {
+  const rideId = validBookingId(rideIdRaw);
+  const b = (await getAdminFirestore().collection("bookings").doc(rideId).get()).data();
+  const status = b ? clientStatusOf(b) : null;
+  const coords = b?.[which === "depart" ? "departCoords" : "arriveeCoords"];
+  const address = b?.[which];
+  if (!b || b.userId !== uid || (status !== "completed" && status !== "cancelled") || typeof address !== "string" || !address.trim() || address.length > 300 || !isValidLatLng({ lat: coords?.lat, lng: coords?.lng })) {
+    return fail(404, "not_found", "Course introuvable.");
+  }
+  return { address, lat: coords.lat, lng: coords.lng };
+}
+
 async function resolvePoint(uid: string, ref: PointRef, now: Date): Promise<Point> {
   if (ref.kind === "shortcut") {
     const s = SHORTCUTS.find((x) => x.id === ref.shortcutId)!;
     return { address: s.address, lat: s.lat, lng: s.lng };
   }
+  if (ref.kind === "ride") return pointOfPastRide(uid, ref.rideId, ref.point);
   if (ref.kind === "reverse") {
     const d = (await getAdminFirestore().collection(COLLECTION_REVERSE_REFS).doc(ref.reverseId).get()).data();
     const exp = d?.expiresAt instanceof Timestamp ? d.expiresAt.toMillis() : 0;

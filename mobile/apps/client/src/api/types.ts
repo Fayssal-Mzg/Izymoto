@@ -4,11 +4,12 @@
 import { ClientApiError } from "./errors";
 
 /** Référence d'un point envoyée au devis (D-034) : jamais d'adresse ni de coordonnées libres. */
-export type PlaceRef = { placeId: string } | { reverseId: string } | { shortcutId: string };
+export type PlaceRef = { placeId: string } | { reverseId: string } | { shortcutId: string } | { rideId: string; point: "depart" | "arrivee" };
 
 const PLACE_ID_RE = /^[A-Za-z0-9_-]{1,300}$/;
 const REVERSE_ID_RE = /^[A-Za-z0-9-]{8,64}$/;
 const SHORTCUT_ID_RE = /^[a-z0-9-]{1,40}$/;
+const RIDE_ID_RE = /^[A-Za-z0-9_-]{1,200}$/;
 
 /** Lit une référence d'un stockage ou d'une réponse ; toute forme inattendue donne `undefined`. */
 export function readPlaceRef(v: unknown): PlaceRef | undefined {
@@ -17,6 +18,7 @@ export function readPlaceRef(v: unknown): PlaceRef | undefined {
   if (typeof o.placeId === "string" && PLACE_ID_RE.test(o.placeId)) return { placeId: o.placeId };
   if (typeof o.reverseId === "string" && REVERSE_ID_RE.test(o.reverseId)) return { reverseId: o.reverseId };
   if (typeof o.shortcutId === "string" && SHORTCUT_ID_RE.test(o.shortcutId)) return { shortcutId: o.shortcutId };
+  if (typeof o.rideId === "string" && RIDE_ID_RE.test(o.rideId) && (o.point === "depart" || o.point === "arrivee")) return { rideId: o.rideId, point: o.point };
   return undefined;
 }
 

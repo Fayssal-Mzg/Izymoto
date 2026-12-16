@@ -45,7 +45,20 @@ export const DEFAULT_PRICING_CONFIG: PricingConfig = {
 
 export const QUOTE_TTL_SECONDS = 600;
 export const SAVED_PLACES_MAX = 20;
-export const GOOGLE_REVIEW_URL = "https://g.page/r/Cdn8LqQQF9TKEBM/review";
+
+// Lien d'avis Google (variable GOOGLE_REVIEW_URL) : https seulement, sans identifiants ni fragment, 300 caractères
+// au plus ; absent ou invalide -> null (l'appli n'invite pas à laisser un avis).
+export function googleReviewUrl(raw: string | undefined = process.env.GOOGLE_REVIEW_URL): string | null {
+  const value = (raw ?? "").trim();
+  if (!value || value.length > 300 || /\s/.test(value)) return null;
+  try {
+    const u = new URL(value);
+    if (u.protocol !== "https:" || u.username || u.password || u.hash || !u.hostname.includes(".")) return null;
+    return u.toString();
+  } catch {
+    return null;
+  }
+}
 
 type Bound = { min: number; max: number; int?: boolean };
 const BOUNDS = {
@@ -208,6 +221,6 @@ export function publicConfig(c: PricingConfig) {
     cancellation: c.cancellation,
     ratings: c.ratings,
     savedPlacesMax: SAVED_PLACES_MAX,
-    googleReviewUrl: GOOGLE_REVIEW_URL,
+    googleReviewUrl: googleReviewUrl(),
   };
 }

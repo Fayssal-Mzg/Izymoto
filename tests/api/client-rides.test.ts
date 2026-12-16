@@ -34,6 +34,7 @@ beforeEach(async () => {
   await resetEmulators();
   resetPricingConfigCache();
   vi.clearAllMocks();
+  delete process.env.GOOGLE_REVIEW_URL;
   stripeMock.paymentIntents.cancel.mockResolvedValue({ status: "canceled" });
   stripeMock.paymentIntents.capture.mockResolvedValue({ status: "succeeded" });
 });
@@ -402,6 +403,7 @@ describe("partage du trajet", () => {
 describe("note de la course", () => {
   it("1 à 5, une seule fois ; 5 étoiles -> avis Google ; moyenne des N dernières, sans auteur côté chauffeur", async () => {
     const c = await mkClient("c");
+    process.env.GOOGLE_REVIEW_URL = "https://g.page/r/Cdn8LqQQF9TKEBM/review";
     await db().collection("settings").doc("pricing").set({ ratings: { windowSize: 5 } });
     await seedDriver("drv1");
     for (const id of ["r1", "r2", "r3", "r4", "r5", "r6"]) await seedBooking(id, { userId: c.uid, driverId: "drv1", status: "completed", paymentStatus: "captured" });

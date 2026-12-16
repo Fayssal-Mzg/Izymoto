@@ -7,8 +7,8 @@ export const RECENTS_KEY = "izymoto.client.recent.places.";
 
 const key = (p: TripPoint) => p.address.trim().toLowerCase();
 
-// Un `reverseId` expire en 1 h : il n'est jamais conservé. `placeId` et `shortcutId` le sont.
-const storableRef = (ref: PlaceRef | undefined): PlaceRef | undefined => (ref && !("reverseId" in ref) ? ref : undefined);
+// Un `reverseId` expire en 1 h et un `rideId` ne vaut que pour la relance en cours (M4f) : ni l'un ni l'autre n'est conservé. `placeId` et `shortcutId` le sont.
+const storableRef = (ref: PlaceRef | undefined): PlaceRef | undefined => (ref && !("reverseId" in ref) && !("rideId" in ref) ? ref : undefined);
 
 export function addRecent(list: readonly TripPoint[], point: TripPoint, max = RECENTS_MAX): TripPoint[] {
   const previous = list.find((p) => key(p) === key(point));

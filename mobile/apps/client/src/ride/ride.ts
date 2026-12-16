@@ -38,6 +38,11 @@ export interface RideCancellation {
   paymentOutcome: string | null;
 }
 
+export type PaymentState = "authorized" | "card_saved" | "paid" | "released" | "failed" | "action_required" | "unknown";
+const PAYMENT_STATES: readonly PaymentState[] = ["authorized", "card_saved", "paid", "released", "failed", "action_required", "unknown"];
+/** État du paiement renvoyé par le serveur ; une valeur inconnue devient « unknown » (affichage neutre, jamais une erreur). */
+export const parsePaymentState = (v: unknown): PaymentState => PAYMENT_STATES.find((s) => s === v) ?? "unknown";
+
 export interface RideView {
   id: string;
   reservationId: string;
@@ -53,6 +58,10 @@ export interface RideView {
   driver: RideDriver | null;
   tracking: RideTracking | null;
   shareActive: boolean;
+  /** État du paiement (M4f) ; absent d'un ancien enregistrement. */
+  paymentState?: PaymentState;
+  /** Note déjà donnée par le client (1 à 5), sinon null (M4f). */
+  rating?: number | null;
 }
 
 export interface RideSummary {
@@ -133,6 +142,9 @@ function parseTracking(v: unknown): RideTracking | null {
   return { position, eta, polyline };
 }
 
+// Lecteurs partagés avec l'historique (M4f).
+export { status as parseRideStatus, isoOrNull, centsOrNull, clipText, rec as recOf, bad as badResponse };
+
 const LIVE_STATUSES: readonly RideStatus[] = ["accepted", "driver_en_route", "driver_arrived", "in_progress"];
 
 export function parseRide(raw: unknown): RideView {
@@ -160,6 +172,11 @@ export function parseRide(raw: unknown): RideView {
     driver: driver && !live ? { ...driver, phone: null } : driver,
     tracking: live ? parseTracking(root.tracking) : null,
     shareActive: root.shareActive === true,
+    paymentState: parsePaymentState(r.paymentState),
+    rating: (() => {
+      const given = optRec(r.rating)?.stars;
+      return typeof given === "number" && Number.isInteger(given) && given >= 1 && given <= 5 ? given : null;
+    })(),
   };
 }
 

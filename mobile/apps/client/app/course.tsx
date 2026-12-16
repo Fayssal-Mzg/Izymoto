@@ -9,8 +9,11 @@ import { describeApiError } from "../src/api/errors";
 import { BigButton } from "../src/components/BigButton";
 import { BottomSheet } from "../src/components/BottomSheet";
 import { DriverCard } from "../src/components/DriverCard";
+import { RatingPanel } from "../src/components/RatingPanel";
 import { RideMap } from "../src/components/RideMap";
 import { clearLastBooking } from "../src/payment/lastBooking";
+import { canReceipt, canRate } from "../src/ride/history";
+import { receiptHref } from "../src/ride/links";
 import { CANCEL_IDLE, cancelReducer, classifyCancelError, confirmLabel, confirmText } from "../src/ride/cancelFlow";
 import {
   etaText,
@@ -36,12 +39,12 @@ const SHEET_HEIGHT_ESTIMATE = 330;
 // interne ou d'une notification ; il est validé, et le serveur ne renvoie que les courses du compte (404 sinon).
 // Aucun prix ni statut calculé ici ; ouvrir cet écran ne déclenche jamais d'action.
 export default function Course() {
-  const { id } = useLocalSearchParams<{ id?: string }>();
+  const { id, cancel } = useLocalSearchParams<{ id?: string; cancel?: string }>();
   if (!isRideId(id)) return <Redirect href="/" />;
-  return <CourseScreen id={id} />;
+  return <CourseScreen id={id} openCancelPanel={cancel === "1"} />;
 }
 
-function CourseScreen({ id }: { id: string }) {
+function CourseScreen({ id, openCancelPanel }: { id: string; openCancelPanel: boolean }) {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const { view, error, fatal, loading, refresh } = useRide(id);
@@ -69,6 +72,15 @@ function CourseScreen({ id }: { id: string }) {
       .then((quote) => dispatch({ type: "quote", quote }))
       .catch((e: unknown) => dispatch({ type: "failure", failure: classifyCancelError(e) }));
   }, [id]);
+
+  // « Annuler » depuis Mes courses (M4f) : ouvre seulement le panneau d'aperçu des frais ; l'annulation exige la confirmation.
+  const autoOpened = useRef(false);
+  useEffect(() => {
+    if (openCancelPanel && view && showsCancel(view.status) && !autoOpened.current) {
+      autoOpened.current = true;
+      openCancel();
+    }
+  }, [openCancelPanel, view, openCancel]);
 
   const submitting = useRef(false);
   const confirmCancel = useCallback(() => {
@@ -150,6 +162,7 @@ function CourseScreen({ id }: { id: string }) {
             onShare={() => void shareRide()}
             onCall={call}
             onHome={goHome}
+            onReceipt={() => router.push(receiptHref(view.id) as never)}
           />
         )}
       </BottomSheet>
@@ -167,8 +180,14 @@ function RideSheet(props: {
   onShare: () => void;
   onCall: (phone: string) => void;
   onHome: () => void;
+  onReceipt: () => void;
 }) {
   const { view, now, error, notice, sharing } = props;
+  // Note (M4f) : proposée à la fin d'une course non notée ; une fois affichée, la feuille reste jusqu'à « Passer » ou la fin de l'invitation.
+  const [ratingOver, setRatingOver] = useState(false);
+  const ratingShown = useRef(false);
+  if (view.status === "completed" && canRate(view) && !ratingOver) ratingShown.current = true;
+  const rating = ratingShown.current && !ratingOver;
   const terminal = isTerminal(view.status);
   const subtitle = phaseSubtitle(view);
   const eta = view.tracking ? etaText(view.tracking.eta, now) : null;
@@ -188,13 +207,17 @@ function RideSheet(props: {
       {error && !terminal ? <Text style={styles.warning}>{error}</Text> : null}
       {notice ? <Text style={styles.warning}>{notice}</Text> : null}
 
-      {terminal ? (
+      {rating ? <RatingPanel rideId={view.id} onFinished={() => setRatingOver(true)} /> : null}
+
+      {terminal && !rating ? (
         <BigButton label="Retour à l'accueil" onPress={props.onHome} />
-      ) : phone ? (
+      ) : terminal ? null : phone ? (
         <BigButton label={`Appeler ${view.driver?.firstName || "le chauffeur"}`} onPress={() => props.onCall(phone)} />
       ) : isShareable(view.status) ? (
         <BigButton label="Partager le trajet" onPress={props.onShare} loading={sharing} />
       ) : null}
+
+      {terminal && !rating && canReceipt(view) ? <LinkAction label="Voir le reçu" onPress={props.onReceipt} /> : null}
 
       {!terminal ? (
         <View style={styles.secondaryRow}>

@@ -1,7 +1,7 @@
 import { Timestamp } from "firebase-admin/firestore";
 import { getAdminFirestore } from "@/lib/firebase/admin-server";
 import { fail } from "@/lib/client/route";
-import { getPricingConfig, GOOGLE_REVIEW_URL } from "@/lib/client/pricingConfig";
+import { getPricingConfig, googleReviewUrl } from "@/lib/client/pricingConfig";
 import { clientStatusOf, ownBooking } from "@/lib/client/rides";
 
 // Note d'une course (lot M4a, D-028) : 1 à 5 étoiles, commentaire facultatif, une seule note par
@@ -62,5 +62,6 @@ export async function rateRide(uid: string, idRaw: unknown, body: Record<string,
       }
     }
   });
-  return { rated: true, stars, suggestGoogleReview: stars === 5, googleReviewUrl: stars === 5 ? GOOGLE_REVIEW_URL : null };
+  const reviewUrl = stars === 5 ? googleReviewUrl() : null;
+  return { rated: true, stars, suggestGoogleReview: reviewUrl !== null, googleReviewUrl: reviewUrl };
 }

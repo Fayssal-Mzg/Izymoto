@@ -28,7 +28,7 @@ Toujours `{ "error": "<message en français affichable>", "code": "<code machine
 
 ### Limites de débit (par compte, fenêtre FIXE d'une minute, compteur Firestore partagé entre instances)
 Le plafond est rendu à chaque nouvelle minute : à cheval sur deux minutes, jusqu'à 2 × le plafond peut passer. Au-delà : 429 `rate_limited` avec `Retry-After` (secondes).
-`places/autocomplete` 60 · `places/details` 30 · `quote` 20 · `orders` 10 · `orders/{id}/finalize` 20 · `rides/{id}/cancel` 10 · `rides/{id}/share` 10 · `rides/{id}/rating` 10 · `saved-places` (écritures) 30 · lectures (`config`, `rides`) 120.
+`places/autocomplete` 60 · `places/details` 30 · `quote` 20 · `orders` 10 · `orders/{id}/finalize` 20 · `rides/{id}/cancel` 10 · `rides/{id}/share` 10 · `rides/{id}/rating` 10 · `rides/{id}/receipt` 20 · `saved-places` (écritures) 30 · lectures (`config`, `rides`) 120.
 
 ### Temps réel ou API : ce qui est lu où
 - **Statut de la course et position de la moto en direct : Firestore (règles existantes, aucune modification)**. L'appli ouvre `onSnapshot(bookings/{bookingId})` (le client lit ses propres courses) et `onSnapshot(rideLocations/{bookingId})` (lisible uniquement par le client de la course, pendant `assigned` / `in_progress`, dans la fenêtre de partage ; document unique écrasé toutes les 3 à 5 s). Raison : latence minimale, pas de coût de route, règles déjà testées (M3b).
@@ -52,10 +52,11 @@ Auth Bearer. Valeurs de `settings/pricing` (défauts dans le code si le document
   },
   "ratings": { "windowSize": 50 },
   "savedPlacesMax": 20,
-  "googleReviewUrl": "https://g.page/r/Cdn8LqQQF9TKEBM/review",
+  "googleReviewUrl": "https://g.page/r/…/review",
   "shortcuts": [ { "id": "cdg", "kind": "airport", "name": "Charles de Gaulle (CDG)", "address": "Aéroport Paris-Charles de Gaulle, 95700 Roissy-en-France", "lat": 49.0097, "lng": 2.5479 } ]
 }
 ```
+`googleReviewUrl` : valeur de la variable serveur `GOOGLE_REVIEW_URL` ; `null` si elle est absente ou invalide (https seulement, sans identifiants ni fragment, 300 caractères au plus) : l'appli n'invite alors pas à laisser un avis.
 `shortcuts` : liste canonique des aéroports (CDG, Orly, Beauvais, Le Bourget) et gares (Nord, Lyon, Montparnasse, Est, Saint-Lazare, Austerlitz) des forfaits ; adresses et coordonnées acceptées telles quelles par le devis (zone reconnue, cohérence adresse / coordonnées vérifiée par les tests). L'appli les utilise au lieu de constantes propres.
 (La part chauffeur des frais, 80 %, n'est pas exposée.)
 
@@ -103,7 +104,8 @@ Toutes les réponses Google réussies sont mises en cache par le serveur (mémoi
 **Changement v1.1 (D-034) : plus d'adresse ni de coordonnées libres.** Chaque point (`depart`, `arrivee`) est une **référence** ; le serveur relit lui-même l'adresse et les coordonnées :
 - `{ "placeId": "ChIJ…" }` : lieu choisi dans l'autocomplétion (relu via le cache des détails, ou Places) ;
 - `{ "reverseId": "uuid" }` : résultat de `GET /places/reverse` du même compte (valable 1 h) ;
-- `{ "shortcutId": "cdg" }` : raccourci de `GET /config` (`shortcuts[].id`).
+- `{ "shortcutId": "cdg" }` : raccourci de `GET /config` (`shortcuts[].id`) ;
+- `{ "rideId": "card_pi_…", "point": "depart" | "arrivee" }` : « Recommander » (M4f). Le serveur relit adresse et coordonnées du départ ou de l'arrivée d'une course **passée** (terminée ou annulée) du **même compte** ; course inconnue, d'un autre compte, non passée, ou sans adresse et coordonnées valides : 404 `not_found` identique. Les mêmes contrôles de zone et de cohérence adresse / coordonnées que pour tout autre point s'appliquent ensuite. Forme stricte (exactement ces deux clés, `rideId` de 1 à 200 caractères `[A-Za-z0-9_-]`), sinon 400 `invalid_address`.
 Toute autre forme (adresse + coordonnées, champ manquant, identifiant mal formé) → 400 `invalid_address`. `address`, `lat` et `lng` éventuellement envoyés sont **ignorés** ; la réponse (`depart`, `arrivee`) donne l'adresse et les coordonnées retenues par le serveur, et c'est cette adresse qui est enregistrée sur la course.
 ```json
 {
@@ -260,7 +262,16 @@ Page publique `GET /t/{jeton}` (sans connexion, `noindex`) : moto (modèle, coul
 ```json
 { "rated": true, "stars": 5, "suggestGoogleReview": true, "googleReviewUrl": "https://g.page/r/Cdn8LqQQF9TKEBM/review" }
 ```
-Erreurs : 404 ; 409 `already_rated`, `not_completed` ; 400 `invalid_request`.
+Erreurs : 404 ; 409 `already_rated`, `not_completed` ; 400 `invalid_request`. `suggestGoogleReview` est vrai seulement à 5 étoiles **et** si `GOOGLE_REVIEW_URL` est valide (sinon `false` et `googleReviewUrl: null`).
+
+### `GET /api/client/rides/{id}/receipt` — reçu (pas une facture, D-032)
+Course **du compte** terminée et payée (`paymentState: paid`), ou annulée avec des frais encaissés (`cancellation.paymentOutcome: captured`) ; sinon 409 `receipt_unavailable` (message français). Course d'un autre compte, devis, identifiant inconnu ou forgé : 404 `not_found`. 200 :
+```json
+{ "rideId": "card_pi_…", "reservationId": "CMD-ABC123", "kind": "ride", "date": "2026-12-18T13:45:00.000Z", "depart": "…", "arrivee": "…",
+  "amountCents": 9600, "currency": "EUR", "paymentMethod": { "kind": "card", "brand": "visa", "last4": "4242" },
+  "driverFirstName": "Karim", "issuer": { "name": "Izymoto", "address": "25 Rue de Ponthieu, 75008 Paris", "email": "contact@izymoto.com" } }
+```
+`kind` : `ride` (montant encaissé, sinon prix) ou `cancellation_fee` (frais encaissés, `driverFirstName: null`). `paymentMethod.kind` : `card` (marque et 4 derniers chiffres relus chez Stripe, `null` si indisponibles), `wallet`, `company`, `unknown`. Du chauffeur : le prénom seulement. Aucun identifiant de paiement ni de compte.
 
 Pages publiques `/t/{jeton}` et `/t/{jeton}/vue` : 30 lectures par minute et par adresse IP (hachée, jamais stockée en clair), au-delà 429 avec `Retry-After` (la page affiche « Trop de demandes »). Le jeton figure dans l'URL : il apparaît donc dans les journaux d'accès (Vercel, proxys) ; il est à usage limité (révocable, expire à la fin de la course) et n'est jamais écrit dans nos propres journaux applicatifs. Le téléphone du chauffeur n'est renvoyé que s'il est au format E.164 valide. `/.well-known` ne liste que les paquets de l'environnement courant (`VERCEL_ENV=production` : `com.izymoto.client`, sinon `.staging`) et exclut `/t/*/vue` des liens universels.
 
@@ -283,4 +294,4 @@ Conditions : chauffeur assigné **actif** (relu dans la transaction, sinon 403) 
 ## 9. Variables d'environnement serveur (noms seulement)
 Clé Stripe `sk_live_` refusée hors production (`VERCEL_ENV !== "production"`) : toute route `/api/client/*`, la route client absent et les intentions `client_app` du webhook répondent 503 `payment_unavailable` / sont ignorées.
 
-`GOOGLE_MAPS_SERVER_API_KEY` (adresses ; à défaut `GOOGLE_ROUTES_API_KEY`), `GOOGLE_ROUTES_API_KEY` (itinéraires), `STRIPE_SECRET_KEY`, `RESEND_API_KEY` (existantes), `NEXT_PUBLIC_SITE_URL` (lien de partage ; à défaut `https://izymoto.com`), `APPLE_TEAM_ID` (existante : aussi pour l'appli Client) et `ANDROID_CLIENT_SIGNING_CERT_SHA256` (nouvelle, non secrète : empreintes SHA-256 de la clé de signature de l'appli Client, séparées par des virgules ; liste `com.izymoto.client.staging` et `com.izymoto.client` dans `/.well-known/assetlinks.json`), `STRIPE_EPHEMERAL_KEY_API_VERSION` (facultative, version d'API de la clé éphémère du SDK Stripe de l'appli).
+`GOOGLE_REVIEW_URL` (nouvelle, non secrète : lien https d'avis Google proposé après une note de 5 étoiles ; absente = aucune invitation), `GOOGLE_MAPS_SERVER_API_KEY` (adresses ; à défaut `GOOGLE_ROUTES_API_KEY`), `GOOGLE_ROUTES_API_KEY` (itinéraires), `STRIPE_SECRET_KEY`, `RESEND_API_KEY` (existantes), `NEXT_PUBLIC_SITE_URL` (lien de partage ; à défaut `https://izymoto.com`), `APPLE_TEAM_ID` (existante : aussi pour l'appli Client) et `ANDROID_CLIENT_SIGNING_CERT_SHA256` (nouvelle, non secrète : empreintes SHA-256 de la clé de signature de l'appli Client, séparées par des virgules ; liste `com.izymoto.client.staging` et `com.izymoto.client` dans `/.well-known/assetlinks.json`), `STRIPE_EPHEMERAL_KEY_API_VERSION` (facultative, version d'API de la clé éphémère du SDK Stripe de l'appli).
