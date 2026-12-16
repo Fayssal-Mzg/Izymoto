@@ -74,7 +74,8 @@ export function parseRidePage(raw: unknown): RidePage {
 /** Ajoute une page à la liste déjà affichée, sans doublon (une course déjà présente garde sa place). */
 export function appendPage(current: readonly HistoryRide[], page: RidePage): HistoryRide[] {
   const seen = new Set(current.map((r) => r.id));
-  return [...current, ...page.rides.filter((r) => !seen.has(r.id))];
+  // Sans doublon, y compris à l'intérieur de la page (clé de liste unique).
+  return [...current, ...page.rides.filter((r) => (seen.has(r.id) ? false : (seen.add(r.id), true)))];
 }
 
 /** Paramètres de requête d'une page (validés avant l'envoi). */

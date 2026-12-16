@@ -2,15 +2,17 @@ import { Timestamp } from "firebase-admin/firestore";
 import { getAdminFirestore } from "@/lib/firebase/admin-server";
 import { fail } from "@/lib/client/route";
 import { getPricingConfig, googleReviewUrl } from "@/lib/client/pricingConfig";
+import { cleanText } from "@/lib/client/text";
 import { clientStatusOf, ownBooking } from "@/lib/client/rides";
 
 // Note d'une course (lot M4a, D-028) : 1 à 5 étoiles, commentaire facultatif, une seule note par
 // course terminée. `ratings/{bookingId}` (Admin SDK ; lecture admin par règle) garde l'auteur ;
 // les N dernières notes vivent dans `driverRatingStats/{driverId}` (serveur seulement). Le chauffeur
 // ne reçoit que la moyenne (`drivers/{uid}.rating` : average, count, windowSize), sans auteur, sans
-// note individuelle, et seulement à partir de 5 notes (MIN_RATINGS_PUBLISHED).
+// note individuelle, et seulement à partir de 10 notes (MIN_RATINGS_PUBLISHED, D-036), puis toutes les 5 notes.
 
-export const MIN_RATINGS_PUBLISHED = 5;
+export const MIN_RATINGS_PUBLISHED = 10;
+export const PUBLISH_EVERY = 5;
 
 export interface RatingResult {
   rated: true;
@@ -27,7 +29,7 @@ export async function rateRide(uid: string, idRaw: unknown, body: Record<string,
   let comment: string | null = null;
   if (body.comment !== undefined && body.comment !== null) {
     if (typeof body.comment !== "string" || body.comment.length > 500) return fail(400, "invalid_request", "Commentaire trop long (500 caractères au plus).");
-    comment = body.comment.trim() || null;
+    comment = cleanText(body.comment).trim() || null;
   }
   const { id, b } = await ownBooking(uid, idRaw);
   if (clientStatusOf(b) !== "completed") return fail(409, "not_completed", "Vous pourrez noter la course une fois terminée.");
@@ -55,7 +57,8 @@ export async function rateRide(uid: string, idRaw: unknown, body: Record<string,
       const total = (typeof statsSnap?.data()?.total === "number" ? (statsSnap!.data()!.total as number) : (Array.isArray(prev) ? prev.length : 0)) + 1;
       tx.set(statsRef, { recent, total, updatedAt: t });
       // Publication toutes les 5 nouvelles notes seulement, moyenne à 0,1 près, nombre arrondi à la dizaine inférieure.
-      if (total >= MIN_RATINGS_PUBLISHED && total % MIN_RATINGS_PUBLISHED === 0) {
+      // Rien n'est écrit sur la fiche tant qu'il y a moins de 10 notes ; publication à la 10e puis toutes les 5 notes.
+      if (total >= MIN_RATINGS_PUBLISHED && total % PUBLISH_EVERY === 0) {
         tx.update(driverRef, {
           rating: { average: Math.round(average * 10) / 10, count: Math.floor(recent.length / 10) * 10, windowSize, updatedAt: t },
         });

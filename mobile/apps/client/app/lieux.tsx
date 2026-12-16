@@ -5,6 +5,7 @@ import { clientApi } from "../src/api/instance";
 import type { SavedPlace, SavedPlaceKind, TripPoint } from "../src/api/types";
 import { Row } from "../src/components/Row";
 import { Segmented } from "../src/components/Segmented";
+import { cleanText } from "../src/text";
 import { usePlaceSearch } from "../src/trip/hooks";
 import { Body, Button, Card, ErrorText, Field, Heading, Loading, Screen, Title } from "../src/ui";
 
@@ -126,7 +127,7 @@ export default function Lieux() {
         <Card key={p.id}>
           {editing?.id === p.id ? (
             <>
-              <Field label="Nom du lieu" value={editing.label} onChangeText={(v) => setEditing({ id: p.id, label: v.slice(0, 40) })} autoFocus />
+              <Field label="Nom du lieu" value={editing.label} onChangeText={(v) => setEditing({ id: p.id, label: cleanText(v).slice(0, 40) })} autoFocus />
               <Button label="Enregistrer" onPress={() => void rename()} loading={busy} />
               <Button label="Annuler" variant="link" onPress={() => setEditing(null)} disabled={busy} />
             </>
@@ -147,7 +148,7 @@ export default function Lieux() {
             value={kind}
             onChange={setKind}
           />
-          {kind === "other" ? <Field label="Nom du lieu" value={label} onChangeText={(v) => setLabel(v.slice(0, 40))} placeholder="Ex. : Bureau, Maman" /> : null}
+          {kind === "other" ? <Field label="Nom du lieu" value={label} onChangeText={(v) => setLabel(cleanText(v).slice(0, 40))} placeholder="Ex. : Bureau, Maman" /> : null}
           <Field
             label="Adresse"
             value={point ? (point.name ?? point.address) : query}

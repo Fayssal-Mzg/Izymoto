@@ -48,12 +48,15 @@ export const SAVED_PLACES_MAX = 20;
 
 // Lien d'avis Google (variable GOOGLE_REVIEW_URL) : https seulement, sans identifiants ni fragment, 300 caractères
 // au plus ; absent ou invalide -> null (l'appli n'invite pas à laisser un avis).
+// Seuls les hôtes de liens d'avis Google sont acceptés (même liste dans l'appli).
+const REVIEW_HOSTS = new Set(["g.page", "search.google.com", "maps.app.goo.gl"]);
+
 export function googleReviewUrl(raw: string | undefined = process.env.GOOGLE_REVIEW_URL): string | null {
   const value = (raw ?? "").trim();
   if (!value || value.length > 300 || /\s/.test(value)) return null;
   try {
     const u = new URL(value);
-    if (u.protocol !== "https:" || u.username || u.password || u.hash || !u.hostname.includes(".")) return null;
+    if (u.protocol !== "https:" || u.username || u.password || u.hash || u.port || !REVIEW_HOSTS.has(u.hostname)) return null;
     return u.toString();
   } catch {
     return null;
@@ -72,7 +75,7 @@ const BOUNDS = {
   "cancellation.noShowFeePercent": { min: 0, max: 100 },
   "cancellation.noShowMinFeeCents": { min: 0, max: 20_000, int: true },
   driverFeeShareRate: { min: 0, max: 1 },
-  "ratings.windowSize": { min: 1, max: 500, int: true },
+  "ratings.windowSize": { min: 20, max: 500, int: true },
   "maps.dailyCap": { min: 0, max: 1_000_000, int: true },
   "maps.perUserDailyCap": { min: 0, max: 100_000, int: true },
 } satisfies Record<string, Bound>;

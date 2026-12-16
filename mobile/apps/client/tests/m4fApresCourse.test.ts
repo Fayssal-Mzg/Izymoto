@@ -362,3 +362,21 @@ describe("écrans (lecture du code)", () => {
     expect([...panel.matchAll(/Linking\.openURL\(([^)]*)\)/g)].map((m) => m[1])).toEqual(["state.reviewUrl as string"]);
   });
 });
+
+describe("M4f aller-retour 1 : hôtes d'avis, texte", () => {
+  it("hôtes Google seulement, sans port ; le lien de repli est revalidé", () => {
+    expect(safeReviewUrl("https://maps.app.goo.gl/abc")).toBe("https://maps.app.goo.gl/abc");
+    for (const bad of ["https://evil.example/x", "https://g.page:99999/x", "https://g.page.evil.example/x"]) expect(safeReviewUrl(bad), bad).toBeNull();
+    expect(reviewInvitation(5, { stars: 5, suggestGoogleReview: true, googleReviewUrl: null }, "javascript:alert(1)")).toBeNull();
+  });
+  it("commentaire : caractères de contrôle et bidi retirés, jamais de demi-paire de substitution", () => {
+    expect(ratingBody(4, "ok\u0000\u0007\u001b[31m\u202eevil\u2066").comment).toBe("ok[31mevil");
+    const c = ratingBody(4, "a" + "😀".repeat(300)).comment!;
+    expect(c.length).toBeLessThanOrEqual(500);
+    expect(/[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/.test(c)).toBe(false);
+  });
+  it("historique : pas de doublon dans une page", () => {
+    const page = parseRidePage({ rides: [ITEM({ id: "a" }), ITEM({ id: "a" })], nextCursor: null });
+    expect(appendPage([], page).map((r) => r.id)).toEqual(["a"]);
+  });
+});

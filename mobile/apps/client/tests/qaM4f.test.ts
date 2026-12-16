@@ -35,10 +35,10 @@ const RECEIPT = (over: Record<string, unknown> = {}) => ({
 
 describe("QA M4f : lien d'avis Google", () => {
   it("seuls les liens https « normaux » passent ; schémas dangereux, identifiants, IP, localhost, fragments, caractères invisibles refusés", () => {
-    const good = ["https://g.page/r/abc/review", "https://search.google.com/local/writereview?placeid=ChIJabc", "https://g.page:8443/x"];
+    const good = ["https://g.page/r/abc/review", "https://search.google.com/local/writereview?placeid=ChIJabc"];
     for (const u of good) expect(safeReviewUrl(u), u).toBe(u);
     const bad = [
-      "http://g.page/x", "javascript:alert(1)", "JAVASCRIPT:alert(1)", "data:text/html;base64,AAAA", "file:///etc/passwd", "intent://x#Intent;end", "tel:+33612345678", "sms:+33612345678",
+      "http://g.page/x", "https://g.page:8443/x", "https://evil.example/r/x", "javascript:alert(1)", "JAVASCRIPT:alert(1)", "data:text/html;base64,AAAA", "file:///etc/passwd", "intent://x#Intent;end", "tel:+33612345678", "sms:+33612345678",
       "//g.page/x", "g.page/x", "https:g.page/x", "https:/g.page/x", "HTTPS://g.page/x", " https://g.page/x", "https://g.page/x ", "https://g.page/ x", "https://g.page/\nx", "https://g.page/\tx",
       "https://user@g.page/x", "https://user:pw@g.page/x", "https://g.page@evil.com/", "https://evil.com\\@g.page/", "https://g.page/x#frag", "https://g.page/x@y",
       "https://127.0.0.1/x", "https://[::1]/x", "https://localhost/x", "https://intranet/x", "https://g​.page/x", "https://é.fr/x", "https://g.page?x=1",
@@ -74,7 +74,7 @@ describe("QA M4f : lien d'avis Google", () => {
     expect(reviewInvitation(5, r(5, true, null), null)).toBeNull();
     expect(reviewInvitation(5, r(5, true, url))).toBe(url);
   });
-  it.fails("BUG (défense en profondeur) : reviewInvitation ne revalide pas le lien de repli `configUrl` (« javascript: » passerait tel quel à Linking.openURL)", () => {
+  it("reviewInvitation ne revalide pas le lien de repli `configUrl` (« javascript: » passerait tel quel à Linking.openURL)", () => {
     expect(reviewInvitation(5, { stars: 5, suggestGoogleReview: true, googleReviewUrl: null }, "javascript:alert(1)")).toBeNull();
   });
 });
@@ -135,12 +135,12 @@ describe("QA M4f : note, double appui, commentaire", () => {
     s = ratingReducer(s, { type: "failure", error: new ClientApiError(429, "rate_limited", "Trop de requêtes.") });
     expect(s).toMatchObject({ step: "idle", stars: 3, comment: "Texte important" });
   });
-  it.fails("BUG : ratingBody : le commentaire coupé à 500 ne laisse pas de demi-paire de substitution (JSON invalide côté serveur)", () => {
+  it("ratingBody : le commentaire coupé à 500 ne laisse pas de demi-paire de substitution (JSON invalide côté serveur)", () => {
     const c = ratingBody(4, "a" + "😀".repeat(300)).comment!;
     expect(c.length).toBeLessThanOrEqual(500);
     expect(lone(c)).toBe(false);
   });
-  it.fails("BUG : saisie : la coupure à 500 du reducer ne laisse pas de demi-paire de substitution", () => {
+  it("saisie : la coupure à 500 du reducer ne laisse pas de demi-paire de substitution", () => {
     const s = ratingReducer(RATING_IDLE, { type: "comment", text: "a" + "😀".repeat(300) }) as { comment: string };
     expect(lone(s.comment)).toBe(false);
   });
@@ -191,7 +191,7 @@ describe("QA M4f : historique (lecteur strict, pagination, doublons)", () => {
     expect(all.map((r) => r.id)).toEqual(["a", "b", "c"]);
     expect(all[1]!.status).toBe("completed");
   });
-  it.fails("BUG : deux courses de même identifiant DANS la même page donnent deux lignes (clé de liste dupliquée)", () => {
+  it("deux courses de même identifiant DANS la même page donnent deux lignes (clé de liste dupliquée)", () => {
     const page = parseRidePage({ rides: [ITEM({ id: "a" }), ITEM({ id: "a" })], nextCursor: null });
     const all: HistoryRide[] = appendPage([], page);
     expect(new Set(all.map((r) => r.id)).size).toBe(all.length);

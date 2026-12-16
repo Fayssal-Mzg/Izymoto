@@ -231,7 +231,7 @@ describe("configuration de prix : accès, validation, journal, prise en compte",
     { cancellation: { immediateFeeCents: 20_001 } }, { cancellation: { scheduledFeePercent: 101 } }, { cancellation: { scheduledFeePercent: -5 } },
     { cancellation: { scheduledFreeHoursBefore: 169 } }, { cancellation: { noShowWaitMinutes: 121 } }, { cancellation: { noShowFeePercent: 100.5 } }, { cancellation: { noShowMinFeeCents: -1 } },
     { cancellation: { inconnu: 1 } }, { cancellation: [] }, { cancellation: null },
-    { ratings: { windowSize: 0 } }, { ratings: { windowSize: 501 } }, { ratings: { windowSize: 2.5 } }, { ratings: {} , inconnu: true },
+    { ratings: { windowSize: 0 } }, { ratings: { windowSize: 19 } }, { ratings: { windowSize: 501 } }, { ratings: { windowSize: 2.5 } }, { ratings: {} , inconnu: true },
     { inconnu: 1 }, { isAdmin: true }, { admin: true }, { $set: { x: 1 } }, { "priority.amountCents": 5 }, {}, [], "texte", 12, null, true,
   ];
   it("valeurs absurdes, mauvais types, clés inconnues, corps non objet -> 400 invalid_settings, rien d'écrit, rien de journalisé", async () => {
@@ -249,7 +249,7 @@ describe("configuration de prix : accès, validation, journal, prise en compte",
   });
   it("bornes acceptées (min et max), fusion partielle sans écraser les autres champs, un journal par modification", async () => {
     const admin = await mkClient("a", { isAdmin: true });
-    const ok = await put(admin.token, { priority: { amountCents: 0, enabled: false }, longDistanceKm: 10, driverFeeShareRate: 0, ratings: { windowSize: 1 }, cancellation: { immediateFreeMinutes: 0, scheduledFreeHoursBefore: 0, noShowFeePercent: 0 } });
+    const ok = await put(admin.token, { priority: { amountCents: 0, enabled: false }, longDistanceKm: 10, driverFeeShareRate: 0, ratings: { windowSize: 20 }, cancellation: { immediateFreeMinutes: 0, scheduledFreeHoursBefore: 0, noShowFeePercent: 0 } });
     expect(ok.status).toBe(200);
     expect((await put(admin.token, { priority: { amountCents: 20_000 }, longDistanceKm: 250, driverFeeShareRate: 1, ratings: { windowSize: 500 }, cancellation: { scheduledFeePercent: 100, immediateFeeCents: 20_000, noShowWaitMinutes: 120 } })).status).toBe(200);
     const cfg = (await json(await adminGet(jsonRequest("/x", { method: "GET", token: admin.token })))).config;

@@ -23,7 +23,7 @@ import { coordsMatchZone } from "@/lib/client/zoneGeo";
 import { PLACE_ID_RE, placeDetails } from "@/lib/client/places";
 import { COLLECTION_REVERSE_REFS } from "@/lib/client/reverse";
 import { SHORTCUTS } from "@/lib/client/shortcuts";
-import { clientStatusOf, validBookingId } from "@/lib/client/rides";
+import { clientStatusOf, RESERVED_ID_RE, validBookingId } from "@/lib/client/rides";
 
 // Devis instantané de l'appli Client (lot M4a). La formule est celle du site (`lib/pricing`) ;
 // seule la configuration serveur (supplément priorité) et la distance routière (Google Routes,
@@ -70,6 +70,7 @@ const asRef = (v: unknown, label: string): PointRef => {
   if (o.rideId !== undefined) {
     const keys = Object.keys(o);
     if (keys.length !== 2 || typeof o.rideId !== "string" || (o.point !== "depart" && o.point !== "arrivee")) return bad();
+    if (RESERVED_ID_RE.test(o.rideId)) return fail(404, "not_found", "Course introuvable.");
     return RIDE_ID_RE.test(o.rideId) ? { kind: "ride", rideId: o.rideId, point: o.point } : bad();
   }
   if (typeof o.placeId === "string") return PLACE_ID_RE.test(o.placeId) ? { kind: "place", placeId: o.placeId } : bad();

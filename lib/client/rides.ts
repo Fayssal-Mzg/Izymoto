@@ -15,8 +15,10 @@ export type ClientRideStatus = "searching" | "accepted" | "driver_en_route" | "d
 export type ClientPaymentState = "authorized" | "card_saved" | "paid" | "released" | "failed" | "action_required" | "unknown";
 
 const BOOKING_ID_RE = /^[A-Za-z0-9_-]{1,200}$/;
+// Les identifiants du type __x__ sont réservés par Firestore (erreur 500 à la lecture) : refusés comme inconnus.
+export const RESERVED_ID_RE = /^__.*__$/;
 export const validBookingId = (id: unknown): string =>
-  typeof id === "string" && BOOKING_ID_RE.test(id) ? id : fail(404, "not_found", "Course introuvable.");
+  typeof id === "string" && BOOKING_ID_RE.test(id) && !RESERVED_ID_RE.test(id) ? id : fail(404, "not_found", "Course introuvable.");
 
 const HIDDEN_STATUSES = new Set(["devis"]);
 

@@ -15,6 +15,7 @@ import { GET as getConfig } from "@/app/api/client/config/route";
 import { POST as quoteRoute } from "@/app/api/client/quote/route";
 import { GET as receiptRoute } from "@/app/api/client/rides/[id]/receipt/route";
 import { POST as ratingRoute } from "@/app/api/client/rides/[id]/rating/route";
+import { resetReceiptCacheForTests } from "@/lib/client/receipt";
 import { googleReviewUrl, resetPricingConfigCache } from "@/lib/client/pricingConfig";
 import { resetMapsCachesForTests } from "@/lib/client/mapsCache";
 import { resetRateMemoryForTests } from "@/lib/client/rateLimit";
@@ -28,6 +29,7 @@ const ts = (ms: number) => Timestamp.fromMillis(ms);
 beforeEach(async () => {
   await resetEmulators();
   resetPricingConfigCache();
+  resetReceiptCacheForTests();
   resetMapsCachesForTests();
   resetRateMemoryForTests();
   vi.clearAllMocks();
@@ -51,6 +53,9 @@ const json = (r: Response) => r.json();
 describe("avis Google (variable GOOGLE_REVIEW_URL)", () => {
   it("lecteur strict : https seulement, sans identifiants ni fragment ni espace", () => {
     expect(googleReviewUrl("https://g.page/r/abc/review")).toBe("https://g.page/r/abc/review");
+    expect(googleReviewUrl("https://search.google.com/local/writereview?placeid=ChIJabc")).toBe("https://search.google.com/local/writereview?placeid=ChIJabc");
+    expect(googleReviewUrl("https://maps.app.goo.gl/abc")).toBe("https://maps.app.goo.gl/abc");
+    for (const bad of ["https://evil.example/r/x", "https://g.page.evil.example/x", "https://g.page:8443/x", "https://www.google.com/x"]) expect(googleReviewUrl(bad), bad).toBeNull();
     for (const bad of [undefined, "", "   ", "http://g.page/r/abc", "javascript:alert(1)", "https://u:p@g.page/x", "https://g.page/x#frag", "https://g.page/ x", "ftp://g.page/x", "https://localhost/x", "pas une url", `https://g.page/${"a".repeat(300)}`]) {
       expect(googleReviewUrl(bad as any)).toBeNull();
     }
@@ -120,6 +125,33 @@ describe("reçu", () => {
     stripeMock.paymentIntents.retrieve.mockResolvedValueOnce({ payment_method: { card: { brand: "<script>", last4: "12345" } } });
     expect((await json(await call(receiptRoute, c, { id: "ride1", method: "GET" }))).paymentMethod).toEqual({ kind: "card", brand: null, last4: null });
   });
+  it("carte : lecture Stripe mémorisée 10 min (marque et 4 chiffres seulement) ; échec journalisé par code, sans identifiant", async () => {
+    const c = await mkClient("c");
+    await completed(c);
+    await call(receiptRoute, c, { id: "ride1", method: "GET" });
+    await call(receiptRoute, c, { id: "ride1", method: "GET" });
+    expect(stripeMock.paymentIntents.retrieve).toHaveBeenCalledTimes(1);
+    resetReceiptCacheForTests();
+    const spy = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    stripeMock.paymentIntents.retrieve.mockRejectedValueOnce(Object.assign(new Error("secret pi_abc123"), { code: "rate_limit" }));
+    const r = await json(await call(receiptRoute, c, { id: "ride1", method: "GET" }));
+    expect(r.paymentMethod).toEqual({ kind: "card", brand: null, last4: null });
+    const logged = spy.mock.calls.flat().join(" ");
+    expect(logged).toContain("rate_limit");
+    expect(logged).not.toMatch(/pi_abc123|secret/);
+    spy.mockRestore();
+  });
+  it("Stripe sans réponse : reçu sans carte après 5 s", async () => {
+    const c = await mkClient("c");
+    await completed(c);
+    stripeMock.paymentIntents.retrieve.mockReturnValueOnce(new Promise(() => undefined));
+    const spy = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const t0 = Date.now();
+    const r = await json(await call(receiptRoute, c, { id: "ride1", method: "GET" }));
+    expect(Date.now() - t0).toBeGreaterThanOrEqual(4900);
+    expect(r.paymentMethod).toEqual({ kind: "card", brand: null, last4: null });
+    spy.mockRestore();
+  }, 20_000);
   it("portefeuille et entreprise : sans appel Stripe", async () => {
     const c = await mkClient("c");
     await completed(c, { paymentStatus: "paid_wallet", paymentMethod: "wallet", amountCaptured: null });
@@ -226,5 +258,13 @@ describe("Recommander : référence { rideId, point } du devis", () => {
   });
   it("sans jeton : 401", async () => {
     expect((await quote(null, { rideId: "old", point: "depart" }, { placeId: PLACES.orly.placeId })).status).toBe(401);
+  });
+});
+
+describe("D-036 : fenêtre minimale", () => {
+  it("windowSize inférieur à 20 refusé : la valeur par défaut est conservée", async () => {
+    const { sanitizePricingConfig } = await import("@/lib/client/pricingConfig");
+    expect(sanitizePricingConfig({ ratings: { windowSize: 19 } }).ratings.windowSize).toBe(50);
+    expect(sanitizePricingConfig({ ratings: { windowSize: 20 } }).ratings.windowSize).toBe(20);
   });
 });

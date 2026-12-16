@@ -18,6 +18,7 @@ import { GET as receiptRoute } from "@/app/api/client/rides/[id]/receipt/route";
 import { POST as ratingRoute } from "@/app/api/client/rides/[id]/rating/route";
 import { GET as placesGet, POST as placesPost } from "@/app/api/client/saved-places/route";
 import { PUT as placePut, DELETE as placeDelete } from "@/app/api/client/saved-places/[id]/route";
+import { resetReceiptCacheForTests } from "@/lib/client/receipt";
 import { googleReviewUrl, resetPricingConfigCache } from "@/lib/client/pricingConfig";
 import { resetMapsCachesForTests } from "@/lib/client/mapsCache";
 import { resetRateMemoryForTests } from "@/lib/client/rateLimit";
@@ -33,6 +34,7 @@ const ts = (ms: number) => Timestamp.fromMillis(ms);
 beforeEach(async () => {
   await resetEmulators();
   resetPricingConfigCache();
+  resetReceiptCacheForTests();
   resetMapsCachesForTests();
   resetRateMemoryForTests();
   vi.clearAllMocks();
@@ -155,7 +157,7 @@ describe("note : avis Google, texte hostile, cohérence des statistiques", () =>
     expect(stats.total).toBe(ok);
     expect(stats.recent).toHaveLength(ok);
   }, 60_000);
-  it("D-036 : le chauffeur ne déduit pas la note individuelle (rien avant 5 notes, aucune modification entre deux paliers, aucune note sur la course)", async () => {
+  it("D-036 : le chauffeur ne déduit pas la note individuelle (rien avant 10 notes, publication à la 10e puis toutes les 5, aucune note sur la course)", async () => {
     const c = await mkClient("c");
     await seedDriver("drv1");
     const star = [5, 1, 3, 4, 2, 5, 5, 1, 1, 2];
@@ -163,8 +165,8 @@ describe("note : avis Google, texte hostile, cohérence des statistiques", () =>
       await completed(c, `d${i}`);
       expect((await rate(c, `d${i}`, { stars: s })).status).toBe(200);
       const d = (await db().collection("drivers").doc("drv1").get()).data()!;
-      if (i < 4) expect(d.rating, `après ${i + 1} notes`).toBeUndefined();
-      if (i === 4) expect(Object.keys(d.rating).sort()).toEqual(["average", "count", "updatedAt", "windowSize"]);
+      if (i < 9) expect(d.rating, `après ${i + 1} notes`).toBeUndefined();
+      if (i === 9) expect(Object.keys(d.rating).sort()).toEqual(["average", "count", "updatedAt", "windowSize"]);
       // La course notée ne porte aucune trace de la note (le chauffeur lit ses courses).
       const b = (await db().collection("bookings").doc(`d${i}`).get()).data()!;
       expect(JSON.stringify(b)).not.toMatch(/stars|rating|comment/i);
@@ -172,16 +174,16 @@ describe("note : avis Google, texte hostile, cohérence des statistiques", () =>
     const published = (await db().collection("drivers").doc("drv1").get()).data()!.rating;
     expect(published.average).toBe(2.9);
     expect(JSON.stringify(published)).not.toContain(c.uid);
-    // Entre le palier 5 et le palier 10, la valeur publiée ne bouge pas : la note n°6 à n°9 n'est pas observable.
+    // Entre la 10e note et la 15e, la valeur publiée ne bouge pas : les notes n°11 à n°14 ne sont pas observables.
     const seen: unknown[] = [];
     const c2 = await mkClient("c2");
     await seedDriver("drv2");
-    for (let i = 0; i < 9; i++) {
+    for (let i = 0; i < 15; i++) {
       await completed(c2, `e${i}`, { driverId: "drv2" });
       await rate(c2, `e${i}`, { stars: i % 2 ? 1 : 5 });
       seen.push((await db().collection("drivers").doc("drv2").get()).data()!.rating?.average ?? null);
     }
-    expect(seen).toEqual([null, null, null, null, 3.4, 3.4, 3.4, 3.4, 3.4]);
+    expect(seen).toEqual([null, null, null, null, null, null, null, null, null, 3, 3, 3, 3, 3, 3.1]);
   }, 60_000);
   it("commentaire à découper au milieu d'une paire de substitution (envoi de l'appli) : jamais de 500", async () => {
     const c = await mkClient("c");
@@ -200,7 +202,7 @@ describe("note : avis Google, texte hostile, cohérence des statistiques", () =>
     expect((await rate(c, "n1", { stars: 5, comment: "Super trajet 👍\nMerci !\té" })).status).toBe(200);
     expect((await db().collection("ratings").doc("n1").get()).data()!.comment).toBe("Super trajet 👍\nMerci !\té");
   });
-  it.fails("BUG : un commentaire avec caractères de contrôle (NUL, ESC, inversion bidi U+202E) est refusé ou nettoyé avant stockage", async () => {
+  it("un commentaire avec caractères de contrôle (NUL, ESC, inversion bidi U+202E) est refusé ou nettoyé avant stockage", async () => {
     const c = await mkClient("c");
     await completed(c, "ctl");
     const evil = "ok\u0000\u0007\u001b[31m‮evil⁦";
@@ -309,18 +311,18 @@ describe("reçu : étanchéité, statuts, Stripe, limite", () => {
     await completed(a, "r1");
     const none = { kind: "card", brand: null, last4: null };
     stripeMock.paymentIntents.retrieve.mockRejectedValueOnce(Object.assign(new Error("rate_limit"), { statusCode: 429 }));
-    expect((await json(await GET(receiptRoute, a, "r1"))).paymentMethod).toEqual(none);
+    expect((await json((resetReceiptCacheForTests(), await GET(receiptRoute, a, "r1")))).paymentMethod).toEqual(none);
     for (const pm of ["pm_1abc", null, undefined, { card: null }, { card: { brand: { x: 1 }, last4: 4242 } }]) {
       stripeMock.paymentIntents.retrieve.mockResolvedValueOnce({ payment_method: pm });
-      const r = await GET(receiptRoute, a, "r1");
+      const r = (resetReceiptCacheForTests(), await GET(receiptRoute, a, "r1"));
       expect(r.status).toBe(200);
       expect((await json(r)).paymentMethod, JSON.stringify(pm)).toEqual(none);
     }
     stripeMock.paymentIntents.retrieve.mockResolvedValueOnce({ payment_method: { card: { brand: "visa", last4: "42 42" } } });
-    expect((await json(await GET(receiptRoute, a, "r1"))).paymentMethod).toEqual({ kind: "card", brand: "visa", last4: null });
+    expect((await json((resetReceiptCacheForTests(), await GET(receiptRoute, a, "r1")))).paymentMethod).toEqual({ kind: "card", brand: "visa", last4: null });
     // Marque en majuscules : refusée, mais les 4 chiffres valides sont gardés.
     stripeMock.paymentIntents.retrieve.mockResolvedValueOnce({ payment_method: { card: { brand: "VISA", last4: "4242" } } });
-    expect((await json(await GET(receiptRoute, a, "r1"))).paymentMethod).toEqual({ kind: "card", brand: null, last4: "4242" });
+    expect((await json((resetReceiptCacheForTests(), await GET(receiptRoute, a, "r1")))).paymentMethod).toEqual({ kind: "card", brand: null, last4: "4242" });
     stripeMock.paymentIntents.retrieve.mockClear();
     for (const [i, pid] of ["cus_123", "pi_abc/../x", "pi_", `pi_${"a".repeat(101)}`, "", 5, null, { a: 1 }, "pi_ab cd"].entries()) {
       await completed(a, `p${i}`, { paymentId: pid });
@@ -675,7 +677,7 @@ describe("lieux : renommer, supprimer, noms piégés", () => {
     expect(rs.every((r) => r.status === 200 || r.status === 500)).toBe(true);
     expect(["A", "B", "C", "D"]).toContain((await stored(a, p.id))!.label);
   }, 30_000);
-  it.fails("BUG : un nom de lieu avec caractères de contrôle ou inversion bidi (U+202E) est refusé ou nettoyé", async () => {
+  it("un nom de lieu avec caractères de contrôle ou inversion bidi (U+202E) est refusé ou nettoyé", async () => {
     const a = await mkClient("a");
     const r = await call(placesPost, a, { body: place({ label: "Bu\u0000re‮au\u001b" }) });
     if (r.status === 200) {
@@ -690,7 +692,7 @@ describe("lieux : renommer, supprimer, noms piégés", () => {
 // ============================================================================ IDENTIFIANTS RÉSERVÉS FIRESTORE
 
 describe("identifiants de course du type __x__ (réservés par Firestore)", () => {
-  it.fails("BUG : un identifiant « __x__ » (accepté par l'expression de validation) donne 404, pas 500, sur détail, reçu, note et Recommander", async () => {
+  it("un identifiant « __x__ » (accepté par l'expression de validation) donne 404, pas 500, sur détail, reçu, note et Recommander", async () => {
     const c = await mkClient("c");
     const day = futureParisDate([1, 2, 3, 4], "14:00");
     const out: Record<string, number> = {};
