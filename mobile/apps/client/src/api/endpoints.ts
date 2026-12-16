@@ -1,5 +1,8 @@
 import type { ClientApi } from "./client";
 import { ClientApiError } from "./errors";
+import { parseCancelQuote, parseCancelResult, type CancelQuote, type CancelResult } from "../ride/cancelFlow";
+import { isRideId, parseRide, parseRideList, type RideSummary, type RideView } from "../ride/ride";
+import { parseShareLink, type ShareLink } from "../ride/share";
 import {
   parseConfigSavedMax,
   parseOrderFinalized,
@@ -80,6 +83,35 @@ export function endpoints(api: ClientApi) {
       const raw = (await api.request("POST", "/api/client/phone/confirm", { body: {} })) as { verified?: unknown; phoneNumber?: unknown };
       if (raw.verified !== true || typeof raw.phoneNumber !== "string") throw new Error("Réponse inattendue du serveur.");
       return { phoneNumber: raw.phoneNumber };
+    },
+
+    /** Course du compte (§6) : statut, fiche chauffeur, position et heure d'arrivée estimée fournies par le serveur. */
+    async ride(id: string): Promise<RideView> {
+      if (!isRideId(id)) throw new Error("Identifiant de course invalide.");
+      return parseRide(await api.request("GET", `/api/client/rides/${id}`));
+    },
+
+    /** Courses à venir du compte (reprise au lancement). */
+    async upcomingRides(limit = 10): Promise<RideSummary[]> {
+      return parseRideList(await api.request("GET", "/api/client/rides", { query: { scope: "upcoming", limit } }));
+    },
+
+    /** Aperçu des frais d'annulation (`dryRun`) : aucune écriture. */
+    async cancelPreview(id: string): Promise<CancelQuote> {
+      if (!isRideId(id)) throw new Error("Identifiant de course invalide.");
+      return parseCancelQuote(await api.request("POST", `/api/client/rides/${id}/cancel`, { body: { dryRun: true } }));
+    },
+
+    /** Annulation : `expectedFeeCents` = frais affichés au client (le serveur refuse `fee_changed` s'ils diffèrent). */
+    async cancelRide(id: string, expectedFeeCents: number): Promise<CancelResult> {
+      if (!isRideId(id)) throw new Error("Identifiant de course invalide.");
+      return parseCancelResult(await api.request("POST", `/api/client/rides/${id}/cancel`, { body: { expectedFeeCents } }));
+    },
+
+    /** Lien de partage du trajet (`/t/{jeton}`). */
+    async shareRide(id: string): Promise<ShareLink> {
+      if (!isRideId(id)) throw new Error("Identifiant de course invalide.");
+      return parseShareLink(await api.request("POST", `/api/client/rides/${id}/share`, { body: {} }));
     },
 
     async savedPlaces(): Promise<SavedPlace[]> {

@@ -3,23 +3,31 @@
 // absente ou invalide, la réponse est un tableau vide (JSON valide, aucune appli associée).
 export const dynamic = "force-dynamic";
 
+// Appli Client (lot M4e, D-033) : liens /t/{jeton}. ANDROID_CLIENT_SIGNING_CERT_SHA256 (non secret, même format)
+// couvre les deux variantes (staging et production) ; absente ou invalide, aucune entrée Client.
 const PACKAGE_NAME = "com.izymoto.chauffeur";
+const CLIENT_PACKAGES = ["com.izymoto.client.staging", "com.izymoto.client"];
 const FINGERPRINT_RE = /^([0-9A-F]{2}:){31}[0-9A-F]{2}$/;
 
-export function GET() {
-  const fingerprints = (process.env.ANDROID_SIGNING_CERT_SHA256 ?? "")
+function fingerprintsOf(name: string): string[] {
+  return (process.env[name] ?? "")
     .split(",")
     .map((f) => f.trim().toUpperCase())
     .filter((f) => FINGERPRINT_RE.test(f));
+}
 
-  const body = fingerprints.length
-    ? [
-        {
-          relation: ["delegate_permission/common.handle_all_urls"],
-          target: { namespace: "android_app", package_name: PACKAGE_NAME, sha256_cert_fingerprints: fingerprints },
-        },
-      ]
-    : [];
+const statement = (packageName: string, fingerprints: string[]) => ({
+  relation: ["delegate_permission/common.handle_all_urls"],
+  target: { namespace: "android_app", package_name: packageName, sha256_cert_fingerprints: fingerprints },
+});
+
+export function GET() {
+  const driver = fingerprintsOf("ANDROID_SIGNING_CERT_SHA256");
+  const client = fingerprintsOf("ANDROID_CLIENT_SIGNING_CERT_SHA256");
+  const body = [
+    ...(driver.length ? [statement(PACKAGE_NAME, driver)] : []),
+    ...(client.length ? CLIENT_PACKAGES.map((p) => statement(p, client)) : []),
+  ];
 
   return new Response(JSON.stringify(body), {
     status: 200,

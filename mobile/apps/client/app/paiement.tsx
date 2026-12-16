@@ -5,6 +5,8 @@ import { clientApi } from "../src/api/instance";
 import { BigButton } from "../src/components/BigButton";
 import { finalizePending } from "../src/payment/finalize";
 import { setLastBooking } from "../src/payment/lastBooking";
+import { courseHref } from "../src/ride/links";
+import { isRideId } from "../src/ride/ride";
 import { pendingStoreForCurrentUser } from "../src/payment/useCheckout";
 import { clearDraft } from "../src/trip/draft";
 import { Body, Screen, Title, colors } from "../src/ui";
@@ -30,7 +32,7 @@ export default function Paiement() {
       if (result.kind === "done") {
         setLastBooking(result.reservationId);
         clearDraft();
-        router.replace("/recherche-chauffeur");
+        router.replace((isRideId(result.bookingId) ? courseHref(result.bookingId) : "/") as never);
       } else if (result.kind === "none") {
         router.replace("/");
       } else if (result.kind === "retry") {

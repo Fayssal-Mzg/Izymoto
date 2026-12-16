@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef } from "react";
 import { AppState } from "react-native";
-import { Stack, useRouter } from "expo-router";
+import { Stack, usePathname, useRouter } from "expo-router";
 import * as Notifications from "expo-notifications";
 import Constants from "expo-constants";
 import * as Updates from "expo-updates";
@@ -23,6 +23,8 @@ import { stripeKeyProblems, variantConfigProblems } from "../config-guard";
 import { clientApi } from "../src/api/instance";
 import { finalizePending } from "../src/payment/finalize";
 import { setLastBooking } from "../src/payment/lastBooking";
+import { courseHref, courseHrefFromNotification } from "../src/ride/links";
+import { isRideId, pickActiveRide } from "../src/ride/ride";
 import { pendingStoreForCurrentUser } from "../src/payment/useCheckout";
 import { STRIPE_PUBLISHABLE_KEY } from "../src/payment/stripeConfig";
 import { clearDraft } from "../src/trip/draft";
@@ -38,8 +40,8 @@ configureClientNotifications();
 // Notifications : enregistrement silencieux (`app: "client"`) si la permission est déjà accordée (au lancement,
 // au retour au premier plan et au changement de jeton), écran d'explication sinon (jamais la fenêtre système en
 // premier, et seulement une fois connecté avec un profil complet) ; vérification d'appareil `push_verify` (jamais
-// affichée ni routée) ; lien reçu à froid ouvert une fois la session prête. Aucun toucher de notification
-// ne déclenche d'action dans ce lot (les notifications de course arrivent avec M4c).
+// affichée ni routée) ; lien reçu à froid ouvert une fois la session prête. Le toucher d'une notification de
+// course ouvre l'écran de cette course (M4e), sans jamais déclencher d'action.
 function Bootstrap() {
   const { session } = useSession();
   const router = useRouter();
@@ -66,9 +68,32 @@ function Bootstrap() {
         if (result.kind !== "done") return;
         setLastBooking(result.reservationId);
         clearDraft();
-        router.push("/recherche-chauffeur");
+        router.push((isRideId(result.bookingId) ? courseHref(result.bookingId) : "/") as never);
       })
       .catch((error) => console.warn("Reprise du paiement impossible", error));
+  }, [active, user, router]);
+
+  // Reprise de la course (M4e) : appli relancée pendant une course active -> retour direct à l'écran de la course.
+  // Une fois par compte et par lancement ; sans effet si l'écran de la course est déjà ouvert ou si un lien/une
+  // notification a déjà désigné un écran. Lecture seule : aucune action n'est déclenchée.
+  const pathname = usePathname();
+  const pathRef = useRef(pathname);
+  pathRef.current = pathname;
+  const rideResumedFor = useRef<string | null>(null);
+  useEffect(() => {
+    if (!active || !user || rideResumedFor.current === user.uid) return;
+    rideResumedFor.current = user.uid;
+    let cancelled = false;
+    void clientApi
+      .upcomingRides()
+      .then((rides) => {
+        const found = pickActiveRide(rides, Date.now());
+        if (!cancelled && found && pathRef.current !== "/course") router.push(courseHref(found.id) as never);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
   }, [active, user, router]);
 
   // Téléphone non vérifié : écran de vérification par SMS proposé une fois par compte et par lancement (« Plus tard »
@@ -153,6 +178,8 @@ function Bootstrap() {
     if (path) router.push(path as never);
   }, [active, router]);
 
+  // Toucher d'une notification de course (M4e) : ouvre l'écran de la course désignée (identifiant validé). Rien
+  // d'autre : la course est relue auprès du serveur, qui ne renvoie que celles du compte.
   // Toucher de la notification `push_verify` : renvoi du défi (même condition), jamais de navigation.
   useEffect(() => {
     if (!active || !lastResponse || !user) return;
@@ -161,12 +188,17 @@ function Bootstrap() {
     if (handled.current === id) return;
     handled.current = id;
     const data = lastResponse.notification.request.content.data;
+    const rideHref = courseHrefFromNotification(data);
+    if (rideHref) {
+      router.push(rideHref as never);
+      return;
+    }
     if (!isPushVerify(data)) return;
     void user
       .getIdToken()
       .then((token) => handlePushVerifyNotification(token, data))
       .catch((error) => console.warn("Vérification d'appareil impossible", error));
-  }, [active, lastResponse, user]);
+  }, [active, lastResponse, user, router]);
 
   return null;
 }
@@ -196,7 +228,8 @@ function RootStack() {
           <Stack.Screen name="recherche" options={{ title: "Recherche" }} />
           <Stack.Screen name="proposition" options={{ title: "Votre course" }} />
           <Stack.Screen name="paiement" options={{ title: "Paiement", headerBackVisible: false, gestureEnabled: false }} />
-          <Stack.Screen name="recherche-chauffeur" options={{ title: "Votre course", headerBackVisible: false, gestureEnabled: false }} />
+          <Stack.Screen name="course" options={{ headerShown: false, gestureEnabled: false }} />
+          <Stack.Screen name="suivi/[token]" options={{ title: "Suivi d'un trajet" }} />
           <Stack.Screen name="mes-courses" options={{ title: "Mes courses" }} />
           <Stack.Screen name="lieux" options={{ title: "Lieux" }} />
           <Stack.Screen name="permission-position" options={{ title: "Position", presentation: "modal", headerBackVisible: false }} />

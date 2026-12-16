@@ -3,6 +3,8 @@
 export const dynamic = "force-dynamic";
 
 const BUNDLE_ID = "com.izymoto.chauffeur";
+// Appli Client (lot M4e, D-033) : liens de partage /t/{jeton} uniquement (même APPLE_TEAM_ID).
+const CLIENT_BUNDLE_IDS = ["com.izymoto.client.staging", "com.izymoto.client"];
 
 export function GET() {
   const teamId = (process.env.APPLE_TEAM_ID ?? "").trim().toUpperCase();
@@ -24,6 +26,10 @@ export function GET() {
                 { "/": "/chauffeur/profil*" },
                 { "/": "/chauffeur/connexion*" },
               ],
+            },
+            {
+              appIDs: CLIENT_BUNDLE_IDS.map((id) => `${teamId}.${id}`),
+              components: [{ "/": "/t/*", comment: "Suivi d'un trajet partagé (appli Client)" }],
             },
           ]
         : [],

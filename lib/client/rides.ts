@@ -116,6 +116,12 @@ async function driverCard(b: DocumentData, status: ClientRideStatus, nowMs: numb
   const d = (await getAdminFirestore().collection("drivers").doc(driverId).get()).data();
   if (!d || d.status === "deleted") return null;
   const photo = typeof d.photoUrl === "string" && d.photoUrl.startsWith("https://") ? d.photoUrl : null;
+  // Note publiée (D-036) : jamais avant 10 notes ; le nombre est déjà arrondi à la dizaine (« 10+ »).
+  const r = d.rating as DocumentData | undefined;
+  const rating =
+    r && typeof r.average === "number" && Number.isFinite(r.average) && r.average >= 1 && r.average <= 5 && typeof r.count === "number" && r.count >= 10
+      ? { average: Math.round(r.average * 10) / 10, count: Math.floor(r.count / 10) * 10 }
+      : null;
   return {
     firstName: typeof d.firstName === "string" ? d.firstName.trim().slice(0, 60) : "",
     photoUrl: photo,
@@ -125,6 +131,7 @@ async function driverCard(b: DocumentData, status: ClientRideStatus, nowMs: numb
       color: String(d.moto?.color ?? ""),
       plate: String(d.moto?.plate ?? ""),
     },
+    ...(rating ? { rating } : {}),
     // Numéro réel en v1 (D-028) : course active ET (chauffeur en route ou fenêtre de suivi ouverte).
     ...(ACTIVE_STATES.has(status) && (PHONE_STATES.has(status) || isTrackingWindowOpen(b, nowMs)) && typeof d.phone === "string" && d.phone ? { phone: d.phone } : {}),
   };
