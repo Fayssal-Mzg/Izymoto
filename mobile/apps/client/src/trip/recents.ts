@@ -1,4 +1,4 @@
-import type { TripPoint } from "../api/types";
+import { readPlaceRef, type PlaceRef, type TripPoint } from "../api/types";
 
 // Dernières adresses (stockage local, 10 au plus, par compte). Aucune adresse n'est envoyée au serveur pour cela.
 
@@ -7,11 +7,15 @@ export const RECENTS_KEY = "izymoto.client.recent.places.";
 
 const key = (p: TripPoint) => p.address.trim().toLowerCase();
 
+// Un `reverseId` expire en 1 h : il n'est jamais conservé. `placeId` et `shortcutId` le sont.
+const storableRef = (ref: PlaceRef | undefined): PlaceRef | undefined => (ref && !("reverseId" in ref) ? ref : undefined);
+
 export function addRecent(list: readonly TripPoint[], point: TripPoint, max = RECENTS_MAX): TripPoint[] {
   const previous = list.find((p) => key(p) === key(point));
   // Un nom déjà mémorisé n'est pas perdu quand la même adresse revient sans nom.
   const name = point.name || previous?.name;
-  const clean: TripPoint = { address: point.address.trim(), lat: point.lat, lng: point.lng, ...(name ? { name } : {}) };
+  const ref = storableRef(point.ref) ?? previous?.ref;
+  const clean: TripPoint = { address: point.address.trim(), lat: point.lat, lng: point.lng, ...(name ? { name } : {}), ...(ref ? { ref } : {}) };
   return [clean, ...list.filter((p) => key(p) !== key(clean))].slice(0, max);
 }
 
@@ -32,7 +36,8 @@ export function parseRecents(raw: string | null | undefined, max = RECENTS_MAX):
     if (typeof p.address !== "string" || !p.address.trim() || p.address.length > 300) continue;
     if (typeof p.lat !== "number" || typeof p.lng !== "number" || !Number.isFinite(p.lat) || !Number.isFinite(p.lng)) continue;
     if (Math.abs(p.lat) > 90 || Math.abs(p.lng) > 180) continue;
-    out.push({ address: p.address, lat: p.lat, lng: p.lng, ...(typeof p.name === "string" ? { name: p.name.slice(0, 120) } : {}) });
+    const ref = storableRef(readPlaceRef(p.ref));
+    out.push({ address: p.address, lat: p.lat, lng: p.lng, ...(typeof p.name === "string" ? { name: p.name.slice(0, 120) } : {}), ...(ref ? { ref } : {}) });
     if (out.length >= max) break;
   }
   return out;

@@ -1,13 +1,10 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import * as Crypto from "expo-crypto";
-import * as Location from "expo-location";
 import { getFirebaseAuth } from "@izymoto/shared";
 import { clientApi } from "../api/instance";
 import { describeApiError } from "../api/errors";
 import type { Suggestion, TripPoint } from "../api/types";
-import { formatDeviceAddress } from "./deviceAddress";
-import { shouldUseDeviceGeocoder } from "./deviceFallback";
 import { createDebouncer, createLatestGuard } from "./requestGuard";
 import { getDraft, subscribeDraft } from "./draft";
 import { RECENTS_KEY, addRecent, parseRecents, serializeRecents } from "./recents";
@@ -104,20 +101,29 @@ export function usePlaceSearch(input: string, near: { lat: number; lng: number }
   return { suggestions, loading, error, pick };
 }
 
-// Adresse de départ issue de la position : géocodage inverse du serveur (format exact du devis) ; géocodeur du
-// téléphone seulement si le serveur répond `maps_unavailable`. Sinon null : le client saisit son départ.
-export async function resolveDevicePoint(position: { latitude: number; longitude: number }): Promise<TripPoint | null> {
+/**
+ * Rejoue un ancien enregistrement sans référence (lieu enregistré, dernière adresse) : autocomplétion sur son
+ * adresse puis détails du premier résultat, pour obtenir un `placeId` que le serveur relit lui-même. Renvoie
+ * null si rien ne correspond ; les erreurs réseau sont propagées (message affichable via describeApiError).
+ */
+export async function ensureRef(point: TripPoint): Promise<TripPoint | null> {
+  if (point.ref) return point;
+  const token = newToken();
+  const [first] = await clientApi.autocomplete(point.address.slice(0, 200), token);
+  if (!first) return null;
+  const found = await clientApi.placeDetails(first.placeId, token);
+  return { ...found, name: point.name ?? found.name };
+}
+
+export type DevicePointResult = { point: TripPoint; message: null } | { point: null; message: string };
+
+// Adresse de départ issue de la position : géocodage inverse du serveur (D-034 : le devis reçoit le `reverseId`).
+// Plus de repli sur le géocodeur du téléphone : serveur indisponible = message court, pas de devis.
+export async function resolveDevicePoint(position: { latitude: number; longitude: number }): Promise<DevicePointResult> {
   try {
     const place = await clientApi.reverse(position.latitude, position.longitude);
-    return { ...place, name: "Ma position" };
+    return { point: { ...place, name: "Ma position" }, message: null };
   } catch (error) {
-    if (!shouldUseDeviceGeocoder(error)) return null;
-  }
-  try {
-    const [first] = await Location.reverseGeocodeAsync(position);
-    const address = formatDeviceAddress(first ? { streetNumber: first.streetNumber, street: first.street, postalCode: first.postalCode, city: first.city } : null);
-    return address ? { address, lat: position.latitude, lng: position.longitude, name: "Ma position" } : null;
-  } catch {
-    return null;
+    return { point: null, message: describeApiError(error) };
   }
 }

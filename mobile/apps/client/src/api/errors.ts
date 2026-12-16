@@ -17,7 +17,10 @@ export class ClientApiError extends Error {
 const MESSAGES: Record<string, string> = {
   not_client: "Ce compte ne peut pas commander dans l'appli Client.",
   unauthenticated: "Votre session a expiré. Reconnectez-vous.",
-  maps_unavailable: "La recherche d'adresse est indisponible pour le moment. Réessayez dans un instant.",
+  maps_unavailable: "Recherche d'adresse indisponible, réessayez.",
+  daily_limit: "Limite de recherches atteinte pour aujourd'hui. Réessayez demain.",
+  payment_unavailable: "Paiement indisponible pour le moment. Réessayez plus tard.",
+  phone_not_verified: "Vérifiez votre numéro de téléphone pour commander.",
   maps_failed: "La recherche d'adresse est indisponible pour le moment. Réessayez dans un instant.",
   routes_unavailable: "Le calcul de l'itinéraire est indisponible pour le moment. Réessayez dans un instant.",
   routes_failed: "Le calcul de l'itinéraire est indisponible pour le moment. Réessayez dans un instant.",
@@ -52,6 +55,7 @@ export const GENERIC_ERROR = "La requête n'a pas pu aboutir. Réessayez dans un
 /** Message affichable pour toute erreur levée par le client API (ou autre). */
 export function describeApiError(error: unknown): string {
   if (!(error instanceof ClientApiError)) return GENERIC_ERROR;
+  if (error.code === "daily_limit") return MESSAGES.daily_limit as string;
   if (error.code === "rate_limited" || error.status === 429) {
     const wait = error.retryAfterSeconds;
     return wait && wait > 0 ? `Trop de demandes. Réessayez dans ${Math.ceil(wait)} s.` : "Trop de demandes. Réessayez dans un instant.";

@@ -15,6 +15,8 @@ import { MENU_ITEMS, SHORTCUTS, shortcutAction, type Shortcut } from "../src/hom
 import { useUserLocation } from "../src/home/useUserLocation";
 import { useSession } from "../src/session";
 import { setDraft } from "../src/trip/draft";
+import { ensureRef } from "../src/trip/hooks";
+import type { TripPoint } from "../src/api/types";
 import { Loading } from "../src/ui";
 import { TOUCH_MIN, colors, radius, spacing } from "../src/theme";
 
@@ -60,7 +62,7 @@ export default function Home() {
 
   if (!active) return <Loading />;
 
-  const toSearch = (arrivee: { address: string; lat: number; lng: number; name?: string } | null) => {
+  const toSearch = (arrivee: TripPoint | null) => {
     setDraft({ arrivee });
     router.push(arrivee ? "/recherche?auto=1" : "/recherche");
   };
@@ -74,8 +76,13 @@ export default function Home() {
     // Domicile / Travail : lieu enregistré s'il existe, sinon écran des lieux pour le créer.
     try {
       const place = (await clientApi.savedPlaces()).find((p) => p.kind === action.kind);
-      if (place) toSearch({ address: place.address, lat: place.lat, lng: place.lng, name: place.label });
-      else router.push("/lieux");
+      if (!place) {
+        router.push("/lieux");
+        return;
+      }
+      // Le lieu enregistré n'a pas de référence : elle est retrouvée par la recherche d'adresse (sinon, saisie libre).
+      const resolved = await ensureRef({ address: place.address, lat: place.lat, lng: place.lng, name: place.label });
+      toSearch(resolved);
     } catch {
       router.push("/lieux");
     }

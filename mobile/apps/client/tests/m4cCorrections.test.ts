@@ -6,7 +6,6 @@ import { createClientApi, MAX_RETRY_AFTER_S, type FetchImpl } from "../src/api/c
 import { ClientApiError, describeApiError, isAuthError } from "../src/api/errors";
 import { endpoints } from "../src/api/endpoints";
 import { parseQuote } from "../src/api/types";
-import { shouldUseDeviceGeocoder } from "../src/trip/deviceFallback";
 import { QUOTE_TTL_MS, quoteDeadline, quoteExpired, refreshDelayMs } from "../src/trip/quoteState";
 import { createDebouncer, createLatestGuard } from "../src/trip/requestGuard";
 import { skipSpringGap, whenPayload } from "../src/trip/when";
@@ -25,14 +24,14 @@ afterEach(() => vi.useRealTimers());
 
 describe("géocodage inverse du serveur", () => {
   it("GET avec lat/lng en paramètres, jeton Bearer, aucune redirection suivie, résultat sans nom", async () => {
-    const m = mock(200, { place: { address: "10 Rue de Rivoli, 75001 Paris", lat: 48.8556, lng: 2.3606, postalCode: "75001", city: "Paris" } });
+    const m = mock(200, { place: { address: "10 Rue de Rivoli, 75001 Paris", lat: 48.8556, lng: 2.3606, postalCode: "75001", city: "Paris", reverseId: "5b1f0c2e-aaaa-4bbb-8ccc-0123456789ab" } });
     const point = await endpoints(m.api).reverse(48.8556, 2.3606);
     expect(m.calls[0]!.url).toBe(`${BASE}/api/client/places/reverse?lat=48.855600&lng=2.360600`);
     expect(m.calls[0]!.init.method).toBe("GET");
     expect(m.calls[0]!.init.headers.Authorization).toBe("Bearer jeton");
     expect(m.calls[0]!.init.body).toBeUndefined();
     expect(m.calls[0]!.init.redirect).toBe("error");
-    expect(point).toEqual({ address: "10 Rue de Rivoli, 75001 Paris", lat: 48.8556, lng: 2.3606 });
+    expect(point).toEqual({ address: "10 Rue de Rivoli, 75001 Paris", lat: 48.8556, lng: 2.3606, ref: { reverseId: "5b1f0c2e-aaaa-4bbb-8ccc-0123456789ab" } });
   });
   it("erreurs du contrat : hors zone, introuvable", async () => {
     const out = await endpoints(mock(404, { error: "x", code: "out_of_area" }).api).reverse(1, 2).catch((e: unknown) => e);
@@ -40,18 +39,9 @@ describe("géocodage inverse du serveur", () => {
     const nf = await endpoints(mock(404, { code: "place_not_found" }).api).reverse(1, 2).catch((e: unknown) => e);
     expect(describeApiError(nf)).toMatch(/introuvable/);
   });
-  it("repli sur le géocodeur du téléphone seulement pour maps_unavailable", () => {
-    expect(shouldUseDeviceGeocoder(new ClientApiError(503, "maps_unavailable", ""))).toBe(true);
-    const others = [
-      new ClientApiError(404, "out_of_area", ""),
-      new ClientApiError(404, "place_not_found", ""),
-      new ClientApiError(502, "maps_failed", ""),
-      new ClientApiError(429, "rate_limited", ""),
-      new ClientApiError(0, "network", ""),
-      new Error("x"),
-      null,
-    ];
-    for (const e of others) expect(shouldUseDeviceGeocoder(e)).toBe(false);
+  it("réponse sans reverseId : refusée (le devis ne peut pas s'en servir)", async () => {
+    const m = mock(200, { place: { address: "10 Rue de Rivoli, 75001 Paris", lat: 48.8556, lng: 2.3606 } });
+    await expect(endpoints(m.api).reverse(48.8556, 2.3606)).rejects.toMatchObject({ code: "invalid_response" });
   });
 });
 

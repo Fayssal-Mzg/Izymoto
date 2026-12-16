@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View } from "react-native";
 import { Redirect, useRouter } from "expo-router";
 import type { TripPoint } from "../src/api/types";
@@ -45,7 +45,16 @@ function PropositionScreen({ depart, arrivee }: { depart: TripPoint; arrivee: Tr
 
   const laterError = mode === "later" ? validateLater(later, new Date()) : null;
   const when = useMemo(() => whenPayload(mode, mode === "later" ? clampLater(later, new Date()) : null), [mode, later]);
-  const { quote, loading, error, notice, setNotice, reload, isExpired } = useQuote(depart, arrivee, when);
+  const { quote, loading, error, errorCode, notice, setNotice, reload, isExpired } = useQuote(depart, arrivee, when);
+
+  // Adresse refusée par le serveur (et position non renouvelable) : retour à la recherche.
+  useEffect(() => {
+    if (errorCode === "invalid_address") router.replace("/recherche");
+  }, [errorCode, router]);
+
+  // Affichage : adresse et coordonnées retenues par le serveur (celles du devis), sinon celles de la sélection.
+  const shownDepart: TripPoint = quote?.depart ? { ...depart, ...quote.depart } : depart;
+  const shownArrivee: TripPoint = quote?.arrivee ? { ...arrivee, ...quote.arrivee } : arrivee;
 
   const now = new Date();
   const bounds = laterBounds(now);
@@ -74,6 +83,10 @@ function PropositionScreen({ depart, arrivee }: { depart: TripPoint; arrivee: Tr
         const changed = e instanceof ClientApiError && e.code === "price_changed";
         await reload(true);
         setNotice(changed ? "Le prix a changé. Vérifiez le nouveau montant puis commandez." : "Le prix a été recalculé. Vérifiez-le puis commandez.");
+      } else if (e instanceof ClientApiError && e.code === "phone_not_verified") {
+        router.push("/verifier-telephone?retour=1");
+      } else if (e instanceof ClientApiError && e.code === "invalid_address") {
+        router.replace("/recherche");
       } else {
         setOrderError(describeApiError(e));
       }
@@ -85,12 +98,12 @@ function PropositionScreen({ depart, arrivee }: { depart: TripPoint; arrivee: Tr
   const total = quote?.price?.totalCents;
   return (
     <View style={styles.root}>
-      <RouteMap depart={depart} arrivee={arrivee} polyline={quote?.route?.polyline ?? null} />
+      <RouteMap depart={shownDepart} arrivee={shownArrivee} polyline={quote?.route?.polyline ?? null} />
       <BottomSheet>
         <ScrollView style={{ maxHeight: height * 0.62 }} contentContainerStyle={{ gap: spacing.md }} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
           <Pressable accessibilityRole="button" accessibilityLabel="Modifier le trajet" onPress={() => router.push("/recherche")}>
-            <Text style={styles.route} numberOfLines={1}>{depart.name ?? depart.address}</Text>
-            <Text style={styles.route} numberOfLines={1}>→ {arrivee.name ?? arrivee.address}</Text>
+            <Text style={styles.route} numberOfLines={1}>{depart.name ?? shownDepart.address}</Text>
+            <Text style={styles.route} numberOfLines={1}>→ {arrivee.name ?? shownArrivee.address}</Text>
           </Pressable>
 
           <Segmented

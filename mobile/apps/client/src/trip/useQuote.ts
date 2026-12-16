@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useFocusEffect } from "expo-router";
 import { clientApi } from "../api/instance";
-import { describeApiError } from "../api/errors";
+import { ClientApiError, describeApiError } from "../api/errors";
 import type { Quote, QuoteWhen, TripPoint } from "../api/types";
+import { setDraft } from "./draft";
 import { formatCents } from "./format";
+import { resolveDevicePoint } from "./hooks";
 import { priceChangeNotice, quoteExpired, refreshDelayMs } from "./quoteState";
 import { createDebouncer, createLatestGuard } from "./requestGuard";
 
@@ -17,7 +19,9 @@ export function useQuote(depart: TripPoint, arrivee: TripPoint, when: QuoteWhen)
   const [receivedAt, setReceivedAt] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [errorCode, setErrorCode] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const retriedReverse = useRef<string | null>(null);
   const [focused, setFocused] = useState(true);
   const guard = useRef(createLatestGuard()).current;
   const current = useRef<{ quote: Quote; receivedAt: number } | null>(null);
@@ -46,14 +50,26 @@ export function useQuote(depart: TripPoint, arrivee: TripPoint, when: QuoteWhen)
         setQuote(next);
         setReceivedAt(at);
         setError(null);
+        setErrorCode(null);
       } catch (e) {
         if (!guard.isCurrent(id)) return;
+        // `reverseId` expiré (1 h) : une seule nouvelle lecture de la position, puis nouveau devis (le brouillon change).
+        if (e instanceof ClientApiError && e.code === "invalid_address" && depart.ref && "reverseId" in depart.ref && retriedReverse.current !== depart.ref.reverseId) {
+          retriedReverse.current = depart.ref.reverseId;
+          const fresh = await resolveDevicePoint({ latitude: depart.lat, longitude: depart.lng });
+          if (!guard.isCurrent(id)) return;
+          if (fresh.point) {
+            setDraft({ depart: { ...fresh.point, name: depart.name } });
+            return;
+          }
+        }
         if (!silent) {
           current.current = null;
           setQuote(null);
           setReceivedAt(null);
         }
         setError(describeApiError(e));
+        setErrorCode(e instanceof ClientApiError ? e.code : null);
       } finally {
         if (guard.isCurrent(id)) setLoading(false);
       }
@@ -102,5 +118,5 @@ export function useQuote(depart: TripPoint, arrivee: TripPoint, when: QuoteWhen)
     return () => clearTimeout(timer);
   }, [quote, receivedAt, focused, load, isExpired]);
 
-  return { quote, loading, error, notice, setNotice, reload: load, isExpired };
+  return { quote, loading, error, errorCode, notice, setNotice, reload: load, isExpired };
 }

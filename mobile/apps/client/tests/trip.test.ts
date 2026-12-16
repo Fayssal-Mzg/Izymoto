@@ -1,5 +1,4 @@
 import { describe, expect, it } from "vitest";
-import { formatDeviceAddress } from "../src/trip/deviceAddress";
 import { formatCents, formatDistance, formatDuration } from "../src/trip/format";
 import { decodePolyline } from "../src/trip/polyline";
 import { priceChangeNotice, quoteExpired, refreshDelayMs } from "../src/trip/quoteState";
@@ -128,16 +127,5 @@ describe("devis : expiration et affichage", () => {
     expect(formatDuration(3900)).toBe("1 h 05");
     expect(formatDistance(17850)).toBe("17,9 km");
     expect(formatDistance(800)).toBe("800 m");
-  });
-});
-
-describe("adresse de départ lue sur l'appareil", () => {
-  it("exige rue, code postal à 5 chiffres et ville", () => {
-    expect(formatDeviceAddress({ streetNumber: "10", street: "Rue de Rivoli", postalCode: "75001", city: "Paris" })).toBe("10 Rue de Rivoli, 75001 Paris");
-    expect(formatDeviceAddress({ street: "Rue de Rivoli", postalCode: "75001", city: "Paris" })).toBe("Rue de Rivoli, 75001 Paris");
-    expect(formatDeviceAddress({ street: "Rue de Rivoli", postalCode: null, city: "Paris" })).toBeNull();
-    expect(formatDeviceAddress({ street: "Rue de Rivoli", postalCode: "7500", city: "Paris" })).toBeNull();
-    expect(formatDeviceAddress({ postalCode: "75001", city: "Paris" })).toBeNull();
-    expect(formatDeviceAddress(null)).toBeNull();
   });
 });

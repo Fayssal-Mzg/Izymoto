@@ -3,13 +3,32 @@
 
 import { ClientApiError } from "./errors";
 
+/** Référence d'un point envoyée au devis (D-034) : jamais d'adresse ni de coordonnées libres. */
+export type PlaceRef = { placeId: string } | { reverseId: string } | { shortcutId: string };
+
+const PLACE_ID_RE = /^[A-Za-z0-9_-]{1,300}$/;
+const REVERSE_ID_RE = /^[A-Za-z0-9-]{8,64}$/;
+const SHORTCUT_ID_RE = /^[a-z0-9-]{1,40}$/;
+
+/** Lit une référence d'un stockage ou d'une réponse ; toute forme inattendue donne `undefined`. */
+export function readPlaceRef(v: unknown): PlaceRef | undefined {
+  if (!v || typeof v !== "object" || Array.isArray(v)) return undefined;
+  const o = v as Record<string, unknown>;
+  if (typeof o.placeId === "string" && PLACE_ID_RE.test(o.placeId)) return { placeId: o.placeId };
+  if (typeof o.reverseId === "string" && REVERSE_ID_RE.test(o.reverseId)) return { reverseId: o.reverseId };
+  if (typeof o.shortcutId === "string" && SHORTCUT_ID_RE.test(o.shortcutId)) return { shortcutId: o.shortcutId };
+  return undefined;
+}
+
 export interface TripPoint {
-  /** Adresse normalisée (un code postal à 5 chiffres), envoyée telle quelle au devis. */
+  /** Adresse d'affichage (celle du serveur). Le devis n'en reçoit jamais : il reçoit `ref`. */
   address: string;
   lat: number;
   lng: number;
   /** Libellé court d'affichage (nom du lieu), facultatif. */
   name?: string;
+  /** Référence acceptée par le devis ; absente pour un ancien enregistrement (à rejouer par la recherche). */
+  ref?: PlaceRef;
 }
 
 export interface Suggestion {
@@ -33,6 +52,9 @@ export interface Quote {
   price: { totalCents: number; currency: string; horsForfait: boolean; breakdown: BreakdownLine[] } | null;
   route: { distanceMeters: number; durationSeconds: number; polyline: string } | null;
   when: { mode: "now" | "later"; departureAt: string; immediate: boolean };
+  /** Adresses et coordonnées retenues par le serveur (affichage). */
+  depart: { address: string; lat: number; lng: number } | null;
+  arrivee: { address: string; lat: number; lng: number } | null;
   deferredHold: boolean;
 }
 
@@ -83,13 +105,22 @@ export function parseSuggestions(raw: unknown): Suggestion[] {
 
 export function parsePlaceDetails(raw: unknown): TripPoint {
   const p = rec(rec(raw).place);
-  return { address: address(p.address), lat: lat(p.lat), lng: lng(p.lng), name: typeof p.name === "string" ? p.name : undefined };
+  const ref = readPlaceRef({ placeId: p.placeId });
+  return { address: address(p.address), lat: lat(p.lat), lng: lng(p.lng), name: typeof p.name === "string" ? p.name : undefined, ...(ref ? { ref } : {}) };
 }
 
 /** Réponse de `GET /api/client/places/reverse` : même forme que les détails de lieu (nom fixé par l'appli). */
 export function parseReversePlace(raw: unknown): TripPoint {
   const p = parsePlaceDetails(raw);
-  return { address: p.address, lat: p.lat, lng: p.lng };
+  const ref = readPlaceRef({ reverseId: rec(rec(raw).place).reverseId });
+  if (!ref) bad();
+  return { address: p.address, lat: p.lat, lng: p.lng, ref };
+}
+
+function parseServerPoint(v: unknown): { address: string; lat: number; lng: number } | null {
+  if (v === null || v === undefined) return null;
+  const p = rec(v);
+  return { address: address(p.address), lat: lat(p.lat), lng: lng(p.lng) };
 }
 
 export function parseQuote(raw: unknown): Quote {
@@ -123,6 +154,8 @@ export function parseQuote(raw: unknown): Quote {
     price,
     route,
     when: { mode: when.mode === "later" ? "later" : "now", departureAt: str(when.departureAt), immediate: when.immediate === true },
+    depart: parseServerPoint(q.depart),
+    arrivee: parseServerPoint(q.arrivee),
     deferredHold: q.deferredHold === true,
   };
 }

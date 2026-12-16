@@ -16,7 +16,7 @@ function mockFetch(status: number, body: unknown, headers: Record<string, string
 }
 const api = (fetchImpl: FetchImpl, timeoutMs?: number) => createClientApi({ baseUrl: BASE, getToken: async () => "jeton-firebase", fetchImpl, timeoutMs });
 
-const POINT = { address: "10 Rue de Rivoli, 75001 Paris", lat: 48.8556, lng: 2.3606 };
+const POINT = { address: "10 Rue de Rivoli, 75001 Paris", lat: 48.8556, lng: 2.3606, ref: { placeId: "ChIJ1" } };
 const QUOTE = {
   quoteId: "q-1",
   expiresAt: "2026-12-16T10:10:00.000Z",
@@ -56,7 +56,7 @@ describe("client API : requêtes", () => {
     const { fetchImpl, calls } = mockFetch(200, QUOTE);
     await endpoints(api(fetchImpl)).quote({ ...POINT, name: "Ma position" }, POINT, { mode: "later", at: "2026-12-20T14:30" });
     const body = JSON.parse(calls[0]!.init.body!);
-    expect(body.depart).toEqual(POINT);
+    expect(body.depart).toEqual({ placeId: "ChIJ1" });
     expect(body.when).toEqual({ mode: "later", at: "2026-12-20T14:30" });
     expect(body.service).toBe("transfer");
     expect(body).not.toHaveProperty("price");
@@ -97,7 +97,7 @@ describe("client API : erreurs du contrat", () => {
     expect(describeApiError(e)).toBe("Ce compte ne peut pas commander dans l'appli Client.");
   });
   it("maps_unavailable (503) et maps_failed (502)", async () => {
-    expect(describeApiError(await fail(503, { error: "x", code: "maps_unavailable" }))).toMatch(/recherche d'adresse est indisponible/);
+    expect(describeApiError(await fail(503, { error: "x", code: "maps_unavailable" }))).toMatch(/Recherche d'adresse indisponible/);
     expect(describeApiError(await fail(502, { error: "x", code: "maps_failed" }))).toMatch(/recherche d'adresse est indisponible/);
   });
   it("409 : devis expiré, prix changé (avec nouveau montant)", async () => {

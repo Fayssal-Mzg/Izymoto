@@ -17,7 +17,7 @@ import { formatCents } from "../src/trip/format";
 import { clampLater, dayOptions, defaultLater, laterBounds, parisWall, stepWall, validateLater, whenPayload, withDay } from "../src/trip/when";
 
 const BASE = "https://staging.example.test";
-const POINT = { address: "10 Rue de Rivoli, 75001 Paris", lat: 48.8556, lng: 2.3606 };
+const POINT = { address: "10 Rue de Rivoli, 75001 Paris", lat: 48.8556, lng: 2.3606, ref: { placeId: "ChIJ1" } };
 const QUOTE = {
   quoteId: "q-1",
   expiresAt: "2026-12-16T10:10:00.000Z",
@@ -70,7 +70,7 @@ describe("réponses serveur piégées : devis", () => {
     const q = parseQuote({ ...QUOTE, clientSecret: "pi_secret", uid: "u1", __proto__: { admin: true }, price: { ...QUOTE.price, discount: -500, extra: "<b>x</b>" } });
     const dump = JSON.stringify(q);
     expect(dump).not.toMatch(/pi_secret|uid|admin|discount|<b>/);
-    expect(Object.keys(q).sort()).toEqual(["deferredHold", "expiresAt", "price", "quoteId", "reason", "requiresDevis", "route", "when"]);
+    expect(Object.keys(q).sort()).toEqual(["arrivee", "deferredHold", "depart", "expiresAt", "price", "quoteId", "reason", "requiresDevis", "route", "when"]);
   });
   it("requiresDevis : un prix éventuel n'est pas exploitable pour commander mais n'invente pas d'identifiant", () => {
     const q = parseQuote({ ...QUOTE, requiresDevis: true, quoteId: null, reason: "long_distance" });
@@ -415,7 +415,7 @@ describe("conformité au contrat client-v1", () => {
     const { fetchImpl, calls } = mockFetch(200, QUOTE);
     await endpoints(api(fetchImpl)).quote({ ...POINT, name: "N", uid: "u", price: 1 } as never, POINT, { mode: "now" });
     const body = JSON.parse(calls[0]!.init.body!);
-    expect(body.depart).toEqual(POINT);
+    expect(body.depart).toEqual({ placeId: "ChIJ1" });
     expect(JSON.stringify(body)).not.toMatch(/uid|price|totalCents/);
   });
   it("identifiant de lieu à supprimer : tout caractère hors [A-Za-z0-9_-] refusé, aucun appel", async () => {

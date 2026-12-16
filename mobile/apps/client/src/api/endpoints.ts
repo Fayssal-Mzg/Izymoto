@@ -1,4 +1,5 @@
 import type { ClientApi } from "./client";
+import { ClientApiError } from "./errors";
 import {
   parseConfigSavedMax,
   parseOrderStarted,
@@ -8,6 +9,7 @@ import {
   parseSavedPlace,
   parseSavedPlaces,
   parseSuggestions,
+  readPlaceRef,
   type OrderStarted,
   type Quote,
   type QuoteWhen,
@@ -34,13 +36,18 @@ export function endpoints(api: ClientApi) {
       return parsePlaceDetails(await api.request("POST", "/api/client/places/details", { body: { placeId, sessionToken } }));
     },
 
-    /** Adresse de départ depuis la position (format accepté par le devis). Erreurs : out_of_area, place_not_found, maps_unavailable. */
+    /** Départ depuis la position : renvoie un `reverseId` (valable 1 h, lié au compte) pour le devis. Erreurs : out_of_area, place_not_found, maps_unavailable, daily_limit. */
     async reverse(lat: number, lng: number): Promise<TripPoint> {
       return parseReversePlace(await api.request("GET", "/api/client/places/reverse", { query: { lat: lat.toFixed(6), lng: lng.toFixed(6) } }));
     },
 
     async quote(depart: TripPoint, arrivee: TripPoint, when: QuoteWhen): Promise<Quote> {
-      const point = (p: TripPoint) => ({ address: p.address, lat: p.lat, lng: p.lng });
+      // D-034 : seules des références partent au serveur, jamais d'adresse ni de coordonnées.
+      const point = (p: TripPoint) => {
+        const ref = readPlaceRef(p.ref);
+        if (!ref) throw new ClientApiError(0, "invalid_address", "Adresse invalide. Choisissez une adresse dans la liste.");
+        return ref;
+      };
       return parseQuote(await api.request("POST", "/api/client/quote", { body: { depart: point(depart), arrivee: point(arrivee), when, service: "transfer" } }));
     },
 

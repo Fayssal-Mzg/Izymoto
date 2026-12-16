@@ -35,12 +35,12 @@ export const SHORTCUTS: readonly Shortcut[] = [
  */
 export type ShortcutAction =
   | { type: "saved"; kind: "home" | "work" }
-  | { type: "search"; destination: { name: string; address: string; lat: number; lng: number } };
+  | { type: "search"; destination: { name: string; address: string; lat: number; lng: number; ref: { shortcutId: string } } };
 
 export function shortcutAction(shortcut: Shortcut): ShortcutAction {
   if (shortcut.kind === "saved") return { type: "saved", kind: shortcut.id };
   const { latitude, longitude } = shortcut.coordinates;
-  return { type: "search", destination: { name: shortcut.name, address: shortcut.address, lat: latitude, lng: longitude } };
+  return { type: "search", destination: { name: shortcut.name, address: shortcut.address, lat: latitude, lng: longitude, ref: { shortcutId: shortcut.id } } };
 }
 
 export function findShortcut(id: string): Shortcut | undefined {

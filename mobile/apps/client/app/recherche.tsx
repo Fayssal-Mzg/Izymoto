@@ -8,7 +8,7 @@ import { Row } from "../src/components/Row";
 import { SHORTCUTS, shortcutAction } from "../src/home/shortcuts";
 import { useUserLocation } from "../src/home/useUserLocation";
 import { draftReady, getDraft, setDraft } from "../src/trip/draft";
-import { resolveDevicePoint, usePlaceSearch, useRecents } from "../src/trip/hooks";
+import { ensureRef, resolveDevicePoint, usePlaceSearch, useRecents } from "../src/trip/hooks";
 import { Body, ErrorText, Field, Heading, Screen, Title } from "../src/ui";
 
 type FieldName = "depart" | "arrivee";
@@ -28,7 +28,8 @@ export default function Recherche() {
   const [arriveeText, setArriveeText] = useState(initial.arrivee ? (initial.arrivee.name ?? initial.arrivee.address) : "");
   const [active, setActive] = useState<FieldName>(initial.arrivee ? "depart" : "arrivee");
   const [saved, setSaved] = useState<SavedPlace[]>([]);
-  const [deviceFailed, setDeviceFailed] = useState(false);
+  const [deviceMessage, setDeviceMessage] = useState<string | null>(null);
+  const deviceFailed = deviceMessage !== null;
   const [error, setError] = useState<string | null>(null);
   const [picking, setPicking] = useState(false);
   const advanced = useRef(false);
@@ -49,10 +50,10 @@ export default function Recherche() {
   useEffect(() => {
     if (getDraft().depart || !position) return;
     let cancelled = false;
-    void resolveDevicePoint(position).then((point) => {
+    void resolveDevicePoint(position).then(({ point, message }) => {
       if (cancelled) return;
       if (!point) {
-        setDeviceFailed(true);
+        setDeviceMessage(message);
         return;
       }
       if (getDraft().depart) return;
@@ -88,6 +89,26 @@ export default function Recherche() {
     if (remember) add(point);
     if (draftReady(getDraft())) goToProposal();
     else setActive(field === "depart" ? "arrivee" : "depart");
+  };
+
+  // Ancien enregistrement sans référence : rejoué par la recherche d'adresse, ou ignoré proprement s'il est introuvable.
+  const chooseStored = async (point: TripPoint, remember: boolean) => {
+    if (picking) return;
+    if (point.ref) {
+      choose(point, undefined, remember);
+      return;
+    }
+    setPicking(true);
+    setError(null);
+    try {
+      const resolved = await ensureRef(point);
+      if (resolved) choose(resolved, undefined, remember);
+      else setError("Adresse introuvable. Cherchez-la de nouveau.");
+    } catch (e) {
+      setError(describeApiError(e));
+    } finally {
+      setPicking(false);
+    }
   };
 
   const chooseSuggestion = async (suggestion: Suggestion) => {
@@ -133,7 +154,7 @@ export default function Recherche() {
           autoCorrect={false}
         />
       </View>
-      {deviceFailed ? <Body muted>Votre adresse n'a pas pu être lue : saisissez votre départ.</Body> : null}
+      {deviceMessage ? <Body muted>{deviceMessage}</Body> : null}
       <ErrorText>{error ?? search.error}</ErrorText>
       {typing ? (
         <View>
@@ -146,18 +167,18 @@ export default function Recherche() {
         <View style={{ gap: 4 }}>
           {saved.length > 0 ? <Heading>Lieux enregistrés</Heading> : null}
           {saved.map((p) => (
-            <Row key={p.id} title={p.label} subtitle={p.address} onPress={() => choose({ address: p.address, lat: p.lat, lng: p.lng, name: p.label }, undefined, false)} />
+            <Row key={p.id} title={p.label} subtitle={p.address} onPress={() => void chooseStored({ address: p.address, lat: p.lat, lng: p.lng, name: p.label }, false)} />
           ))}
           <Heading>Aéroports et gares</Heading>
           {showPlaces.map((s) => {
             const action = shortcutAction(s);
             if (action.type !== "search") return null;
             const { destination } = action;
-            return <Row key={s.id} title={destination.name} onPress={() => choose({ address: destination.address, lat: destination.lat, lng: destination.lng, name: destination.name })} />;
+            return <Row key={s.id} title={destination.name} onPress={() => choose({ address: destination.address, lat: destination.lat, lng: destination.lng, name: destination.name, ref: destination.ref })} />;
           })}
           {recents.length > 0 ? <Heading>Dernières adresses</Heading> : null}
           {recents.map((p) => (
-            <Row key={p.address} title={p.name ?? p.address} subtitle={p.name ? p.address : undefined} onPress={() => choose(p)} />
+            <Row key={p.address} title={p.name ?? p.address} subtitle={p.name ? p.address : undefined} onPress={() => void chooseStored(p, true)} />
           ))}
         </View>
       )}
