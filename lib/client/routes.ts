@@ -1,5 +1,6 @@
 import { decodePolyline } from "@/lib/rides/tracking";
 import type { LatLng } from "@/lib/pricing";
+import { routeCache, snap } from "@/lib/client/mapsCache";
 
 // Itinéraire du devis (Google Routes, clé GOOGLE_ROUTES_API_KEY côté serveur seulement).
 // Mode DRIVE : la distance qui entre dans le prix hors forfait est celle de la route
@@ -23,6 +24,9 @@ export function routesKey(): string | null {
 export async function computeQuoteRoute(origin: LatLng, destination: LatLng): Promise<{ route: QuoteRoute | null; reason: "no_key" | "failed" | null }> {
   const key = routesKey();
   if (!key) return { route: null, reason: "no_key" };
+  const cacheKey = [origin.lat, origin.lng, destination.lat, destination.lng].map((v) => snap(v, 0.001).toFixed(3)).join(",");
+  const hit = routeCache.get(cacheKey);
+  if (hit) return { route: hit as QuoteRoute, reason: null };
   let res: Response;
   try {
     res = await fetch(ROUTES_URL, {
@@ -62,5 +66,7 @@ export async function computeQuoteRoute(origin: LatLng, destination: LatLng): Pr
   }
   const durationSeconds = Math.round(Number(duration[1]));
   if (!(durationSeconds > 0) || decodePolyline(polyline).length < 2) return { route: null, reason: "failed" };
-  return { route: { distanceMeters: Math.round(distanceMeters), durationSeconds, polyline }, reason: null };
+  const route = { distanceMeters: Math.round(distanceMeters), durationSeconds, polyline };
+  routeCache.set(cacheKey, route);
+  return { route, reason: null };
 }

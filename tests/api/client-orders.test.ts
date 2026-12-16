@@ -15,6 +15,7 @@ vi.mock("resend", () => ({ Resend: class { emails = { send: emailSend }; } }));
 import { POST as quoteRoute } from "@/app/api/client/quote/route";
 import { POST as orderRoute } from "@/app/api/client/orders/route";
 import { POST as finalizeRoute } from "@/app/api/client/orders/[id]/finalize/route";
+import { resetMapsCachesForTests } from "@/lib/client/mapsCache";
 import { resetPricingConfigCache } from "@/lib/client/pricingConfig";
 import { futureParisDate, jsonRequest, resetEmulators } from "./helpers";
 import { db, mkClient, PLACES, seedDriver, type TestClient } from "./client-helpers";
@@ -25,6 +26,7 @@ let piStore: Record<string, any>;
 beforeEach(async () => {
   await resetEmulators();
   resetPricingConfigCache();
+  resetMapsCachesForTests();
   vi.clearAllMocks();
   piStore = {};
   process.env.GOOGLE_ROUTES_API_KEY = "";

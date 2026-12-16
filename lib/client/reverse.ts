@@ -2,6 +2,7 @@ import { identifierZone, isValidLatLng, haversineKm } from "@/lib/pricing";
 import { fail } from "@/lib/client/route";
 import { mapsKey, PARIS_CENTER } from "@/lib/client/places";
 import { coordsMatchZone } from "@/lib/client/zoneGeo";
+import { reverseCache, snap } from "@/lib/client/mapsCache";
 
 // Géocodage inverse par le serveur (Geocoding API, même clé que la recherche d'adresses) : renvoie
 // une adresse au format accepté par le devis (rue, code postal à 5 chiffres, ville) avec des
@@ -21,6 +22,9 @@ export async function reverseGeocode(latRaw: string | null, lngRaw: string | nul
     return fail(400, "invalid_request", "Position invalide.");
   }
   if (haversineKm(point, PARIS_CENTER) > 120) return fail(404, "out_of_area", "Position hors Île-de-France.");
+  const cacheKey = `${snap(point.lat, 0.00025).toFixed(5)},${snap(point.lng, 0.00025).toFixed(5)}`;
+  const hit = reverseCache.get(cacheKey);
+  if (hit) return hit as ReversePlace;
   const key = mapsKey();
   let json: { status?: string; results?: Array<{ address_components?: Comp[]; geometry?: { location?: { lat?: number; lng?: number } } }> } | null;
   try {
@@ -46,7 +50,9 @@ export async function reverseGeocode(latRaw: string | null, lngRaw: string | nul
     const address = `${street}, ${postalCode} ${city}`.slice(0, 300);
     const zone = identifierZone(address);
     if (!zone || !coordsMatchZone(zone, where)) continue;
-    return { address, lat: where.lat, lng: where.lng, postalCode, city };
+    const place = { address, lat: where.lat, lng: where.lng, postalCode, city };
+    reverseCache.set(cacheKey, place);
+    return place;
   }
   return fail(404, "place_not_found", "Aucune adresse trouvée à cette position.");
 }

@@ -11,6 +11,7 @@ import { coordsMatchZone } from "@/lib/client/zoneGeo";
 import { POST as detailsRoute } from "@/app/api/client/places/details/route";
 import { POST as quoteRoute } from "@/app/api/client/quote/route";
 import { GET as adminGet, PUT as adminPut } from "@/app/api/admin/settings/pricing/route";
+import { resetMapsCachesForTests } from "@/lib/client/mapsCache";
 import { resetPricingConfigCache } from "@/lib/client/pricingConfig";
 import { resetRateMemoryForTests } from "@/lib/client/rateLimit";
 import { computeClientPrice } from "@/lib/client/quote";
@@ -24,6 +25,7 @@ let routesHandler: Parameters<typeof installGoogleMock>[0];
 beforeEach(async () => {
   await resetEmulators();
   resetPricingConfigCache();
+  resetMapsCachesForTests();
   resetRateMemoryForTests();
   process.env.GOOGLE_ROUTES_API_KEY = "cle-routes-factice";
   process.env.GOOGLE_MAPS_SERVER_API_KEY = "cle-maps-factice";
@@ -413,5 +415,29 @@ describe("géocodage inverse et raccourcis", () => {
     const j = await (await call(getConfig as any, c.token, undefined, "GET")).json();
     expect(j.shortcuts.map((s: any) => s.id)).toEqual(expect.arrayContaining(["cdg", "orly", "gare-du-nord", "gare-de-lyon"]));
     for (const s of j.shortcuts) expect((await quote(c, body(s, PLACES.rivoli.address === s.address ? PLACES.orly : PLACES.rivoli))).status, s.name).toBe(200);
+  });
+});
+
+describe("cache Google (budget D-034)", () => {
+  const geo = () =>
+    new Response(JSON.stringify({ status: "OK", results: [{ address_components: [
+      { long_name: "10", types: ["street_number"] }, { long_name: "Rue de Rivoli", types: ["route"] },
+      { long_name: "Paris", types: ["locality"] }, { long_name: "75001", types: ["postal_code"] }],
+      geometry: { location: { lat: 48.8556, lng: 2.3606 } } }] }), { status: 200 });
+  it("itinéraire : même couple départ / arrivée = un seul appel Routes ; détails d'un lieu = un seul appel Places", async () => {
+    const c = await mkClient("c");
+    await quote(c, body(PLACES.versailles, PLACES.nanterre));
+    await quote(c, body(PLACES.versailles, PLACES.nanterre));
+    expect(google.calls.filter((x: any) => x.url.includes("routes.googleapis")).length).toBe(1);
+    routesHandler = (cl) => cl.url.includes("places/") ? new Response(JSON.stringify({ id: "ChIJabcdefghij1", displayName: { text: "X" }, formattedAddress: "1 Rue A, 75001 Paris, France", location: { latitude: 48.86, longitude: 2.34 } }), { status: 200 }) : routesOk();
+    for (let i = 0; i < 2; i++) expect((await call(detailsRoute as any, c.token, { placeId: "ChIJabcdefghij1", sessionToken: "session-abcdef12" })).status).toBe(200);
+    expect(google.calls.filter((x: any) => x.url.includes("places.googleapis")).length).toBe(1);
+  });
+  it("géocodage inverse : deux positions à moins de 25 m = un seul appel Google", async () => {
+    routesHandler = () => geo();
+    const c = await mkClient("c");
+    expect((await reverseRoute(jsonRequest("/api/client/places/reverse?lat=48.85555&lng=2.36060", { method: "GET", token: c.token }))).status).toBe(200);
+    expect((await reverseRoute(jsonRequest("/api/client/places/reverse?lat=48.85562&lng=2.36064", { method: "GET", token: c.token }))).status).toBe(200);
+    expect(google.calls.filter((x: any) => String(x.url).includes("geocode")).length).toBe(1);
   });
 });

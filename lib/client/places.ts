@@ -1,5 +1,6 @@
 import { fail } from "@/lib/client/route";
 import { isValidLatLng } from "@/lib/pricing";
+import { detailsCache } from "@/lib/client/mapsCache";
 
 // Recherche d'adresses par le serveur (Places API New) : la clé Google ne quitte jamais le
 // serveur. Clé : GOOGLE_MAPS_SERVER_API_KEY, à défaut GOOGLE_ROUTES_API_KEY.
@@ -125,6 +126,8 @@ export async function placeDetails(placeId: unknown, sessionToken: unknown): Pro
   if (typeof sessionToken !== "string" || !SESSION_TOKEN_RE.test(sessionToken)) {
     return fail(400, "invalid_request", "Jeton de session invalide.");
   }
+  const hit = detailsCache.get(placeId);
+  if (hit) return hit as PlaceDetails;
   const key = mapsKey();
   const r = await googleJson(`${DETAILS_URL}${encodeURIComponent(placeId)}?languageCode=fr&regionCode=FR&sessionToken=${encodeURIComponent(sessionToken)}`, {
     method: "GET",
@@ -144,7 +147,7 @@ export async function placeDetails(placeId: unknown, sessionToken: unknown): Pro
   if (!isValidLatLng(loc) || !formatted) return fail(404, "place_not_found", "Adresse introuvable.");
   const pc = j.addressComponents?.find((c) => Array.isArray(c.types) && (c.types as unknown[]).includes("postal_code"));
   const postalCode = pc && /^\d{5}$/.test(text(pc.longText)) ? text(pc.longText) : null;
-  return {
+  const details: PlaceDetails = {
     placeId,
     name: text(j.displayName?.text) || formatted.split(",")[0],
     address: normalizeAddress(formatted, postalCode),
@@ -152,4 +155,6 @@ export async function placeDetails(placeId: unknown, sessionToken: unknown): Pro
     lng: loc.lng,
     postalCode: postalCode ?? (formatted.match(/\b\d{5}\b/)?.[0] ?? null),
   };
+  detailsCache.set(placeId, details);
+  return details;
 }

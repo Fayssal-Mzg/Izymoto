@@ -92,6 +92,9 @@ Préremplit le départ depuis la position du téléphone, au format exact accept
 ```
 Erreurs : 400 `invalid_request` (position invalide), 404 `out_of_area` (hors Île-de-France), 404 `place_not_found` (aucune adresse avec rue et code postal), 429, 502 `maps_failed`, 503 `maps_unavailable`.
 
+### Budget Google Maps (D-034)
+Toutes les réponses Google réussies sont mises en cache par le serveur (mémoire de l'instance) : géocodage inverse à ~25 m près (24 h), détails d'un lieu par `placeId` (24 h), itinéraire du devis par couple départ / arrivée arrondi à ~110 m (15 min). Le jeton de session (`sessionToken`) de l'autocomplétion doit être repassé tel quel aux détails ; champs Google demandés réduits au strict nécessaire (FieldMask) ; limites de débit par compte. L'appli n'a rien à faire de plus, sinon réutiliser un même jeton de session par saisie et ne pas relancer l'autocomplétion à chaque frappe (≥ 2 caractères, pause de saisie conseillée ~300 ms).
+
 ## 4. Devis
 
 ### `POST /api/client/quote`

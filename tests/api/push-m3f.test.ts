@@ -101,7 +101,7 @@ async function seedAssigned(id: string, driverUid: string, over: Record<string, 
   await refreshRidePool(id); // crée l'entrée d'historique du chauffeur (état « avant » du webhook)
 }
 
-const keys = async () => (await db().collection("pushEvents").get()).docs.map((d) => d.id).filter((k) => k.startsWith("ride_cancelled:"));
+const keys = async () => (await db().collection("pushEvents").get()).docs.map((d) => d.id).filter((k) => k.startsWith("ride_cancelled:") && !k.endsWith(":0"));
 const send = (type: string, object: Record<string, unknown>, id = `evt_${type}_${object.id}`) => {
   const event = { id, type, data: { object } };
   stripeMock.webhooks.constructEvent.mockReturnValue(event);
