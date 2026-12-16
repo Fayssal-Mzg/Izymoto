@@ -258,7 +258,7 @@ Page publique `GET /t/{jeton}` (sans connexion, `noindex`) : moto (modèle, coul
 ```json
 { "stars": 5, "comment": "Parfait" }
 ```
-`stars` entier 1 à 5, `comment` facultatif ≤ 500 caractères. Une seule note par course, course terminée (`completed`) du compte. Le chauffeur ne voit jamais l'auteur ni une note individuelle : seule la moyenne des **N dernières** notes (N = `ratings.windowSize`, 50 par défaut) est écrite sur sa fiche (`drivers/{uid}.rating` : `average`, `count`, `windowSize`), **à partir de 5 notes seulement et mise à jour toutes les 5 nouvelles notes** ; `average` arrondie à 0,1 et `count` arrondi à la dizaine inférieure (0 tant que moins de 10 notes ; afficher « 10+ » pour 10, « 20+ » pour 20…). Les notes individuelles restent dans une collection serveur. 200 :
+`stars` entier 1 à 5, `comment` facultatif ≤ 500 caractères. Une seule note par course, course terminée (`completed`) du compte. Le chauffeur ne voit jamais l'auteur ni une note individuelle : seule la moyenne des **N dernières** notes (N = `ratings.windowSize`, 50 par défaut, 20 au minimum) est écrite sur sa fiche (`drivers/{uid}.rating` : `average`, `count`, `windowSize`), **rien avant 10 notes, puis publication à la 10e et toutes les 5 nouvelles notes** ; `average` arrondie à 0,1 et `count` arrondi à la dizaine inférieure (0 tant que moins de 10 notes ; afficher « 10+ » pour 10, « 20+ » pour 20…). Les notes individuelles restent dans une collection serveur. 200 :
 ```json
 { "rated": true, "stars": 5, "suggestGoogleReview": true, "googleReviewUrl": "https://g.page/r/Cdn8LqQQF9TKEBM/review" }
 ```
