@@ -152,6 +152,7 @@ export default ({ config }: ConfigContext): ExpoConfig => {
       // Aucun intentFilters https izymoto.com dans ce lot (staging comme production).
     },
     plugins: [
+      "./plugins/withReleaseLintDisabled",
       "expo-router",
       "expo-apple-authentication",
       "expo-notifications",
