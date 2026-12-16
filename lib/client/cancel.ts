@@ -191,7 +191,7 @@ export async function cancelRide(
     // Après validation : les notifications n'altèrent jamais la réponse.
     const driverUid = driverCancellationOf(before, final);
     if (driverUid) await notifyDriverRideCancelled(id, driverUid, final);
-    if (actor.kind === "driver_no_show") await notifyRideStatus("ride_cancelled", id, final, Timestamp.fromDate(now));
+    if (actor.kind === "driver_no_show") await notifyRideStatus("ride_cancelled", id, final, Timestamp.fromMillis(0));
   }
 
   const outcome = await settlePayment(id, now);

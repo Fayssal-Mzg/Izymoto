@@ -51,9 +51,11 @@ Auth Bearer. Valeurs de `settings/pricing` (défauts dans le code si le document
   },
   "ratings": { "windowSize": 50 },
   "savedPlacesMax": 20,
-  "googleReviewUrl": "https://g.page/r/Cdn8LqQQF9TKEBM/review"
+  "googleReviewUrl": "https://g.page/r/Cdn8LqQQF9TKEBM/review",
+  "shortcuts": [ { "id": "cdg", "kind": "airport", "name": "Charles de Gaulle (CDG)", "address": "Aéroport Paris-Charles de Gaulle, 95700 Roissy-en-France", "lat": 49.0097, "lng": 2.5479 } ]
 }
 ```
+`shortcuts` : liste canonique des aéroports (CDG, Orly, Beauvais, Le Bourget) et gares (Nord, Lyon, Montparnasse, Est, Saint-Lazare, Austerlitz) des forfaits ; adresses et coordonnées acceptées telles quelles par le devis (zone reconnue, cohérence adresse / coordonnées vérifiée par les tests). L'appli les utilise au lieu de constantes propres.
 (La part chauffeur des frais, 80 %, n'est pas exposée.)
 
 ### `GET /api/admin/settings/pricing` et `PUT /api/admin/settings/pricing`
@@ -82,6 +84,13 @@ Clé lue côté serveur : `GOOGLE_MAPS_SERVER_API_KEY`, à défaut `GOOGLE_ROUTE
 { "place": { "placeId": "ChIJ...", "name": "12 Rue de Rivoli", "address": "12 Rue de Rivoli, 75004 Paris", "lat": 48.8556, "lng": 2.3606, "postalCode": "75004" } }
 ```
 `address` est l'adresse normalisée à envoyer telle quelle au devis (un seul code postal à 5 chiffres, sans « , France »). Erreurs : 404 `place_not_found`, 400, 429, 502, 503.
+
+### `GET /api/client/places/reverse?lat=48.8556&lng=2.3606` — géocodage inverse
+Préremplit le départ depuis la position du téléphone, au format exact accepté par le devis (le géocodeur du téléphone n'est pas utilisé : il provoquait des `address_mismatch`). Même clé serveur (Geocoding API doit être activée sur la clé), même limite de débit que `details`, Île-de-France seulement. 200 :
+```json
+{ "place": { "address": "10 Rue de Rivoli, 75001 Paris", "lat": 48.8556, "lng": 2.3606, "postalCode": "75001", "city": "Paris" } }
+```
+Erreurs : 400 `invalid_request` (position invalide), 404 `out_of_area` (hors Île-de-France), 404 `place_not_found` (aucune adresse avec rue et code postal), 429, 502 `maps_failed`, 503 `maps_unavailable`.
 
 ## 4. Devis
 
@@ -137,6 +146,7 @@ Erreurs 400 : `invalid_request`, `invalid_address`, `address_incomplete` (pas de
 - `note` facultative (≤ 500 caractères, vue du chauffeur pendant la course seulement), `luggage` entier 0 à 5, `expectedTotalCents` facultatif : prix affiché ; s'il diffère du prix recalculé → 409.
 - Le serveur **recalcule le prix** depuis le devis stocké (jamais un montant venu de l'appli), recrée l'empreinte à l'identique du site : PaymentIntent `capture_method: "manual"`, Customer Stripe du compte (créé au besoin, identifiant gardé côté serveur), `setup_future_usage: "off_session"` (carte réutilisable). Départ ≥ 5 jours : SetupIntent (`intentType: "setup"`).
 - Le profil (`users/{uid}`) doit contenir un téléphone (D-014, contact chauffeur).
+- Une commande dont le paiement n'est jamais confirmé (ex. PaymentSheet pas encore branché) **n'a aucun effet** : aucune réservation (créée seulement par `finalize` quand l'empreinte est autorisée), rien n'est proposé aux chauffeurs, rien n'est débité ; le PaymentIntent non confirmé expire côté Stripe. Rappeler `orders` avec le même `quoteId` renvoie les mêmes paramètres.
 - **Un devis = une commande** : rappeler la route avec le même `quoteId` renvoie les mêmes paramètres tant que le paiement n'est pas autorisé.
 
 200 :
