@@ -373,6 +373,13 @@ La modification du profil (identité, moto) dans l'appli et l'affichage de l'ét
 - **Retour 3-D Secure** par le schéma propre de l'appli en staging ; liens universels en M4e (une autre appli pourrait déclarer le même schéma : risque accepté en staging).
 - **Constaté, à traiter avant production** : le webhook ne revérifie pas qu'un compte n'est pas devenu chauffeur ou admin entre le paiement et la réservation ; App Check absent sur `/api/client/*`.
 
+## D-038 — Annulation automatique faute de chauffeur (2026-12-16)
+**Date** : 2026-12-16 · **Statut** : validée par Fayssal le 2026-12-16
+
+- **Course immédiate** : si aucun chauffeur n'a accepté **10 minutes** après la commande, la course est annulée automatiquement, **sans frais**, l'empreinte est libérée et le client est prévenu (« Aucun chauffeur disponible. Aucune somme n'est débitée. »).
+- **Réservation à l'avance** : même règle si aucun chauffeur n'a accepté à l'**heure prévue** de départ.
+- Une course expirée ne peut plus être acceptée par un chauffeur.
+
 ---
 
 ## Qui voit quoi (référence d'isolation)
