@@ -327,6 +327,15 @@ service cloud.firestore {
       allow read, write: if false;
     }
 
+    // --- ratings : notes des courses par les clients (lot M4a) ---
+    // Écrites uniquement par le serveur (/api/client/rides/{id}/rating). L'admin lit tout (auteur
+    // compris) ; ni le client ni le chauffeur ne lisent cette collection : le chauffeur ne voit que
+    // la moyenne de ses dernières notes (`drivers/{uid}.rating`), sans auteur.
+    match /ratings/{id} {
+      allow read: if isAdmin();
+      allow write: if false;
+    }
+
     // --- factures : back-office admin uniquement ---
     match /factures/{id} {
       allow read, write: if isAdmin();
