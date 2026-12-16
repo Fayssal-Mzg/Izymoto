@@ -1,50 +1,23 @@
 import { useState } from "react";
 import { Linking, View } from "react-native";
+import { useRouter } from "expo-router";
 import { apiBaseUrlRaw, getFirebaseAuth } from "@izymoto/shared";
 import { AccountActions } from "../src/AccountActions";
-import { updateClientPhone } from "../src/clientProfile";
 import { needsEmailVerification, refreshEmailVerified, sendVerificationLink } from "../src/emailVerification";
 import { siteUrl } from "../src/links";
-import { DEFAULT_DIAL_CODE, PHONE_ERROR, formatPhone, normalizePhone } from "../src/phone";
-import { PhoneField } from "../src/PhoneField";
+import { formatPhone } from "../src/phone";
 import { useSession } from "../src/session";
-import { Body, Button, Card, ErrorText, Heading, Loading, Screen, Title } from "../src/ui";
+import { Body, Button, Card, Heading, Loading, Screen, Title } from "../src/ui";
 
-// Compte : e-mail, téléphone modifiable, politique de confidentialité, déconnexion, suppression.
+// Compte : e-mail, téléphone (vérifié par SMS, modifiable par une nouvelle vérification), politique de confidentialité, déconnexion, suppression.
 export default function Compte() {
   const { session, refresh } = useSession();
-  const [editing, setEditing] = useState(false);
-  const [phone, setPhone] = useState("");
-  const [dialCode, setDialCode] = useState(DEFAULT_DIAL_CODE);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const router = useRouter();
   const [verifyInfo, setVerifyInfo] = useState<string | null>(null);
   const [verifyBusy, setVerifyBusy] = useState(false);
   if (session.status !== "ready" || session.gate.kind !== "active") return <Loading />;
   const { user, gate } = session;
   const privacyUrl = siteUrl(apiBaseUrlRaw, "/politique-de-confidentialite");
-
-  const savePhone = async () => {
-    const uid = getFirebaseAuth().currentUser?.uid;
-    const phoneNumber = normalizePhone(phone, dialCode);
-    if (!uid) return;
-    if (!phoneNumber) {
-      setError(PHONE_ERROR);
-      return;
-    }
-    setBusy(true);
-    setError(null);
-    try {
-      await updateClientPhone(uid, phoneNumber);
-      await refresh();
-      setEditing(false);
-    } catch (e) {
-      console.warn("Mise à jour du téléphone impossible", e);
-      setError("Le numéro n'a pas pu être enregistré. Réessayez dans un instant.");
-    } finally {
-      setBusy(false);
-    }
-  };
 
   const resendVerification = async () => {
     const current = getFirebaseAuth().currentUser;
@@ -98,19 +71,13 @@ export default function Compte() {
       </Card>
       <Card>
         <Heading>Téléphone</Heading>
-        {editing ? (
-          <>
-            <PhoneField dialCode={dialCode} onDialCodeChange={setDialCode} phone={phone} onPhoneChange={setPhone} />
-            <ErrorText>{error}</ErrorText>
-            <Button label="Enregistrer" onPress={() => void savePhone()} loading={busy} />
-            <Button label="Annuler" variant="link" onPress={() => { setEditing(false); setError(null); }} disabled={busy} />
-          </>
-        ) : (
-          <>
-            <Body>{formatPhone(gate.phoneNumber)}</Body>
-            <Button label="Modifier le numéro" variant="secondary" onPress={() => { setPhone(""); setDialCode(DEFAULT_DIAL_CODE); setEditing(true); }} />
-          </>
-        )}
+        <Body>{formatPhone(gate.phoneNumber)}</Body>
+        <Body muted>{gate.phoneVerified ? "Numéro vérifié par SMS." : "Numéro non vérifié : la vérification par SMS est demandée avant votre première course."}</Body>
+        <Button
+          label={gate.phoneVerified ? "Changer de numéro" : "Vérifier mon numéro"}
+          variant="secondary"
+          onPress={() => router.push("/verifier-telephone?retour=1")}
+        />
       </Card>
       <View style={{ gap: 12 }}>
         <Button

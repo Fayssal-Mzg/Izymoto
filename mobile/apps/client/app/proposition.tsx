@@ -15,6 +15,7 @@ import { formatCents, formatDistance, formatDuration } from "../src/trip/format"
 import { useDraft } from "../src/trip/hooks";
 import { useQuote } from "../src/trip/useQuote";
 import { MINUTE_STEP, clampLater, defaultLater, dayOptions, formatDay, formatTime, laterBounds, stepWall, validateLater, whenPayload, withDay } from "../src/trip/when";
+import { useSession } from "../src/session";
 import { colors, radius, spacing } from "../src/theme";
 
 const MAX_NOTE = 500;
@@ -31,6 +32,8 @@ export default function Proposition() {
 
 function PropositionScreen({ depart, arrivee }: { depart: TripPoint; arrivee: TripPoint }) {
   const router = useRouter();
+  const { session } = useSession();
+  const phoneVerified = session.status === "ready" && session.gate.kind === "active" && session.gate.phoneVerified;
   const { height } = useWindowDimensions();
   const [mode, setMode] = useState<"now" | "later">("now");
   const [later, setLater] = useState<Date>(() => defaultLater(new Date()));
@@ -51,6 +54,11 @@ function PropositionScreen({ depart, arrivee }: { depart: TripPoint; arrivee: Tr
   const order = async () => {
     if (!quote?.quoteId || !quote.price || ordering) return;
     setOrderError(null);
+    // D-034 : pas de commande sans numéro vérifié par SMS. Le trajet (brouillon) est conservé ; retour ici après la vérification.
+    if (!phoneVerified) {
+      router.push("/verifier-telephone?retour=1");
+      return;
+    }
     if (isExpired()) {
       await reload(true);
       setNotice("Le prix a été recalculé. Vérifiez-le puis commandez.");

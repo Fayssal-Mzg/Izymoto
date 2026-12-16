@@ -1,3 +1,5 @@
+import { normalizePhone } from "./phone";
+
 // Profil client `users/{uid}` (M4b1). Fonctions pures : la forme du document doit rester dans la liste blanche
 // de `firestore.rules` (bloc `match /users/{uid}`) et cohérente avec `contexts/AuthContext.tsx` du site.
 // Le serveur reste la source de vérité du rôle : l'appli ne crée que `role: "client"` et `isAdmin: false`.
@@ -65,7 +67,8 @@ export function buildProfileUpdate<T>(changes: { phoneNumber?: string; displayNa
 // Situation d'un compte dans l'appli Client (D-003 précisé par D-030 : exclus, les admins et les comptes dont la fiche chauffeur est active, en attente ou suspendue).
 export type ClientGate =
   | { kind: "needs-profile"; exists: boolean; displayName: string; phoneNumber: string }
-  | { kind: "active"; displayName: string; phoneNumber: string }
+  // `phoneVerified` : le serveur a vérifié ce numéro par SMS (M4b2). Lu seulement ; jamais écrit par l'appli.
+  | { kind: "active"; displayName: string; phoneNumber: string; phoneVerified: boolean }
   | { kind: "not-client"; reason: "driver" | "admin" | "other" };
 
 const str = (value: unknown): string => (typeof value === "string" ? value.trim() : "");
@@ -98,8 +101,18 @@ export function resolveClientGate(
   const phoneNumber = str(data.phoneNumber);
   const complete = displayName.length > 0 && phoneNumber.replace(/\D/g, "").length >= 8;
   return complete
-    ? { kind: "active", displayName, phoneNumber }
+    ? { kind: "active", displayName, phoneNumber, phoneVerified: isPhoneVerified(data) }
     : { kind: "needs-profile", exists: true, displayName, phoneNumber };
+}
+
+// Numéro vérifié par SMS : `phoneVerified` vrai (écrit par le serveur seulement) ET numéro vérifié = numéro du profil.
+// Un numéro modifié après coup (site web, ancien profil) n'est plus « vérifié ». Même règle que isPhoneVerifiedProfile
+// côté serveur (lib/phone/verification.ts).
+export function isPhoneVerified(data: Record<string, unknown>): boolean {
+  if (data.phoneVerified !== true) return false;
+  const verified = data.phoneVerifiedNumber;
+  const current = normalizePhone(data.phoneNumber);
+  return typeof verified === "string" && current !== null && verified === current;
 }
 
 // Prénom / nom : lettres (accents compris), espaces, apostrophes, points et tirets ; 1 à 50 caractères.

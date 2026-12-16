@@ -1,6 +1,7 @@
 import { Timestamp, type DocumentData } from "firebase-admin/firestore";
 import { getAdminFirestore } from "@/lib/firebase/admin-server";
-import { asTimestamp, isPoolEligible, phoneKey, poolEntryFor } from "@/lib/rides/pool";
+import { samePhone } from "@/lib/phone/e164";
+import { asTimestamp, isPoolEligible, poolEntryFor } from "@/lib/rides/pool";
 import { sendPush, type PushMessage, type PushSummary } from "@/lib/push/send";
 import { PUSH_EVENTS } from "@/lib/push/tokens";
 
@@ -96,10 +97,9 @@ export async function notifyRideAvailable(bookingId: string, opts: { excludeUids
     if (!(await claimEvent(key))) return;
 
     const drivers = await db.collection("drivers").where("status", "==", "active").where("availability", "==", "online").get();
-    const ridePhone = phoneKey(booking.phone);
     const excluded = new Set<string>([...(opts.excludeUids ?? []), ...(typeof booking.userId === "string" ? [booking.userId] : [])]);
     const uids = drivers.docs
-      .filter((d) => !excluded.has(d.id) && !(ridePhone !== null && ridePhone === phoneKey(d.data().phone)))
+      .filter((d) => !excluded.has(d.id) && !samePhone(booking.phone, d.data().phone))
       .map((d) => d.id);
     const summary = await sendPush(uids, "chauffeur", rideAvailableMessage(bookingId, booking));
     // Après une libération, la clé reste : un rattrapage pourrait notifier le chauffeur qui a libéré (D-003).

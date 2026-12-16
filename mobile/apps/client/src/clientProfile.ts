@@ -1,5 +1,5 @@
 import type { User } from "firebase/auth";
-import { doc, getDoc, runTransaction, serverTimestamp, updateDoc } from "firebase/firestore";
+import { doc, getDoc, runTransaction, serverTimestamp } from "firebase/firestore";
 import { getFirebaseDb } from "@izymoto/shared";
 import { buildNewProfile, buildProfileUpdate, resolveClientGate, type ClientGate } from "./profile";
 
@@ -55,9 +55,4 @@ export async function saveClientProfile(user: User, input: { displayName: string
       buildProfileUpdate({ phoneNumber: input.phoneNumber, ...(gate.displayName ? {} : { displayName: input.displayName }) }, serverTimestamp())
     );
   });
-}
-
-// Modification du téléphone depuis « Compte » : une seule clé autorisée, plus l'horodatage.
-export async function updateClientPhone(uid: string, phoneNumber: string): Promise<void> {
-  await updateDoc(doc(getFirebaseDb(), "users", uid), buildProfileUpdate({ phoneNumber }, serverTimestamp()));
 }

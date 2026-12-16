@@ -72,6 +72,8 @@ export default ({ config }: ConfigContext): ExpoConfig => {
         // Chiffrement standard uniquement (HTTPS) : pas de déclaration d'export à fournir.
         ITSAppUsesNonExemptEncryption: false,
       },
+      // iOS : GoogleService-Info.plist (variable EAS de type fichier), requis par @react-native-firebase/app.
+      ...(process.env.GOOGLE_SERVICE_INFO_PLIST ? { googleServicesFile: process.env.GOOGLE_SERVICE_INFO_PLIST } : {}),
       privacyManifests: {
         NSPrivacyTracking: false,
         NSPrivacyCollectedDataTypes: [
@@ -154,6 +156,11 @@ export default ({ config }: ConfigContext): ExpoConfig => {
     plugins: [
       "./plugins/withReleaseLintDisabled",
       "expo-router",
+      // SMS de vérification du téléphone (M4b2, D-034) : module natif Firebase Authentication. Android : copie le
+      // google-services.json (variable EAS GOOGLE_SERVICES_JSON, obligatoire pour compiler). iOS : exige ios.googleServicesFile
+      // (GOOGLE_SERVICE_INFO_PLIST) et des frameworks dynamiques : voir mobile/README.md, « Vérification du téléphone ».
+      "@react-native-firebase/app",
+      "@react-native-firebase/auth",
       "expo-apple-authentication",
       "expo-notifications",
       // Position au premier plan seulement (« pendant l'utilisation »), pour localiser le client au départ.

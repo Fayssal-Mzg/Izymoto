@@ -40,6 +40,17 @@ function Bootstrap() {
   const lastResponse = Notifications.useLastNotificationResponse();
   const active = session.status === "ready" && session.gate.kind === "active";
   const user = session.status === "ready" ? session.user : null;
+  const phoneUnverified = session.status === "ready" && session.gate.kind === "active" && !session.gate.phoneVerified;
+  const phonePromptedFor = useRef<string | null>(null);
+
+  // Téléphone non vérifié : écran de vérification par SMS proposé une fois par compte et par lancement (« Plus tard »
+  // possible ; la vérification est de toute façon exigée avant la première commande). Ouvert AVANT l'explication des
+  // notifications (empilée par-dessus ci-dessous), qui s'affiche donc en premier.
+  useEffect(() => {
+    if (!phoneUnverified || !user || phonePromptedFor.current === user.uid) return;
+    phonePromptedFor.current = user.uid;
+    router.push("/verifier-telephone");
+  }, [phoneUnverified, user, router]);
 
   const syncPush = useCallback(
     async (force: boolean) => {
@@ -163,6 +174,7 @@ function RootStack() {
           <Stack.Screen name="compte" options={{ title: "Compte" }} />
           <Stack.Screen name="aide" options={{ title: "Aide" }} />
           <Stack.Screen name="notifications" options={{ title: "Notifications", presentation: "modal" }} />
+          <Stack.Screen name="verifier-telephone" options={{ title: "Votre numéro" }} />
         </Stack.Protected>
         <Stack.Protected guard={kind === "not-client"}>
           <Stack.Screen name="non-client" options={{ title: "Compte", headerBackVisible: false }} />

@@ -1,6 +1,7 @@
 import { FieldValue, Timestamp, type DocumentData } from "firebase-admin/firestore";
 import { getAdminFirestore } from "@/lib/firebase/admin-server";
-import { COMMISSION_RATE, phoneKey, sharesFor, syncDriverHistoryInTx, syncRidePoolInTx } from "@/lib/rides/pool";
+import { samePhone } from "@/lib/phone/e164";
+import { COMMISSION_RATE, sharesFor, syncDriverHistoryInTx, syncRidePoolInTx } from "@/lib/rides/pool";
 import {
   departureOf,
   EN_ROUTE_MAX_LEAD_MINUTES,
@@ -81,8 +82,8 @@ export async function runRideAction(
         fail(409, "NOT_AVAILABLE", "Cette course n'est plus disponible.");
       }
       // D-003 : un chauffeur ne prend pas sa propre course (même compte ou même téléphone).
-      const ridePhone = phoneKey(ride.phone);
-      if (ride.userId === driverUid || (ridePhone !== null && ridePhone === phoneKey(driver.phone))) {
+      // Comparaison en E.164 (numéros étrangers acceptés, D-030) ; repli sur les 9 derniers chiffres si l'indicatif manque.
+      if (ride.userId === driverUid || samePhone(ride.phone, driver.phone)) {
         fail(403, "OWN_RIDE", "Vous ne pouvez pas accepter votre propre course.");
       }
       // Fenêtre de partage de position (lot M3b) : départ − 60 min, calculée ici par le serveur

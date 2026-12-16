@@ -51,6 +51,22 @@ export function endpoints(api: ClientApi) {
       return parseOrderStarted(await api.request("POST", "/api/client/orders", { body }));
     },
 
+    /**
+     * Autorisation d'envoi d'un SMS (plafonds par numéro, appareil et compte tenus par le serveur, M4b2). À appeler
+     * AVANT chaque envoi. Erreurs : country_not_allowed, invalid_phone, resend_too_soon, number_*_limit, device_*, account_*.
+     */
+    async phoneAuthorize(phoneNumber: string, deviceId: string): Promise<{ alreadyVerified: boolean }> {
+      const raw = (await api.request("POST", "/api/client/phone/authorize", { body: { phoneNumber, deviceId } })) as { alreadyVerified?: unknown };
+      return { alreadyVerified: raw.alreadyVerified === true };
+    },
+
+    /** Le serveur lit le numéro vérifié dans le jeton Firebase (rafraîchi après le rattachement) : aucun numéro n'est envoyé. */
+    async phoneConfirm(): Promise<{ phoneNumber: string }> {
+      const raw = (await api.request("POST", "/api/client/phone/confirm", { body: {} })) as { verified?: unknown; phoneNumber?: unknown };
+      if (raw.verified !== true || typeof raw.phoneNumber !== "string") throw new Error("Réponse inattendue du serveur.");
+      return { phoneNumber: raw.phoneNumber };
+    },
+
     async savedPlaces(): Promise<SavedPlace[]> {
       return parseSavedPlaces(await api.request("GET", "/api/client/saved-places"));
     },

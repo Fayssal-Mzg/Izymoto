@@ -34,6 +34,8 @@ export type Session =
 interface SessionContextValue {
   session: Session;
   refresh: () => Promise<void>;
+  // Relit le profil SANS écran de chargement (la pile d'écrans reste en place) : après une vérification du téléphone.
+  reloadGate: () => Promise<void>;
   markWelcomeSeen: () => Promise<void>;
   // Déconnexion : désinscrit d'abord les notifications. Renvoie "push-failed" si le serveur
   // n'a pas pu être joint (l'écran propose alors de réessayer ou de forcer).
@@ -113,6 +115,13 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     await resolve(getFirebaseAuth().currentUser);
   }, [resolve]);
 
+  const reloadGate = useCallback(async () => {
+    const user = getFirebaseAuth().currentUser;
+    if (!user) return;
+    const gate = await loadClientGate(user.uid);
+    setSession((current) => (current.status === "ready" && current.user.uid === user.uid ? { ...current, gate } : current));
+  }, []);
+
   const markWelcomeSeen = useCallback(async () => {
     await AsyncStorage.setItem(WELCOME_SEEN_KEY, "1").catch(() => undefined);
     setSession((current) => (current.status === "signedOut" ? { status: "signedOut", welcomeSeen: true } : current));
@@ -148,8 +157,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const value = useMemo(
-    () => ({ session, refresh, markWelcomeSeen, signOut, closeLocalSession }),
-    [session, refresh, markWelcomeSeen, signOut, closeLocalSession]
+    () => ({ session, refresh, reloadGate, markWelcomeSeen, signOut, closeLocalSession }),
+    [session, refresh, reloadGate, markWelcomeSeen, signOut, closeLocalSession]
   );
   return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>;
 }
