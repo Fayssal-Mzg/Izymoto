@@ -306,6 +306,22 @@ La modification du profil (identité, moto) dans l'appli et l'affichage de l'ét
 - **« Cet e-mail a déjà un compte »** conservé à l'inscription, avec « Se connecter » et « Mot de passe oublié » (message neutre).
 - **Priorité** : après ce lot, plus de nouveau chantier avant la fin de la recette Chauffeur (la fiabilisation de la notification d'annulation attend, mais reste exigée avant la mise en production).
 
+## D-032 — Développement complet de l'appli Client lancé maintenant (2026-12-16)
+**Date** : 2026-12-16 · **Statut** : validée (décision de Fayssal), remplace le calendrier de D-025 et D-029
+
+- L'appli Client complète (modèle Uber, D-027 et D-028) est développée **tout de suite**, en parallèle de la recette Chauffeur, dans l'ordre M4a (serveur) → M4c → M4d → M4e → M4f (sans facturation, qui attend le comptable). Plan : `docs/plans/2026-12-16-appli-client-execution.md`.
+- Les modifications du **serveur, des règles Firestore et du tunnel de paiement** nécessaires à l'appli sont autorisées **sur staging uniquement** (Firebase `izymoto-staging-1dec9`, Stripe test, prévisualisations Vercel). Aucun déploiement en production, aucune fusion dans `main`, aucune clé live.
+- Chaque lot : sous-agents développement, QA (dont tests hostiles) et sécurité ; terminé seulement si QA et sécurité donnent VALIDÉ (avec ou sans réserves) ; rapport, décisions notées, suite Chauffeur relancée, APK Client de staging.
+- Branche d'intégration `lot/M4-client` (= `lot/M3-recette` + socle M4b), poussée pour sa prévisualisation ; un lot = une branche partie d'elle.
+- Pousser une branche autre que `main` pour obtenir une prévisualisation est autorisé.
+- Arrêt et question à Fayssal pour tout ce qui coûte de l'argent ou crée un compte ou un service, tout ce qui est difficile à annuler. Décision métier non couverte : choix le plus proche d'Uber, noté **provisoire**, et on continue.
+- La recette Chauffeur reste prioritaire.
+
+**Choix provisoires (2026-12-16)** :
+- Vérification du téléphone par SMS (D-028) : reportée tant que le coût et l'offre Firebase de staging ne sont pas validés ; la commande est possible avec un numéro non vérifié **sur staging seulement**.
+- Photo du chauffeur : affichée si elle existe, sinon initiales (le dépôt de photo par le chauffeur, M3g, viendra plus tard). Bouton « client absent » dans l'appli Chauffeur : plus tard (M3g) ; la route serveur est prévue en M4a.
+- Apple Pay : en attente du compte Apple Developer ; Google Pay en mode test.
+
 ---
 
 ## Qui voit quoi (référence d'isolation)
