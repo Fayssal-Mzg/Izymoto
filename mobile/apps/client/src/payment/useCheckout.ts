@@ -16,7 +16,7 @@ const flight = createSingleFlight();
 /** Magasin de la commande en attente pour le compte connecté (null si personne n'est connecté). */
 export function pendingStoreForCurrentUser() {
   const uid = getFirebaseAuth().currentUser?.uid;
-  return uid ? createPendingOrderStore(AsyncStorage, uid) : null;
+  return uid ? createPendingOrderStore(AsyncStorage, uid, () => getFirebaseAuth().currentUser?.uid === uid) : null;
 }
 
 // Commande -> PaymentSheet. Rend le résultat à l'écran (qui décide quoi afficher) ; `null` = un parcours était déjà en cours.

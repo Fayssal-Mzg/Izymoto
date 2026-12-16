@@ -170,7 +170,7 @@ function assertVariantConfig(input) {
 
 // ---------------------------------------------------------------------------------------------
 // Clé publiable Stripe (M4d). Seule une clé `pk_test_` ou `pk_live_` est acceptable (une clé secrète `sk_` ou `rk_`
-// collée par erreur dans EXPO_PUBLIC_* est refusée) ; une clé `pk_live_` n'est admise que dans la variante prod.
+// collée par erreur dans EXPO_PUBLIC_* est refusée) ; une clé `pk_live_` n'est admise que dans la variante prod, qui refuse à son tour `pk_test_`.
 // Absente : aucun problème ici (le paiement est alors indisponible ; la production l'exige via app.config.ts).
 
 /** Problèmes de la clé publiable Stripe pour la variante donnée (liste vide si acceptable ou absente). */
@@ -182,6 +182,9 @@ function stripeKeyProblems({ variant, publishableKey }) {
   }
   if (key.startsWith("pk_live_") && normalize(variant) !== "prod") {
     return ["la variante " + (normalize(variant) || "inconnue") + " ne doit jamais porter une clé Stripe de production (pk_live_)"];
+  }
+  if (key.startsWith("pk_test_") && normalize(variant) === "prod") {
+    return ["la variante prod exige une clé Stripe de production (pk_live_), pas une clé de test (pk_test_)"];
   }
   return [];
 }

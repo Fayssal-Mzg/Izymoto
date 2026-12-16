@@ -51,7 +51,10 @@ export function classifyFinalizeError(error: unknown, mode: FinalizeMode): Final
         return { kind: "retry", message: RETRY_MESSAGE };
     }
     if (error.status === 429 || error.status >= 500 || error.status === 0) return { kind: "retry", message: RETRY_MESSAGE };
-    return { kind: "dropped", message: mode === "afterPayment" ? "Cette commande n'a pas pu être confirmée. Contactez-nous depuis l'aide." : null };
+    // 403 / 404 sans code connu (pare-feu, déploiement en cours) : jamais définitif. Après un paiement, tout code
+    // inconnu garde l'identifiant (seuls les refus définitifs listés ci-dessus l'effacent).
+    if (error.status === 403 || error.status === 404 || mode === "afterPayment") return { kind: "retry", message: RETRY_MESSAGE };
+    return { kind: "dropped", message: null };
   }
   return { kind: "retry", message: RETRY_MESSAGE };
 }

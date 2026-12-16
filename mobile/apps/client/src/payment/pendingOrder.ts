@@ -10,7 +10,11 @@ export interface KeyValueStore {
   removeItem(key: string): Promise<void>;
 }
 
-export function createPendingOrderStore(store: KeyValueStore, uid: string) {
+/**
+ * `isCurrent` : le compte est-il toujours celui qui a lancé la commande ? Une réponse tardive après une déconnexion
+ * ou un changement de compte n'écrit alors rien (l'identifiant ne doit jamais survivre au compte).
+ */
+export function createPendingOrderStore(store: KeyValueStore, uid: string, isCurrent: () => boolean = () => true) {
   const key = PENDING_ORDER_KEY + uid;
   return {
     async read(): Promise<string | null> {
@@ -18,7 +22,7 @@ export function createPendingOrderStore(store: KeyValueStore, uid: string) {
       return isOrderId(value) ? value : null;
     },
     async save(orderId: string): Promise<void> {
-      if (!isOrderId(orderId)) return;
+      if (!isOrderId(orderId) || !isCurrent()) return;
       await store.setItem(key, orderId);
     },
     async clear(): Promise<void> {

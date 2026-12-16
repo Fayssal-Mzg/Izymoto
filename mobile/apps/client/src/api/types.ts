@@ -195,7 +195,9 @@ export function parseOrderStarted(raw: unknown): OrderStarted {
 
 export function parseOrderFinalized(raw: unknown): OrderFinalized {
   const o = rec(raw);
-  return { bookingId: str(o.bookingId), reservationId: str(o.reservationId), status: str(o.status), paymentStatus: str(o.paymentStatus) };
+  // Identifiants vides refusés : « confirmé » sans réservation ferait perdre l'identifiant de commande en attente.
+  const id = (v: unknown): string => (typeof v === "string" && v.length > 0 && v.length <= 200 ? v : bad());
+  return { bookingId: id(o.bookingId), reservationId: id(o.reservationId), status: str(o.status), paymentStatus: str(o.paymentStatus) };
 }
 
 const KINDS: SavedPlaceKind[] = ["home", "work", "other"];

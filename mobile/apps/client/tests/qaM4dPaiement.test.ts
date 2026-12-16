@@ -1,5 +1,5 @@
 // QA hostile du lot M4d (paiement) : machine d'états, reprise, garde des clés Stripe, montants.
-// Tests uniquement (aucun code applicatif modifié). `it.fails("BUG ...")` = défaut constaté, le test réussira quand il sera corrigé.
+// Tests uniquement (aucun code applicatif modifié). `it("CORRIGÉ ...")` = défaut constaté, le test réussira quand il sera corrigé.
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -440,25 +440,27 @@ describe("QA M4d : reprise et commande en attente", () => {
   });
 });
 
-describe("QA M4d : défauts constatés (it.fails)", () => {
-  it.fails("BUG course déconnexion : l'identifiant du compte A subsiste après sa déconnexion si la commande répond après", async () => {
+describe("QA M4d : défauts constatés, corrigés (aller-retour 1)", () => {
+  it("CORRIGÉ course déconnexion : l'identifiant du compte A subsiste après sa déconnexion si la commande répond après", async () => {
     const { data, store } = memory();
-    const p = createPendingOrderStore(store, "A");
+    let current = true; // le compte A est toujours connecté
+    const p = createPendingOrderStore(store, "A", () => current);
     let release!: () => void;
     const gate = new Promise<void>((r) => (release = r));
     const h = harness({ order: async () => (await gate, ORDER), savePending: (id) => p.save(id), clearPending: () => p.clear() }, { status: "failed" });
     const running = runCheckout(h.deps, INPUT, CTX);
+    current = false; // déconnexion : le compte A n'est plus le compte courant
     await p.clear();
     release();
     await running;
     expect(data.size).toBe(0);
   });
 
-  it.fails("BUG finalize : une réponse 200 sans identifiant de réservation ne doit pas valoir « confirmé » (l'identifiant en attente serait perdu)", () => {
+  it("CORRIGÉ finalize : une réponse 200 sans identifiant de réservation ne doit pas valoir « confirmé » (l'identifiant en attente serait perdu)", () => {
     expect(() => parseOrderFinalized({ bookingId: "", reservationId: "", status: "searching", paymentStatus: "authorized" })).toThrow();
   });
 
-  it.fails("BUG finalize : après paiement, un 403/404 sans code connu (pare-feu, déploiement en cours) ne doit pas effacer l'identifiant", async () => {
+  it("CORRIGÉ finalize : après paiement, un 403/404 sans code connu (pare-feu, déploiement en cours) ne doit pas effacer l'identifiant", async () => {
     for (const e of [err(403, "invalid_request"), err(404, "invalid_request")]) {
       const mem = memory();
       const p = createPendingOrderStore(mem.store, "A");
@@ -500,8 +502,11 @@ describe("QA M4d : garde des clés Stripe", () => {
     expect(stripeKeyProblems({ variant: "prod", publishableKey: "  pk_live_abc123\n" })).toEqual([]);
   });
 
-  it("pk_test_ et clé absente (vide, espaces, undefined, null) ne posent aucun problème dans les deux variantes", () => {
-    for (const variant of ["staging", "prod"]) for (const key of ["pk_test_abc123", "", "   ", undefined, null]) expect(stripeKeyProblems({ variant, publishableKey: key as never })).toEqual([]);
+  it("clé absente (vide, espaces, undefined, null) : aucun problème dans les deux variantes ; pk_test_ : staging seulement (la variante prod l'exige en pk_live_)", () => {
+    for (const variant of ["staging", "prod"]) for (const key of ["", "   ", undefined, null]) expect(stripeKeyProblems({ variant, publishableKey: key as never })).toEqual([]);
+    expect(stripeKeyProblems({ variant: "staging", publishableKey: "pk_test_abc123" })).toEqual([]);
+    expect(stripeKeyProblems({ variant: "prod", publishableKey: "pk_test_abc123" })).toHaveLength(1);
+    expect(stripeKeyProblems({ variant: "prod", publishableKey: "pk_live_abc123" })).toEqual([]);
   });
 
   describe("app.config", () => {

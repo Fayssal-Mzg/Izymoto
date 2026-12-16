@@ -333,3 +333,99 @@ describe("M4d : clé Stripe de production hors production", () => {
     await ordered(c);
   });
 });
+
+describe("M4d : carte enregistrée (setup) confirmée sans finalize (appli tuée pendant le 3-D Secure)", () => {
+  const farDay = futureParisDate([1, 2, 3, 4], "14:00", 12);
+  async function orderedSetup(c: TestClient) {
+    const q = await (await call(quoteRoute, c, { depart: PLACES.rivoli, arrivee: PLACES.orly, when: { mode: "later", at: farDay } })).json();
+    const res = await call(orderRoute, c, { quoteId: q.quoteId, expectedTotalCents: q.price.totalCents });
+    expect(res.status).toBe(200);
+    const o = await res.json();
+    expect(o.intentType).toBe("setup");
+    return o;
+  }
+  const seti = (o: any, over: Record<string, unknown> = {}) => ({ ...fake.store[o.setupIntentId], ...over });
+  const setupWebhook = (obj: Record<string, unknown>) => sendWebhook(obj, "setup_intent.succeeded");
+
+  it("webhook seul : une réservation à carte enregistrée ; rejoué ou suivi de finalize : aucun doublon, un seul e-mail", async () => {
+    const c = await mkClient("c");
+    const o = await orderedSetup(c);
+    fake.store[o.setupIntentId].status = "succeeded";
+    expect((await setupWebhook(seti(o))).status).toBe(200);
+    expect(await bookings()).toBe(1);
+    const first = (await db().collection("bookings").doc(`deferred_${o.setupIntentId}`).get()).data()!;
+    expect(first).toMatchObject({ paymentStatus: "card_saved", deferredHold: true, userId: c.uid, status: "awaiting_driver", source: "client_app" });
+    expect((await setupWebhook(seti(o))).status).toBe(200);
+    const f = await call(finalizeRoute, c, undefined, { id: o.orderId });
+    expect(f.status).toBe(200);
+    expect((await f.json()).reservationId).toBe(first.reservationId);
+    expect(await bookings()).toBe(1);
+    expect(emailSend).toHaveBeenCalledTimes(1);
+  });
+
+  it("webhook et finalize simultanés : une seule réservation", async () => {
+    const c = await mkClient("c");
+    const o = await orderedSetup(c);
+    fake.store[o.setupIntentId].status = "succeeded";
+    const rs = await Promise.all([setupWebhook(seti(o)), call(finalizeRoute, c, undefined, { id: o.orderId }), setupWebhook(seti(o))]);
+    for (const r of rs) expect([200, 409, 500]).toContain(r.status);
+    await call(finalizeRoute, c, undefined, { id: o.orderId });
+    expect(await bookings()).toBe(1);
+  });
+
+  it("métadonnées forgées, statut non abouti, source du site, intention étrangère : aucune réservation", async () => {
+    const c = await mkClient("c");
+    const other = await mkClient("d");
+    const o = await orderedSetup(c);
+    fake.store[o.setupIntentId].status = "succeeded";
+    const base = seti(o);
+    const forged = [
+      { ...base, status: "requires_action" },
+      { ...base, metadata: { ...base.metadata, source: "site" } },
+      { ...base, metadata: { ...base.metadata, userId: other.uid } },
+      { ...base, metadata: { ...base.metadata, quoteId: "not-a-uuid" } },
+      { ...base, metadata: { ...base.metadata, quoteId: "2f6c1d0e-1111-4222-8333-444455556666" } },
+      { ...base, id: "seti_evil" },
+      { ...base, metadata: {} },
+    ];
+    for (const obj of forged) expect((await setupWebhook(obj)).status).toBe(200);
+    expect(await bookings()).toBe(0);
+  });
+
+  it("intention de paiement (non setup) présentée comme setup_intent.succeeded : aucune réservation", async () => {
+    const c = await mkClient("c");
+    const { o } = await ordered(c);
+    fake.authorize(o.paymentIntentId);
+    expect((await setupWebhook(piEvent(o))).status).toBe(200);
+    expect(await bookings()).toBe(0);
+  });
+
+  it("setup_intent.succeeded du site (sans source client_app) : ignoré", async () => {
+    expect((await setupWebhook({ id: "seti_site1", status: "succeeded", metadata: { userId: "u", quoteId: "q" } })).status).toBe(200);
+    expect(await bookings()).toBe(0);
+  });
+
+  it("sk_live_ hors production : ignoré ; en production : réservation créée", async () => {
+    const c = await mkClient("c");
+    const o = await orderedSetup(c);
+    fake.store[o.setupIntentId].status = "succeeded";
+    process.env.STRIPE_SECRET_KEY = "sk_live_fake_for_test";
+    process.env.VERCEL_ENV = "preview";
+    expect((await setupWebhook(seti(o))).status).toBe(200);
+    expect(await bookings()).toBe(0);
+    process.env.VERCEL_ENV = "production";
+    expect((await setupWebhook(seti(o))).status).toBe(200);
+    expect(await bookings()).toBe(1);
+  });
+
+  it("Stripe indisponible pendant la finalisation : le webhook répond 500 (Stripe retentera), puis la réservation est créée au rejeu", async () => {
+    const c = await mkClient("c");
+    const o = await orderedSetup(c);
+    fake.store[o.setupIntentId].status = "succeeded";
+    stripeMock.setupIntents.retrieve.mockRejectedValueOnce(new Error("réseau"));
+    expect((await setupWebhook(seti(o))).status).toBe(500);
+    expect(await bookings()).toBe(0);
+    expect((await setupWebhook(seti(o))).status).toBe(200);
+    expect(await bookings()).toBe(1);
+  });
+});

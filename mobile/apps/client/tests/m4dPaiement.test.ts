@@ -262,6 +262,10 @@ describe("finalisation et reprise", () => {
   it("erreur inconnue non réseau : retry ; code inconnu 4xx : abandon", () => {
     expect(classifyFinalizeError(new Error("x"), "resume").kind).toBe("retry");
     expect(classifyFinalizeError(err(400, "autre"), "resume")).toEqual({ kind: "dropped", message: null });
+    // Après un paiement, un code inconnu ne supprime jamais l'identifiant.
+    for (const status of [400, 403, 404, 409]) expect(classifyFinalizeError(err(status, "inconnu"), "afterPayment").kind).toBe("retry");
+    // À la reprise, 403 / 404 sans code connu : réessayer aussi.
+    for (const status of [403, 404]) expect(classifyFinalizeError(err(status, "invalid_request"), "resume").kind).toBe("retry");
   });
 });
 
@@ -333,8 +337,9 @@ describe("clé publiable Stripe et variante", () => {
     expect(stripeKeyProblems({ variant: undefined, publishableKey: "pk_live_abc123" })).toHaveLength(1);
     expect(stripeKeyProblems({ variant: "STAGING ", publishableKey: " pk_live_abc123 " })).toHaveLength(1);
   });
-  it("pk_live_ admise en prod, pk_test_ admise partout, absente tolérée", () => {
+  it("pk_live_ admise en prod seulement, pk_test_ admise hors prod seulement, absente tolérée", () => {
     expect(stripeKeyProblems({ variant: "prod", publishableKey: "pk_live_abc123" })).toEqual([]);
+    expect(stripeKeyProblems({ variant: "prod", publishableKey: "pk_test_abc123" })[0]).toMatch(/pk_live_/);
     expect(stripeKeyProblems({ variant: "staging", publishableKey: "pk_test_abc123" })).toEqual([]);
     expect(stripeKeyProblems({ variant: "staging", publishableKey: "" })).toEqual([]);
     expect(stripeKeyProblems({ variant: "staging", publishableKey: undefined })).toEqual([]);
