@@ -264,6 +264,7 @@ async function eraseAccountData(p: {
   await forEachDoc(userRef.collection("savedPlaces"), (batch, d) => batch.delete(d.ref));
   await forEachDoc(db.collection("clientQuotes").where("uid", "==", uid), (batch, d) => batch.delete(d.ref));
   await forEachDoc(db.collection("clientPlaces").where("uid", "==", uid), (batch, d) => batch.delete(d.ref));
+  await forEachDoc(db.collection("clientMapsUsage").where("uid", "==", uid), (batch, d) => batch.delete(d.ref));
   await forEachDoc(db.collection("rideShares").where("userId", "==", uid), (batch, d) => batch.delete(d.ref));
   await forEachDoc(db.collection("clientRateLimits").where("uid", "==", uid), (batch, d) => batch.delete(d.ref));
   await forEachDoc(db.collection("ratings").where("userId", "==", uid), (batch, d) =>

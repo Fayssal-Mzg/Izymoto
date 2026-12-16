@@ -737,7 +737,7 @@ describe("note : unicité, validité, texte hostile", () => {
       await rate(c, `w${i}`, { stars: s });
     }
     const d = (await db().collection("drivers").doc("drv1").get()).data()!;
-    expect(d.rating).toMatchObject({ count: 5, average: 4.6, windowSize: 5 });
+    expect(d.rating).toMatchObject({ count: 0, average: 4, windowSize: 5 });
     expect(d.rating.recent).toBeUndefined();
     expect((await db().collection("driverRatingStats").doc("drv1").get()).data()!.recent).toEqual([5, 4, 5, 5, 4]);
     await seedBooking("nodrv", { userId: c.uid, driverId: "inexistant", status: "completed" });

@@ -52,9 +52,13 @@ export async function rateRide(uid: string, idRaw: unknown, body: Record<string,
       const prev = statsSnap?.data()?.recent;
       const recent = (Array.isArray(prev) ? prev.filter((s: unknown) => typeof s === "number" && s >= 1 && s <= 5) : []).concat(stars).slice(-windowSize);
       const average = Math.round((recent.reduce((a: number, s: number) => a + s, 0) / recent.length) * 100) / 100;
-      tx.set(statsRef, { recent, updatedAt: t });
-      if (recent.length >= MIN_RATINGS_PUBLISHED) {
-        tx.update(driverRef, { rating: { average, count: recent.length, windowSize, updatedAt: t } });
+      const total = (typeof statsSnap?.data()?.total === "number" ? (statsSnap!.data()!.total as number) : (Array.isArray(prev) ? prev.length : 0)) + 1;
+      tx.set(statsRef, { recent, total, updatedAt: t });
+      // Publication toutes les 5 nouvelles notes seulement, moyenne à 0,1 près, nombre arrondi à la dizaine inférieure.
+      if (total >= MIN_RATINGS_PUBLISHED && total % MIN_RATINGS_PUBLISHED === 0) {
+        tx.update(driverRef, {
+          rating: { average: Math.round(average * 10) / 10, count: Math.floor(recent.length / 10) * 10, windowSize, updatedAt: t },
+        });
       }
     }
   });

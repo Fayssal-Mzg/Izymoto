@@ -419,8 +419,8 @@ describe("note de la course", () => {
     await rate("r5", { stars: 3 });
     await rate("r6", { stars: 4 });
     const d = (await db().collection("drivers").doc("drv1").get()).data()!;
-    expect(d.rating).toMatchObject({ count: 5, windowSize: 5 });
-    expect(d.rating.average).toBeCloseTo(2.8, 2);
+    // Publication toutes les 5 notes : la 5e a publié (moyenne à 0,1 près, nombre arrondi à la dizaine inférieure), la 6e non.
+    expect(d.rating).toMatchObject({ count: 0, windowSize: 5, average: 3 });
     // Notes individuelles : uniquement dans la collection serveur, jamais sur la fiche du chauffeur.
     expect(d.rating.recent).toBeUndefined();
     expect((await db().collection("driverRatingStats").doc("drv1").get()).data()!.recent).toEqual([4, 2, 1, 3, 4]);

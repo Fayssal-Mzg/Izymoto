@@ -338,6 +338,8 @@ export async function finalizeFromWebhook(pi: Stripe.PaymentIntent, now: Date = 
     const client: ClientContext = { uid, email: authUser?.email ?? (typeof user?.email === "string" ? user.email : null), emailVerified: !!authUser?.emailVerified, user };
     await finalizeCard(client, orderId, q, o, pi, now);
   } catch (err) {
+    // Finalisation concurrente : on laisse remonter pour que le webhook réponde 500 et que Stripe retente.
+    if (err instanceof ClientApiError && err.code === "in_progress") throw err;
     if (!(err instanceof ClientApiError)) console.error("[client/orders] finalisation par webhook :", err);
   }
 }

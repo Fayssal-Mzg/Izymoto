@@ -42,6 +42,7 @@ async function googleJson(url: string, init: RequestInit): Promise<{ ok: boolean
 const text = (v: unknown): string => (typeof v === "string" ? v : "");
 
 export async function autocomplete(
+  uid: string,
   input: unknown,
   sessionToken: unknown,
   near: unknown
@@ -58,7 +59,7 @@ export async function autocomplete(
     center = { lat: near.lat, lng: near.lng };
   }
   const key = mapsKey();
-  await consumeMapsBudget("autocomplete");
+  await consumeMapsBudget("autocomplete", uid);
   const r = await googleJson(AUTOCOMPLETE_URL, {
     method: "POST",
     headers: {
@@ -125,7 +126,7 @@ export function normalizeAddress(formatted: string, postalCode: string | null): 
 
 // `sessionToken` : jeton de la saisie (route details) ; null quand le serveur relit un lieu déjà
 // choisi pour un devis (en général servi par le cache, sinon appel sans session).
-export async function placeDetails(placeId: unknown, sessionToken: unknown, opts: { sessionOptional?: boolean } = {}): Promise<PlaceDetails> {
+export async function placeDetails(placeId: unknown, sessionToken: unknown, opts: { sessionOptional?: boolean; uid: string }): Promise<PlaceDetails> {
   if (typeof placeId !== "string" || !PLACE_ID_RE.test(placeId)) return fail(400, "invalid_request", "Lieu invalide.");
   const withSession = !(opts.sessionOptional && (sessionToken === undefined || sessionToken === null));
   if (withSession && (typeof sessionToken !== "string" || !SESSION_TOKEN_RE.test(sessionToken))) {
@@ -134,7 +135,7 @@ export async function placeDetails(placeId: unknown, sessionToken: unknown, opts
   const hit = detailsCache.get(placeId);
   if (hit) return hit as PlaceDetails;
   const key = mapsKey();
-  await consumeMapsBudget("details");
+  await consumeMapsBudget("details", opts.uid);
   const sessionQuery = withSession ? `&sessionToken=${encodeURIComponent(sessionToken as string)}` : "";
   const r = await googleJson(`${DETAILS_URL}${encodeURIComponent(placeId)}?languageCode=fr&regionCode=FR${sessionQuery}`, {
     method: "GET",

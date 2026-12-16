@@ -23,7 +23,7 @@ export interface PricingConfig {
   driverFeeShareRate: number;
   ratings: { windowSize: number };
   /** Plafond global journalier d'appels Google Maps (autocomplétion, détails, géocodage inverse, itinéraires). */
-  maps: { dailyCap: number };
+  maps: { dailyCap: number; perUserDailyCap: number };
 }
 
 export const DEFAULT_PRICING_CONFIG: PricingConfig = {
@@ -40,7 +40,7 @@ export const DEFAULT_PRICING_CONFIG: PricingConfig = {
   },
   driverFeeShareRate: 0.8,
   ratings: { windowSize: 50 },
-  maps: { dailyCap: 3000 },
+  maps: { dailyCap: 3000, perUserDailyCap: 300 },
 };
 
 export const QUOTE_TTL_SECONDS = 600;
@@ -61,6 +61,7 @@ const BOUNDS = {
   driverFeeShareRate: { min: 0, max: 1 },
   "ratings.windowSize": { min: 1, max: 500, int: true },
   "maps.dailyCap": { min: 0, max: 1_000_000, int: true },
+  "maps.perUserDailyCap": { min: 0, max: 100_000, int: true },
 } satisfies Record<string, Bound>;
 
 type BoundKey = keyof typeof BOUNDS;
@@ -96,7 +97,10 @@ export function sanitizePricingConfig(raw: unknown): PricingConfig {
     },
     driverFeeShareRate: pick(r.driverFeeShareRate, "driverFeeShareRate", d.driverFeeShareRate),
     ratings: { windowSize: pick(rt.windowSize, "ratings.windowSize", d.ratings.windowSize) },
-    maps: { dailyCap: pick(mp.dailyCap, "maps.dailyCap", d.maps.dailyCap) },
+    maps: {
+      dailyCap: pick(mp.dailyCap, "maps.dailyCap", d.maps.dailyCap),
+      perUserDailyCap: pick(mp.perUserDailyCap, "maps.perUserDailyCap", d.maps.perUserDailyCap),
+    },
   };
 }
 
@@ -112,7 +116,7 @@ export function validatePricingPatch(body: unknown): { ok: true; patch: Record<s
       "noShowWaitMinutes", "noShowFeePercent", "noShowMinFeeCents",
     ],
     ratings: ["windowSize"],
-    maps: ["dailyCap"],
+    maps: ["dailyCap", "perUserDailyCap"],
   };
   const top = ["longDistanceKm", "driverFeeShareRate"];
   const has = (o: object, k: string) => Object.hasOwn(o, k);

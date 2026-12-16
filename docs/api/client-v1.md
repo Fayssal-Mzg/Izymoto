@@ -60,11 +60,11 @@ Auth Bearer. Valeurs de `settings/pricing` (défauts dans le code si le document
 (La part chauffeur des frais, 80 %, n'est pas exposée.)
 
 ### `GET /api/admin/settings/pricing` et `PUT /api/admin/settings/pricing`
-Auth admin (`requireAdmin`). `PUT` : corps = objet complet ou partiel (mêmes clés que ci-dessus, plus `driverFeeShareRate` entre 0 et 1, et `maps.dailyCap` : plafond journalier global d'appels Google, entier 0 à 1 000 000) ; valeurs bornées côté serveur (400 `invalid_settings`) ; chaque modification est journalisée (`auditLogs`, `settings.pricing`, avec `before` et `after` des groupes modifiés). Prise en compte sous 60 s.
+Auth admin (`requireAdmin`). `PUT` : corps = objet complet ou partiel (mêmes clés que ci-dessus, plus `driverFeeShareRate` entre 0 et 1, et `maps.dailyCap` : plafond journalier global d'appels Google, entier 0 à 1 000 000, et `maps.perUserDailyCap` : plafond journalier par compte, entier 0 à 100 000, 300 par défaut) ; valeurs bornées côté serveur (400 `invalid_settings`) ; chaque modification est journalisée (`auditLogs`, `settings.pricing`, avec `before` et `after` des groupes modifiés). Prise en compte sous 60 s.
 
 ## 3. Recherche d'adresses (clé Google jamais dans l'appli)
 
-Clé lue côté serveur : `GOOGLE_MAPS_SERVER_API_KEY`, à défaut `GOOGLE_ROUTES_API_KEY`. Absente → **503 `maps_unavailable`**. Plafond **global** journalier d'appels Google (`settings/pricing` → `maps.dailyCap`, 3 000 par défaut, tous comptes confondus, compteur Firestore) : atteint → **503 `maps_unavailable`** jusqu'au lendemain (heure de Paris) ; une réponse servie par le cache n'en consomme pas. Biais Île-de-France (cercle de 50 km autour de Paris, `includedRegionCodes: ["fr"]`). `sessionToken` : chaîne aléatoire de l'appli (8 à 64 caractères `A-Za-z0-9_-`), la même pour toute une saisie (autocomplétion puis détails).
+Clé lue côté serveur : `GOOGLE_MAPS_SERVER_API_KEY`, à défaut `GOOGLE_ROUTES_API_KEY`. Absente → **503 `maps_unavailable`**. Plafond **global** journalier d'appels Google (`settings/pricing` → `maps.dailyCap`, 3 000 par défaut, tous comptes confondus, compteur Firestore) : atteint → **503 `maps_unavailable`** jusqu'au lendemain (heure de Paris). Plafond **par compte** (`maps.perUserDailyCap`, 300 par défaut) : atteint → **429 `daily_limit`** jusqu'au lendemain. Le compteur global est un document unique (pas de répartition en plusieurs documents) ; une réponse servie par le cache n'en consomme pas. Biais Île-de-France (cercle de 50 km autour de Paris, `includedRegionCodes: ["fr"]`). `sessionToken` : chaîne aléatoire de l'appli (8 à 64 caractères `A-Za-z0-9_-`), la même pour toute une saisie (autocomplétion puis détails).
 
 ### `POST /api/client/places/autocomplete`
 ```json
@@ -182,7 +182,7 @@ Corps vide. À appeler **après** la confirmation PaymentSheet (autorisation pos
 
 200 : `{ "bookingId": "card_pi_...", "reservationId": "CMD-ABC123", "status": "searching", "paymentStatus": "authorized" }` (rejouée plus tard, `status` reflète l'état courant de la course, ex. `cancelled`).
 
-Filet de sécurité : si l'appli est fermée après la saisie de la carte sans appeler `finalize`, le webhook Stripe `amount_capturable_updated` de l'intention (`source: client_app`) crée la même réservation par le même chemin idempotent ; un `finalize` ultérieur renvoie cette réservation.
+Filet de sécurité : si l'appli est fermée après la saisie de la carte sans appeler `finalize`, le webhook Stripe `amount_capturable_updated` de l'intention (`source: client_app`) crée la même réservation par le même chemin idempotent ; un `finalize` ultérieur renvoie cette réservation. Si une finalisation est déjà en cours (verrou récent), le webhook répond 500 pour que Stripe retente ; tout autre refus répond 200.
 
 Erreurs : 404 `order_not_found` ; 409 `payment_not_authorized` (`stripeStatus` : l'appli peut réessayer après confirmation), `date_in_past` (empreinte libérée, `holdReleased`), `in_progress` (finalisation concurrente, réessayer), `payment_rejected`, `order_inconsistent`.
 
@@ -250,7 +250,7 @@ Page publique `GET /t/{jeton}` (sans connexion, `noindex`) : moto (modèle, coul
 ```json
 { "stars": 5, "comment": "Parfait" }
 ```
-`stars` entier 1 à 5, `comment` facultatif ≤ 500 caractères. Une seule note par course, course terminée (`completed`) du compte. Le chauffeur ne voit jamais l'auteur ni une note individuelle : seule la moyenne des **N dernières** notes (N = `ratings.windowSize`, 50 par défaut) est écrite sur sa fiche (`drivers/{uid}.rating` : `average`, `count`, `windowSize`), **à partir de 5 notes seulement**. Les notes individuelles restent dans une collection serveur. 200 :
+`stars` entier 1 à 5, `comment` facultatif ≤ 500 caractères. Une seule note par course, course terminée (`completed`) du compte. Le chauffeur ne voit jamais l'auteur ni une note individuelle : seule la moyenne des **N dernières** notes (N = `ratings.windowSize`, 50 par défaut) est écrite sur sa fiche (`drivers/{uid}.rating` : `average`, `count`, `windowSize`), **à partir de 5 notes seulement et mise à jour toutes les 5 nouvelles notes** ; `average` arrondie à 0,1 et `count` arrondi à la dizaine inférieure (0 tant que moins de 10 notes ; afficher « 10+ » pour 10, « 20+ » pour 20…). Les notes individuelles restent dans une collection serveur. 200 :
 ```json
 { "rated": true, "stars": 5, "suggestGoogleReview": true, "googleReviewUrl": "https://g.page/r/Cdn8LqQQF9TKEBM/review" }
 ```

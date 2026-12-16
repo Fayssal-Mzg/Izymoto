@@ -22,13 +22,13 @@ export function routesKey(): string | null {
 }
 
 // null : clé absente ou réponse inutilisable (l'appelant décide : forfait sans itinéraire, ou 503/502).
-export async function computeQuoteRoute(origin: LatLng, destination: LatLng): Promise<{ route: QuoteRoute | null; reason: "no_key" | "failed" | null }> {
+export async function computeQuoteRoute(uid: string, origin: LatLng, destination: LatLng): Promise<{ route: QuoteRoute | null; reason: "no_key" | "failed" | null }> {
   const key = routesKey();
   if (!key) return { route: null, reason: "no_key" };
   const cacheKey = [origin.lat, origin.lng, destination.lat, destination.lng].map((v) => snap(v, 0.001).toFixed(3)).join(",");
   const hit = routeCache.get(cacheKey);
   if (hit) return { route: hit as QuoteRoute, reason: null };
-  await consumeMapsBudget("routes");
+  await consumeMapsBudget("routes", uid);
   let res: Response;
   try {
     res = await fetch(ROUTES_URL, {

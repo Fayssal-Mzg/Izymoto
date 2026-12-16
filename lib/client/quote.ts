@@ -81,7 +81,7 @@ async function resolvePoint(uid: string, ref: PointRef, now: Date): Promise<Poin
     }
     return { address: String(d.address), lat: d.lat, lng: d.lng };
   }
-  const p = await placeDetails(ref.placeId, null, { sessionOptional: true });
+  const p = await placeDetails(ref.placeId, null, { sessionOptional: true, uid });
   return { address: p.address, lat: p.lat, lng: p.lng };
 }
 
@@ -222,7 +222,7 @@ export async function createQuote(uid: string, req: QuoteRequest, config: Pricin
     return fail(400, "address_mismatch", "L'adresse ne correspond pas à sa position. Veuillez la sélectionner à nouveau.");
   }
 
-  const { route, reason } = await computeQuoteRoute(origin, destination);
+  const { route, reason } = await computeQuoteRoute(uid, origin, destination);
   const forfaitPrice = computeClientPrice({ depart: departPoint.address, arrivee: arriveePoint.address, distanceKm: null, departureAt: departure.at }, config, now);
   let distanceKm: number | null = null;
   if (forfaitPrice.horsForfait) {

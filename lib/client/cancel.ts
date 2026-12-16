@@ -112,6 +112,9 @@ export type Actor = { kind: "client"; uid: string } | { kind: "driver_no_show"; 
 const NO_SHOW_LOCATION_MAX_AGE_MS = 2 * 60_000;
 const NO_SHOW_MAX_DISTANCE_M = 300;
 const UNSUPPORTED_PAYMENT = new Set(["captured"]);
+// Montant réellement débité du portefeuille (repli : le prix de la course).
+const refundableCents = (b: DocumentData, total: number): number =>
+  typeof b.walletAmountCents === "number" && Number.isFinite(b.walletAmountCents) && b.walletAmountCents > 0 ? Math.round(b.walletAmountCents) : total;
 const SETTLED = new Set(["captured", "released", "none", "refunded_wallet", "refunded_company", "fee_uncollected"]);
 
 export async function cancelRide(
@@ -271,7 +274,7 @@ export async function settlePayment(bookingId: string, now: Date = new Date()): 
     }
     if (b.paymentStatus === "paid_wallet" && b.paidBy === "company" && typeof b.companyId === "string" && b.companyId) {
       // Course payée par l'entreprise : le solde de la société et le budget du membre sont recrédités.
-      const refund = total - fee;
+      const refund = refundableCents(b, total) - fee;
       if (refund > 0) {
         await refundCompanyWalletForBooking({
           companyId: b.companyId, memberUid: String(b.actorUid ?? b.userId), amountCents: refund, bookingId,
@@ -283,7 +286,7 @@ export async function settlePayment(bookingId: string, now: Date = new Date()): 
       return await mark("refunded_company", { walletRefundedCents: Math.max(0, refund) });
     }
     if (b.paymentStatus === "paid_wallet" && typeof b.userId === "string") {
-      const refund = total - fee;
+      const refund = refundableCents(b, total) - fee;
       if (refund > 0) {
         await refundWalletForBooking({
           userId: b.userId, amountCents: refund, bookingId, refundEventId: `cancel_refund_${bookingId}`,

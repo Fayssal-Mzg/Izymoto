@@ -34,10 +34,10 @@ type Comp = { long_name?: string; types?: string[] };
 const part = (c: Comp[], t: string) => c.find((x) => x.types?.includes(t))?.long_name ?? "";
 
 export async function reverseGeocode(uid: string, latRaw: string | null, lngRaw: string | null, nowMs: number = Date.now()): Promise<ReversePlace & { reverseId: string }> {
-  return withReference(uid, await reverseLookup(latRaw, lngRaw), nowMs);
+  return withReference(uid, await reverseLookup(uid, latRaw, lngRaw), nowMs);
 }
 
-async function reverseLookup(latRaw: string | null, lngRaw: string | null): Promise<ReversePlace> {
+async function reverseLookup(uid: string, latRaw: string | null, lngRaw: string | null): Promise<ReversePlace> {
   const point = { lat: Number(latRaw), lng: Number(lngRaw) };
   if (latRaw === null || lngRaw === null || latRaw === "" || lngRaw === "" || !isValidLatLng(point)) {
     return fail(400, "invalid_request", "Position invalide.");
@@ -47,7 +47,7 @@ async function reverseLookup(latRaw: string | null, lngRaw: string | null): Prom
   const hit = reverseCache.get(cacheKey);
   if (hit) return hit as ReversePlace;
   const key = mapsKey();
-  await consumeMapsBudget("reverse");
+  await consumeMapsBudget("reverse", uid);
   let json: { status?: string; results?: Array<{ address_components?: Comp[]; geometry?: { location?: { lat?: number; lng?: number } } }> } | null;
   try {
     const res = await fetch(`${URL_BASE}?latlng=${point.lat},${point.lng}&language=fr&region=fr&result_type=street_address|premise|route&key=${encodeURIComponent(key)}`, {

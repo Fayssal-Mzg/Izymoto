@@ -6,9 +6,9 @@ export const dynamic = "force-dynamic";
 // POST /api/client/places/details { placeId, sessionToken } : adresse normalisée et coordonnées.
 export const POST = clientRoute(
   "client/places/details",
-  async ({ request }) => {
+  async ({ request, client }) => {
     const body = await readJsonObject(request);
-    return { place: await placeDetails(body.placeId, body.sessionToken) };
+    return { place: await placeDetails(body.placeId, body.sessionToken, { uid: client.uid }) };
   },
   { rate: { bucket: "details", max: 30 } }
 );

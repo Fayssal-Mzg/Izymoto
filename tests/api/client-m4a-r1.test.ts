@@ -115,6 +115,15 @@ describe("course payée par l'entreprise : annulation et client absent", () => {
     expect((await db().collection("companies").doc("co1").get()).data()!.walletBalanceCents).toBe(10_000);
     expect(stripeMock.paymentIntents.capture).not.toHaveBeenCalled();
   });
+  it("remboursement calculé sur walletAmountCents quand il existe (repli : prix)", async () => {
+    const c = await mkClient("c");
+    await company(0);
+    await member(c.uid, 10_000);
+    await assigned(c, "co_w", { ...paid, actorUid: c.uid, paymentId: null, walletAmountCents: 6000, driverAcceptedAt: ts(now() - 8 * MIN) });
+    const r = await json(await call(cancelRoute, c, {}, "POST", { id: "co_w" }));
+    expect(r).toMatchObject({ feeCents: 1000, paymentOutcome: "refunded_company" });
+    expect((await db().collection("walletTransactions").doc("cancel_refund_company_co_w").get()).data()!.amountCents).toBe(5000);
+  });
   it("période de budget différente : le solde est recrédité, le budget du mois courant n'est pas touché", async () => {
     const c = await mkClient("c");
     await company(0);
@@ -213,6 +222,22 @@ describe("clé Stripe de production refusée hors production (D-034)", () => {
   });
 });
 
+describe("webhook : finalisation en cours (verrou récent)", () => {
+  it("in_progress -> 500 pour que Stripe retente ; autres refus -> 200", async () => {
+    const c = await mkClient("c");
+    const { o } = await ordered(c);
+    fake.authorize(o.paymentIntentId);
+    const pi = fake.store[o.paymentIntentId];
+    await db().collection("paymentClaims").doc(o.paymentIntentId).set({
+      userId: c.uid, kind: "card", state: "finalizing", requestId: "x", leaseUntil: Timestamp.fromMillis(Date.now() + 60_000), createdAt: Timestamp.now(), updatedAt: Timestamp.now(),
+    });
+    const ev = (p: any) => ({ id: `evt_ip_${p.id}`, type: "payment_intent.amount_capturable_updated", data: { object: p } });
+    expect((await webhook(ev(pi))).status).toBe(500);
+    expect((await webhook(ev({ ...pi, amount: 100 }))).status).toBe(200);
+    expect((await db().collection("bookings").get()).size).toBe(0);
+  });
+});
+
 describe("Google Maps : plafond global journalier et limites de débit Firestore", () => {
   const ac = (c: TestClient, input = "12 rue de rivoli") => call(autocompleteRoute, c, { input, sessionToken: "session-abcdef12" });
   const AUTO = () => new Response(JSON.stringify({ suggestions: [] }), { status: 200 });
@@ -228,15 +253,34 @@ describe("Google Maps : plafond global journalier et limites de débit Firestore
     expect(r.status).toBe(503);
     expect((await r.json()).code).toBe("maps_unavailable");
     expect(google.calls.length).toBe(3);
-    const usage = await db().collection("clientMapsUsage").get();
-    expect(usage.size).toBe(1);
-    expect(usage.docs[0].data().count).toBe(3);
-    expect(usage.docs[0].data().expiresAt).toBeTruthy();
+    const usage = (await db().collection("clientMapsUsage").get()).docs.filter((d) => d.data().uid === undefined);
+    expect(usage.length).toBe(1);
+    expect(usage[0].data().count).toBe(3);
+    expect(usage[0].data().expiresAt).toBeTruthy();
     // Lieu servi par le cache : ni appel Google ni consommation (même plafond atteint).
     const { detailsCache } = await import("@/lib/client/mapsCache");
     detailsCache.set("ChIJcacheplace1", { placeId: "ChIJcacheplace1", name: "X", address: "1 Rue A, 75001 Paris", lat: 48.86, lng: 2.34, postalCode: "75001" });
     expect((await call(detailsRoute, a, { placeId: "ChIJcacheplace1", sessionToken: "session-abcdef12" })).status).toBe(200);
     expect(google.calls.length).toBe(3);
+  });
+  it("plafond par compte : 429 daily_limit pour ce compte seulement, compteur par compte", async () => {
+    googleHandler = () => AUTO();
+    await db().collection("settings").doc("pricing").set({ maps: { perUserDailyCap: 2 } });
+    const a = await mkClient("a");
+    const b = await mkClient("b");
+    expect((await ac(a)).status).toBe(200);
+    expect((await ac(a, "10 rue de rivoli")).status).toBe(200);
+    const r = await ac(a, "11 rue de rivoli");
+    expect(r.status).toBe(429);
+    expect((await r.json()).code).toBe("daily_limit");
+    expect((await ac(b)).status).toBe(200);
+    expect(google.calls.length).toBe(3);
+    const mine = (await db().collection("clientMapsUsage").where("uid", "==", a.uid).get()).docs;
+    expect(mine.length).toBe(1);
+    expect(mine[0].data().count).toBe(2);
+    const { validatePricingPatch } = await import("@/lib/client/pricingConfig");
+    expect(validatePricingPatch({ maps: { perUserDailyCap: 300 } }).ok).toBe(true);
+    expect(validatePricingPatch({ maps: { perUserDailyCap: -1 } }).ok).toBe(false);
   });
   it("plafond paramétrable par l'administrateur (0 = tout coupé), valeur hors bornes refusée", async () => {
     const { validatePricingPatch } = await import("@/lib/client/pricingConfig");
