@@ -1,12 +1,17 @@
-// Le module Android de @stripe/stripe-react-native déclare en compileOnly une dépendance (push provisioning)
-// qui tire play-services-tapandpay, non publié : l'analyse lint « vital » de la compilation release échoue à la
-// résoudre. On retire cette analyse de la compilation release (elle ne change rien à l'APK produit).
-const { withAppBuildGradle } = require("@expo/config-plugins");
+// @stripe/stripe-react-native déclare en compileOnly le module « push provisioning » (cartes Issuing), qui tire
+// play-services-tapandpay, non publié, et dont les classes sont absentes à l'exécution. Deux effets sur la
+// compilation release, neutralisés ici sans changer le comportement de l'appli (fonction non utilisée) :
+// 1. l'analyse lint « vital » ne peut pas résoudre la dépendance → retirée de la compilation release ;
+// 2. R8 signale les classes manquantes → règle -dontwarn limitée à ce paquet.
+const fs = require("fs");
+const path = require("path");
+const { withAppBuildGradle, withDangerousMod } = require("@expo/config-plugins");
 
 const MARKER = "// izymoto: release lint vital disabled";
+const PROGUARD_RULE = "-dontwarn com.stripe.android.pushProvisioning.**";
 
 module.exports = function withReleaseLintDisabled(config) {
-  return withAppBuildGradle(config, (cfg) => {
+  config = withAppBuildGradle(config, (cfg) => {
     const src = cfg.modResults.contents;
     if (!src.includes(MARKER)) {
       cfg.modResults.contents = src.replace(
@@ -16,4 +21,15 @@ module.exports = function withReleaseLintDisabled(config) {
     }
     return cfg;
   });
+  return withDangerousMod(config, [
+    "android",
+    async (cfg) => {
+      const file = path.join(cfg.modRequest.platformProjectRoot, "app", "proguard-rules.pro");
+      const current = fs.existsSync(file) ? fs.readFileSync(file, "utf8") : "";
+      if (!current.includes(PROGUARD_RULE)) {
+        fs.writeFileSync(file, `${current.trimEnd()}\n\n# izymoto: Stripe push provisioning non embarqué\n${PROGUARD_RULE}\n`);
+      }
+      return cfg;
+    },
+  ]);
 };

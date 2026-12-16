@@ -90,11 +90,10 @@ describe("profil client M4b1 contre les règles", () => {
     await assertFails(ref(UID_NEW).update({ uid: "autre" }));
   });
 
-  // CONSTAT (pas un défaut de l'appli) : les règles acceptent role "driver" à la création ET le passage client -> driver
-  // sur son propre profil. C'est voulu pour l'inscription chauffeur (fiche drivers/{uid} « pending », validée par admin) ;
-  // l'accès chauffeur réel dépend de drivers/{uid}.status, pas de users.role. On documente le comportement actuel.
-  it("CONSTAT : les règles acceptent role driver créé directement par un client", async () => {
-    await assertSucceeds(ref(UID_NEW).set({ ...newProfile(), role: "driver" }));
+  // D-030 : role "driver" n'est accepté que si la fiche drivers/{uid} existe après l'écriture (inscription chauffeur
+  // en un seul lot). Un client ne peut donc plus se créer directement un profil chauffeur.
+  it("role driver créé directement par un client, sans fiche chauffeur : refusé (D-030)", async () => {
+    await assertFails(ref(UID_NEW).set({ ...newProfile(), role: "driver" }));
   });
 
   it("rôle inconnu à la création (admin, superuser) : refusé", async () => {
