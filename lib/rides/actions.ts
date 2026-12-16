@@ -9,7 +9,7 @@ import {
   syncRideTrackingInTx,
   trackingOpensAtFor,
 } from "@/lib/rides/location";
-import { notifyDriverRideCancelled, notifyRideAvailable, notifyRideStatus } from "@/lib/push/events";
+import { notifyClientRideCancelled, notifyDriverRideCancelled, notifyRideAvailable, notifyRideStatus } from "@/lib/push/events";
 import { driverCancellationOf } from "@/lib/rides/cancellation";
 
 // Actions du chauffeur sur une course (lot 2.1) : exécutées par le serveur, en
@@ -210,8 +210,10 @@ export async function adminSetBookingStatus(
   const db = getAdminFirestore();
   const ref = db.collection("bookings").doc(bookingId as string);
   let cancelled: { driverUid: string; booking: DocumentData } | null = null;
+  let clientCancelled: DocumentData | null = null;
   await db.runTransaction(async (tx) => {
     cancelled = null; // nouvelle tentative après contention : repartir de zéro
+    clientCancelled = null;
     const snap = await tx.get(ref);
     const b = snap.data();
     if (!b) return fail(404, "NOT_FOUND", "Réservation introuvable.");
@@ -233,6 +235,7 @@ export async function adminSetBookingStatus(
     syncRideTrackingInTx(tx, ref.id, b, { ...b, ...changes });
     const driverUid = driverCancellationOf(b, { ...b, ...changes });
     if (driverUid) cancelled = { driverUid, booking: { ...b, ...changes } };
+    if (status === "cancelled" && b.status !== "cancelled") clientCancelled = { ...b, ...changes };
     audit(tx, {
       actorUid: adminUid,
       actorRole: "admin",
@@ -246,6 +249,8 @@ export async function adminSetBookingStatus(
     const c = cancelled as { driverUid: string; booking: DocumentData };
     await notifyDriverRideCancelled(bookingId as string, c.driverUid, c.booking);
   }
+  // M4a : le client de l'appli est prévenu de l'annulation (aucun effet pour un compte sans appareil).
+  if (clientCancelled) await notifyClientRideCancelled(bookingId as string, clientCancelled as DocumentData);
 }
 
 export async function adminDeleteBooking(adminUid: string, bookingId: unknown): Promise<void> {

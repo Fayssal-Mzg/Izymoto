@@ -1,0 +1,51 @@
+import { Timestamp } from "firebase-admin/firestore";
+import { getAdminFirestore } from "@/lib/firebase/admin-server";
+import { fail } from "@/lib/client/route";
+import { getPricingConfig, GOOGLE_REVIEW_URL } from "@/lib/client/pricingConfig";
+import { clientStatusOf, ownBooking } from "@/lib/client/rides";
+
+// Note d'une course (lot M4a, D-028) : 1 à 5 étoiles, commentaire facultatif, une seule note par
+// course terminée. `ratings/{bookingId}` (Admin SDK ; lecture admin par règle) garde l'auteur ;
+// le chauffeur ne reçoit que la moyenne des N dernières notes (`drivers/{uid}.rating`), sans
+// auteur ni commentaire.
+
+export interface RatingResult {
+  rated: true;
+  stars: number;
+  suggestGoogleReview: boolean;
+  googleReviewUrl: string | null;
+}
+
+export async function rateRide(uid: string, idRaw: unknown, body: Record<string, unknown>, now: Date = new Date()): Promise<RatingResult> {
+  const stars = body.stars;
+  if (typeof stars !== "number" || !Number.isInteger(stars) || stars < 1 || stars > 5) {
+    return fail(400, "invalid_request", "La note doit être un entier de 1 à 5.");
+  }
+  let comment: string | null = null;
+  if (body.comment !== undefined && body.comment !== null) {
+    if (typeof body.comment !== "string" || body.comment.length > 500) return fail(400, "invalid_request", "Commentaire trop long (500 caractères au plus).");
+    comment = body.comment.trim() || null;
+  }
+  const { id, b } = await ownBooking(uid, idRaw);
+  if (clientStatusOf(b) !== "completed") return fail(409, "not_completed", "Vous pourrez noter la course une fois terminée.");
+  const config = await getPricingConfig(now.getTime());
+  const windowSize = config.ratings.windowSize;
+  const db = getAdminFirestore();
+  const ratingRef = db.collection("ratings").doc(id);
+  const driverId = typeof b.driverId === "string" && b.driverId ? b.driverId : null;
+  const driverRef = driverId ? db.collection("drivers").doc(driverId) : null;
+
+  await db.runTransaction(async (tx) => {
+    const [existing, driverSnap] = await Promise.all([tx.get(ratingRef), driverRef ? tx.get(driverRef) : Promise.resolve(null)]);
+    if (existing.exists) return fail(409, "already_rated", "Vous avez déjà noté cette course.");
+    const t = Timestamp.fromDate(now);
+    tx.create(ratingRef, { bookingId: id, driverId, userId: uid, stars, comment, createdAt: t });
+    if (driverRef && driverSnap?.exists) {
+      const prev = driverSnap.data()?.rating?.recent;
+      const recent = (Array.isArray(prev) ? prev.filter((s: unknown) => typeof s === "number" && s >= 1 && s <= 5) : []).concat(stars).slice(-windowSize);
+      const average = Math.round((recent.reduce((a: number, s: number) => a + s, 0) / recent.length) * 100) / 100;
+      tx.update(driverRef, { rating: { average, count: recent.length, windowSize, recent, updatedAt: t } });
+    }
+  });
+  return { rated: true, stars, suggestGoogleReview: stars === 5, googleReviewUrl: stars === 5 ? GOOGLE_REVIEW_URL : null };
+}
