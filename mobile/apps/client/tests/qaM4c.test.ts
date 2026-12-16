@@ -95,7 +95,8 @@ describe("réponses serveur piégées : devis", () => {
   });
   it("commande : secrets de paiement jamais conservés, type d'intention replié sur « payment »", () => {
     const o = parseOrderStarted({ orderId: "o", intentType: "weird", clientSecret: "pi_secret", ephemeralKeySecret: "ek", customerId: "cus", totalCents: 100, holdScheduledFor: 5 });
-    expect(o).toEqual({ orderId: "o", intentType: "payment", totalCents: 100, holdScheduledFor: null });
+    expect(o).toEqual({ orderId: "o", intentType: "payment", totalCents: 100, holdScheduledFor: null, payment: { clientSecret: "pi_secret", customerId: "cus", ephemeralKeySecret: "ek" } });
+    expect(parseOrderStarted({ orderId: "o", intentType: "payment", totalCents: 100 }).payment).toBeNull();
     expect(() => parseOrderStarted({ orderId: "o", intentType: "payment", totalCents: -1 })).toThrow(ClientApiError);
     expect(() => parseOrderStarted({ orderId: 5, totalCents: 1 })).toThrow(ClientApiError);
   });

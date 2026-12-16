@@ -15,3 +15,7 @@ export const SUPPORT_EMAIL = "contact@izymoto.com";
 // Clé locale : écran d'explication de la position déjà vu (appareil). Ne mémorise jamais d'autorisation :
 // l'état réel vient toujours du système.
 export const LOCATION_INTRO_KEY = "izymoto.client.location.intro.seen";
+
+// Clé locale (par compte) : identifiant de la commande dont le paiement est en cours ; sert à relancer `finalize`
+// si l'appli est fermée entre la confirmation du paiement et la création de la réservation. Rien d'autre n'est stocké.
+export const PENDING_ORDER_KEY = "izymoto.client.pending-order.";

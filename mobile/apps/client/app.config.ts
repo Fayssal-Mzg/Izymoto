@@ -1,5 +1,5 @@
 import type { ConfigContext, ExpoConfig } from "expo/config";
-import { assertVariantConfig, resolveAppVariant } from "./config-guard";
+import { assertVariantConfig, resolveAppVariant, stripeKeyProblems } from "./config-guard";
 
 // Configuration de l'appli Client (M4b1, D-018, D-029). Aucune valeur propre à un compte n'est écrite
 // ici : identifiant de projet EAS, identifiants Google, etc. viennent de variables d'environnement
@@ -27,6 +27,7 @@ const REQUIRED_FOR_PRODUCTION = [
   "EXPO_PUBLIC_FIREBASE_APP_ID",
   "EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID",
   "EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID",
+  "EXPO_PUBLIC_STRIPE_PUBLISHABLE_KEY",
 ];
 
 export default ({ config }: ConfigContext): ExpoConfig => {
@@ -41,6 +42,9 @@ export default ({ config }: ConfigContext): ExpoConfig => {
     authDomain: process.env.EXPO_PUBLIC_FIREBASE_AUTH_DOMAIN,
     storageBucket: process.env.EXPO_PUBLIC_FIREBASE_STORAGE_BUCKET,
   });
+  // Clé publiable Stripe : pk_live_ refusée hors variante prod (le même contrôle est refait au lancement de l'appli).
+  const stripeProblems = stripeKeyProblems({ variant, publishableKey: process.env.EXPO_PUBLIC_STRIPE_PUBLISHABLE_KEY });
+  if (stripeProblems.length > 0) throw new Error(`Configuration refusée : ${stripeProblems.join(" ; ")}.`);
   const staging = variant === "staging";
   const googleMapsAndroidKey = process.env.GOOGLE_MAPS_ANDROID_API_KEY?.trim() || undefined;
 
@@ -163,6 +167,8 @@ export default ({ config }: ConfigContext): ExpoConfig => {
       "@react-native-firebase/auth",
       "expo-apple-authentication",
       "expo-notifications",
+      // Paiement (M4d) : Google Pay activé (Android). Apple Pay plus tard (D-034) : aucun merchantIdentifier iOS.
+      ["@stripe/stripe-react-native", { enableGooglePay: true }],
       // Position au premier plan seulement (« pendant l'utilisation »), pour localiser le client au départ.
       // Aucune permission « toujours », aucun mode d'arrière-plan, aucun service de premier plan.
       [

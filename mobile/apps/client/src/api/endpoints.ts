@@ -2,6 +2,7 @@ import type { ClientApi } from "./client";
 import { ClientApiError } from "./errors";
 import {
   parseConfigSavedMax,
+  parseOrderFinalized,
   parseOrderStarted,
   parsePlaceDetails,
   parseReversePlace,
@@ -10,6 +11,7 @@ import {
   parseSavedPlaces,
   parseSuggestions,
   readPlaceRef,
+  type OrderFinalized,
   type OrderStarted,
   type Quote,
   type QuoteWhen,
@@ -56,6 +58,12 @@ export function endpoints(api: ClientApi) {
       if (input.note) body.note = input.note;
       if (input.luggage) body.luggage = input.luggage;
       return parseOrderStarted(await api.request("POST", "/api/client/orders", { body }));
+    },
+
+    /** Après la confirmation de la PaymentSheet : crée la réservation si le paiement est autorisé (idempotent, corps vide). */
+    async finalizeOrder(orderId: string): Promise<OrderFinalized> {
+      if (!/^[A-Za-z0-9_-]{1,100}$/.test(orderId)) throw new Error("Identifiant de commande invalide.");
+      return parseOrderFinalized(await api.request("POST", `/api/client/orders/${orderId}/finalize`, { body: {} }));
     },
 
     /**

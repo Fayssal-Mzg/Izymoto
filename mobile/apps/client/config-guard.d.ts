@@ -17,3 +17,5 @@ export interface VariantGuardInput extends GuardInput {
 export function resolveAppVariant(input: { variant?: string | null; profile?: string | null }): AppVariant;
 export function variantConfigProblems(input: VariantGuardInput): string[];
 export function assertVariantConfig(input: VariantGuardInput): void;
+
+export function stripeKeyProblems(input: { variant: string | null | undefined; publishableKey: string | null | undefined }): string[];
