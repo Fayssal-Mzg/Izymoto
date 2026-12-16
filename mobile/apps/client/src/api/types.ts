@@ -59,14 +59,30 @@ export interface Quote {
 }
 
 /**
- * Commande créée (étape avant paiement). Les secrets de paiement (clientSecret, clé éphémère) sont volontairement
- * NON conservés ici : le lot M4d (PaymentSheet) les lira lui-même.
+ * Paramètres de la PaymentSheet (M4d). Secrets de courte durée : gardés en mémoire le temps de l'ouverture de la
+ * feuille, jamais stockés, jamais journalisés, jamais copiés dans une erreur ou un message.
  */
+export interface PaymentParams {
+  clientSecret: string;
+  customerId: string;
+  ephemeralKeySecret: string;
+}
+
+/** Commande créée (étape avant paiement). `payment` est null si le serveur n'a pas fourni les paramètres de paiement. */
 export interface OrderStarted {
   orderId: string;
   intentType: "payment" | "setup";
   totalCents: number;
   holdScheduledFor: string | null;
+  payment: PaymentParams | null;
+}
+
+/** Réponse de `POST /api/client/orders/{id}/finalize`. */
+export interface OrderFinalized {
+  bookingId: string;
+  reservationId: string;
+  status: string;
+  paymentStatus: string;
 }
 
 export type SavedPlaceKind = "home" | "work" | "other";
@@ -160,14 +176,28 @@ export function parseQuote(raw: unknown): Quote {
   };
 }
 
+const nonEmpty = (v: unknown): v is string => typeof v === "string" && v.length > 0 && v.length <= 500;
+
 export function parseOrderStarted(raw: unknown): OrderStarted {
   const o = rec(raw);
+  const payment =
+    nonEmpty(o.clientSecret) && nonEmpty(o.customerId) && nonEmpty(o.ephemeralKeySecret)
+      ? { clientSecret: o.clientSecret, customerId: o.customerId, ephemeralKeySecret: o.ephemeralKeySecret }
+      : null;
   return {
     orderId: str(o.orderId),
     intentType: o.intentType === "setup" ? "setup" : "payment",
     totalCents: cents(o.totalCents),
     holdScheduledFor: typeof o.holdScheduledFor === "string" ? o.holdScheduledFor : null,
+    payment,
   };
+}
+
+export function parseOrderFinalized(raw: unknown): OrderFinalized {
+  const o = rec(raw);
+  // Identifiants vides refusés : « confirmé » sans réservation ferait perdre l'identifiant de commande en attente.
+  const id = (v: unknown): string => (typeof v === "string" && v.length > 0 && v.length <= 200 ? v : bad());
+  return { bookingId: id(o.bookingId), reservationId: id(o.reservationId), status: str(o.status), paymentStatus: str(o.paymentStatus) };
 }
 
 const KINDS: SavedPlaceKind[] = ["home", "work", "other"];

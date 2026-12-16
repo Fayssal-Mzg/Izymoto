@@ -65,8 +65,8 @@ describe("client API : requêtes", () => {
     const { fetchImpl, calls } = mockFetch(200, { orderId: "o-1", intentType: "payment", clientSecret: "pi_secret", ephemeralKeySecret: "ek", customerId: "cus", totalCents: 7600, holdScheduledFor: null });
     const order = await endpoints(api(fetchImpl)).order({ quoteId: "q-1", expectedTotalCents: 7600, luggage: 2, note: "Interphone 3B" });
     expect(JSON.parse(calls[0]!.init.body!)).toEqual({ quoteId: "q-1", expectedTotalCents: 7600, luggage: 2, note: "Interphone 3B" });
-    // Les secrets de paiement ne sont pas conservés (M4d les lira lui-même).
-    expect(JSON.stringify(order)).not.toMatch(/secret|ek|cus/);
+    // M4d : les paramètres de la PaymentSheet sont lus (en mémoire seulement), aucun autre champ n'est ajouté.
+    expect(order.payment).toEqual({ clientSecret: "pi_secret", customerId: "cus", ephemeralKeySecret: "ek" });
   });
   it("chemin hors /api/client refusé, identifiant de lieu suspect refusé", async () => {
     const { fetchImpl } = mockFetch(200, {});

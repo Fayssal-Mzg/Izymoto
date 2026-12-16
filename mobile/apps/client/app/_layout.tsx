@@ -18,7 +18,14 @@ import {
   shouldResync,
 } from "@izymoto/shared";
 import { getApp } from "@react-native-firebase/app";
-import { variantConfigProblems } from "../config-guard";
+import { StripeProvider } from "@stripe/stripe-react-native";
+import { stripeKeyProblems, variantConfigProblems } from "../config-guard";
+import { clientApi } from "../src/api/instance";
+import { finalizePending } from "../src/payment/finalize";
+import { setLastBooking } from "../src/payment/lastBooking";
+import { pendingStoreForCurrentUser } from "../src/payment/useCheckout";
+import { STRIPE_PUBLISHABLE_KEY } from "../src/payment/stripeConfig";
+import { clearDraft } from "../src/trip/draft";
 import { nativeFirebaseProblems } from "../src/nativeFirebaseGuard";
 import { SessionProvider, useSession } from "../src/session";
 import { configureClientNotifications } from "../src/notifications";
@@ -44,6 +51,25 @@ function Bootstrap() {
   const user = session.status === "ready" ? session.user : null;
   const phoneUnverified = session.status === "ready" && session.gate.kind === "active" && !session.gate.phoneVerified;
   const phonePromptedFor = useRef<string | null>(null);
+  const resumedFor = useRef<string | null>(null);
+
+  // Reprise du paiement (M4d) : si l'appli a été fermée entre la confirmation du paiement et la création de la
+  // réservation, `finalize` est relancé une fois par compte et par lancement (idempotent ; le webhook du serveur fait
+  // aussi le travail). Une commande jamais autorisée est simplement abandonnée, sans rien afficher.
+  useEffect(() => {
+    if (!active || !user || resumedFor.current === user.uid) return;
+    resumedFor.current = user.uid;
+    const store = pendingStoreForCurrentUser();
+    if (!store) return;
+    void finalizePending({ readPending: () => store.read(), clearPending: () => store.clear(), finalize: (id) => clientApi.finalizeOrder(id) }, "resume")
+      .then((result) => {
+        if (result.kind !== "done") return;
+        setLastBooking(result.reservationId);
+        clearDraft();
+        router.push("/recherche-chauffeur");
+      })
+      .catch((error) => console.warn("Reprise du paiement impossible", error));
+  }, [active, user, router]);
 
   // Téléphone non vérifié : écran de vérification par SMS proposé une fois par compte et par lancement (« Plus tard »
   // possible ; la vérification est de toute façon exigée avant la première commande). Ouvert AVANT l'explication des
@@ -169,7 +195,8 @@ function RootStack() {
           <Stack.Screen name="index" options={{ headerShown: false }} />
           <Stack.Screen name="recherche" options={{ title: "Recherche" }} />
           <Stack.Screen name="proposition" options={{ title: "Votre course" }} />
-          <Stack.Screen name="paiement" options={{ title: "Paiement" }} />
+          <Stack.Screen name="paiement" options={{ title: "Paiement", headerBackVisible: false, gestureEnabled: false }} />
+          <Stack.Screen name="recherche-chauffeur" options={{ title: "Votre course", headerBackVisible: false, gestureEnabled: false }} />
           <Stack.Screen name="mes-courses" options={{ title: "Mes courses" }} />
           <Stack.Screen name="lieux" options={{ title: "Lieux" }} />
           <Stack.Screen name="permission-position" options={{ title: "Position", presentation: "modal", headerBackVisible: false }} />
@@ -210,6 +237,8 @@ export default function RootLayout() {
     nativeProjectId = undefined;
   }
   if (missing.length === 0) forbidden.push(...nativeFirebaseProblems(nativeProjectId, firebaseConfig.projectId));
+  // Clé Stripe de production (pk_live_) refusée hors variante prod ; toute valeur qui n'est pas une clé publiable aussi.
+  forbidden.push(...stripeKeyProblems({ variant: extra?.appVariant, publishableKey: STRIPE_PUBLISHABLE_KEY }));
   if (forbidden.length > 0) {
     return (
       <Screen>
@@ -228,9 +257,12 @@ export default function RootLayout() {
       </Screen>
     );
   }
-  return (
+  const app = (
     <SessionProvider>
       <RootStack />
     </SessionProvider>
   );
+  // Sans clé publiable (développement), pas de Stripe : le paiement annonce alors qu'il est indisponible.
+  // Apple Pay plus tard (D-034) : aucun merchantIdentifier.
+  return STRIPE_PUBLISHABLE_KEY ? <StripeProvider publishableKey={STRIPE_PUBLISHABLE_KEY}>{app}</StripeProvider> : app;
 }

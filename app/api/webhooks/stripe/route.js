@@ -13,7 +13,7 @@ import { sendReviewRequestEmail } from "@/lib/emails/reviewRequestEmail";
 import { recordAuthorizedHold } from "@/lib/payments/deferredHold";
 import { refreshRidePoolSafe } from "@/lib/rides/pool";
 import { notifyClientRideCancelled, notifyRidesAvailable } from "@/lib/push/events";
-import { finalizeFromWebhook } from "@/lib/client/orders";
+import { finalizeFromWebhook, finalizeSetupFromWebhook } from "@/lib/client/orders";
 import { liveStripeKeyOutsideProduction } from "@/lib/client/route";
 
 // Webhook Stripe — source unique de vérité pour les transitions de statut.
@@ -372,6 +372,18 @@ export async function POST(request) {
         await refundHybridBookings(bookings, event.id);
         break;
       }
+
+      // M4d : carte enregistrée de l'appli Client (départ à 5 jours ou plus) confirmée sans appel à `finalize`
+      // (appli fermée pendant le 3-D Secure). Aucun effet sur les autres intentions de configuration.
+      case "setup_intent.succeeded":
+        if (obj?.metadata?.source === "client_app") {
+          if (liveStripeKeyOutsideProduction()) {
+            console.error("[stripe-webhook] clé Stripe de production refusée hors production : intention de l'appli ignorée.");
+            break;
+          }
+          await finalizeSetupFromWebhook(obj);
+        }
+        break;
 
       default:
         // évent ignoré (on ne s'abonne pas à tout)

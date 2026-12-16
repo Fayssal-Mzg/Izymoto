@@ -2,14 +2,13 @@ import { useEffect, useMemo, useState } from "react";
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View } from "react-native";
 import { Redirect, useRouter } from "expo-router";
 import type { TripPoint } from "../src/api/types";
-import { ClientApiError, describeApiError, isStaleQuoteError } from "../src/api/errors";
-import { clientApi } from "../src/api/instance";
 import { BigButton } from "../src/components/BigButton";
 import { BottomSheet } from "../src/components/BottomSheet";
 import { RouteMap } from "../src/components/RouteMap";
 import { Segmented } from "../src/components/Segmented";
 import { ShortcutChip } from "../src/components/ShortcutChip";
 import { Stepper } from "../src/components/Stepper";
+import { useCheckout } from "../src/payment/useCheckout";
 import { draftReady } from "../src/trip/draft";
 import { formatCents, formatDistance, formatDuration } from "../src/trip/format";
 import { useDraft } from "../src/trip/hooks";
@@ -22,8 +21,8 @@ const MAX_NOTE = 500;
 const MAX_LUGGAGE = 5;
 
 // Proposition (M4c) : itinéraire, PRIX FERME calculé par le serveur, durée, « Maintenant / Plus tard », options
-// repliées, un seul gros bouton. « Commander » demande l'empreinte au serveur puis s'arrête avant le paiement
-// (M4d). Aucun prix n'est calculé ici.
+// repliées, un seul gros bouton. « Commander » demande l'empreinte au serveur puis ouvre la feuille de paiement Stripe (M4d).
+// Aucun prix n'est calculé ici.
 export default function Proposition() {
   const draft = useDraft();
   if (!draftReady(draft)) return <Redirect href="/recherche" />;
@@ -40,7 +39,7 @@ function PropositionScreen({ depart, arrivee }: { depart: TripPoint; arrivee: Tr
   const [optionsOpen, setOptionsOpen] = useState(false);
   const [note, setNote] = useState("");
   const [luggage, setLuggage] = useState(0);
-  const [ordering, setOrdering] = useState(false);
+  const { start, busy: ordering } = useCheckout();
   const [orderError, setOrderError] = useState<string | null>(null);
 
   const laterError = mode === "later" ? validateLater(later, new Date()) : null;
@@ -73,25 +72,34 @@ function PropositionScreen({ depart, arrivee }: { depart: TripPoint; arrivee: Tr
       setNotice("Le prix a été recalculé. Vérifiez-le puis commandez.");
       return;
     }
-    setOrdering(true);
-    try {
-      await clientApi.order({ quoteId: quote.quoteId, note: note.trim() || undefined, luggage, expectedTotalCents: quote.price.totalCents });
-      router.push("/paiement");
-    } catch (e) {
-      if (isStaleQuoteError(e)) {
-        // Prix expiré ou changé : nouveau devis silencieux, nouveau montant à valider par le client.
-        const changed = e instanceof ClientApiError && e.code === "price_changed";
+    const result = await start({ quoteId: quote.quoteId, note: note.trim() || undefined, luggage, expectedTotalCents: quote.price.totalCents });
+    if (!result) return; // un parcours est déjà en cours (double appui)
+    switch (result.kind) {
+      case "paid":
+        router.push("/paiement");
+        break;
+      case "canceled":
+        break;
+      case "card_failed":
+      case "error":
+        setOrderError(result.message);
+        break;
+      case "price_changed": {
+        // Nouveau devis, nouveau prix donné par le serveur : le client doit l'accepter de nouveau en appuyant sur « Commander ».
         await reload(true);
-        setNotice(changed ? "Le prix a changé. Vérifiez le nouveau montant puis commandez." : "Le prix a été recalculé. Vérifiez-le puis commandez.");
-      } else if (e instanceof ClientApiError && e.code === "phone_not_verified") {
-        router.push("/verifier-telephone?retour=1");
-      } else if (e instanceof ClientApiError && e.code === "invalid_address") {
-        router.replace("/recherche");
-      } else {
-        setOrderError(describeApiError(e));
+        setNotice(result.newTotalCents !== null ? `Le prix a changé : ${formatCents(result.newTotalCents)}. Vérifiez-le puis commandez.` : "Le prix a changé. Vérifiez le nouveau montant puis commandez.");
+        break;
       }
-    } finally {
-      setOrdering(false);
+      case "quote_stale":
+        await reload(true);
+        setNotice("Le prix a été recalculé. Vérifiez-le puis commandez.");
+        break;
+      case "phone_not_verified":
+        router.push("/verifier-telephone?retour=1");
+        break;
+      case "invalid_address":
+        router.replace("/recherche");
+        break;
     }
   };
 

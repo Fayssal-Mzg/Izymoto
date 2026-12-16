@@ -344,6 +344,30 @@ export async function finalizeFromWebhook(pi: Stripe.PaymentIntent, now: Date = 
   }
 }
 
+// Webhook `setup_intent.succeeded` d'une intention de l'appli (carte enregistrée pour un départ à 5 jours ou plus) :
+// la réservation est créée même si l'appli a été fermée pendant l'authentification 3-D Secure. Même chemin que
+// `finalize` (transaction sur la réservation `deferred_<seti>` : une seule réservation, rejeu sans effet). Mêmes
+// contrôles que `finalize` : propriétaire du devis, devis rattaché à cette intention, source. Aucune erreur métier
+// n'est remontée ; une panne Stripe l'est (le webhook répond 500, Stripe retente).
+export async function finalizeSetupFromWebhook(si: Stripe.SetupIntent, now: Date = new Date()): Promise<void> {
+  try {
+    const uid = si.metadata?.userId;
+    const orderId = si.metadata?.quoteId;
+    if (si.metadata?.source !== "client_app" || typeof uid !== "string" || !uid || typeof orderId !== "string" || !QUOTE_ID_RE.test(orderId)) return;
+    if (si.status !== "succeeded" || !SETUP_INTENT_ID_RE.test(si.id)) return;
+    const q = (await quoteRef(orderId).get()).data();
+    const o = q?.order as StoredOrder | undefined;
+    if (!q || q.uid !== uid || !o || o.kind !== "setup" || o.intentId !== si.id) return;
+    const user = (await getAdminFirestore().collection("users").doc(uid).get()).data();
+    const authUser = await getAdminAuthUser(uid);
+    const client: ClientContext = { uid, email: authUser?.email ?? (typeof user?.email === "string" ? user.email : null), emailVerified: !!authUser?.emailVerified, user };
+    await finalizeSetup(client, orderId, q, o, now);
+  } catch (err) {
+    if (err instanceof ClientApiError && err.code === "payment_provider_failed") throw err;
+    if (!(err instanceof ClientApiError)) console.error("[client/orders] finalisation de la carte par webhook :", err);
+  }
+}
+
 async function getAdminAuthUser(uid: string): Promise<{ email?: string | null; emailVerified?: boolean } | null> {
   try {
     return await getAdminAuth().getUser(uid);
