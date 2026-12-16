@@ -338,6 +338,16 @@ La modification du profil (identité, moto) dans l'appli et l'affichage de l'ét
 - **SMS** : Firebase staging est en Blaze ; vérification du téléphone par SMS (Firebase Authentication) à faire maintenant (lot M4b2), avec la **liste de pays** (D-030) et les **plafonds d'envoi** par numéro et par appareil. Le choix provisoire de D-032 (commande sans numéro vérifié) tombe dès que M4b2 est en place.
 - **Apple Pay** : plus tard (compte Apple en conversion au nom d'IZYMOTO-TAXI). **v1 = carte + Google Pay**.
 
+## D-035 — Lot M4b2 (vérification du téléphone par SMS) : choix provisoires (2026-12-16)
+**Date** : 2026-12-16 · **Statut** : provisoire (choix du chef, au plus près d'Uber), à valider par Fayssal
+
+- **Le numéro n'est pas un moyen de connexion** : après vérification, le serveur le retire du compte Firebase Authentication (y compris si la confirmation échoue). « Vérifié » n'existe que dans le profil Firestore (`phoneVerified`, `phoneVerifiedNumber`), écrit par le serveur seul ; un numéro vérifié n'appartient qu'à un compte (le nouveau porteur le reprend, l'ancien perd la vérification).
+- **Commande** : numéro vérifié obligatoire avant la première commande (l'appli renvoie vers la vérification ; le refus côté serveur est posé dans M4a). Un changement de numéro sur le site fait perdre la vérification.
+- **Plafonds** : 60 s entre deux envois ; 3 par heure et 5 par jour par compte et numéro ; 5 par jour par appareil et par compte ; 10 par jour par adresse IP ; seuil global de 200 par jour (`PHONE_GLOBAL_DAILY_LIMIT`) qui déclenche une alerte dans les journaux et ne bloque que les comptes créés depuis moins de 24 h. Empreintes HMAC avec le secret serveur `PHONE_HASH_SECRET` (Vercel ; sans lui, envoi refusé), effacées à la suppression du compte.
+- **Écart temporaire, staging seulement** : le serveur autorise l'envoi mais c'est Firebase qui envoie le SMS ; une appli modifiée qui appelle Firebase directement contourne ces plafonds. Parades d'ici là, à régler par Fayssal dans la console : régions SMS limitées à la liste D-030 (US seul pour +1 si possible), quota quotidien de SMS, alertes de budget, Play Integrity / reCAPTCHA. **À trancher avant la production et la publication sur les stores** : fonction bloquante Firebase (`beforeSmsSent`) ou risque accepté.
+- **Message neutre** pour un numéro déjà pris : « Impossible de vérifier ce numéro. Essayez un autre numéro ou contactez-nous. »
+- **iOS** : non compilable tant que `expo-build-properties` (frameworks dynamiques) n'est pas autorisé et que `GOOGLE_SERVICE_INFO_PLIST` n'est pas fourni.
+
 ---
 
 ## Qui voit quoi (référence d'isolation)
