@@ -389,6 +389,14 @@ La modification du profil (identité, moto) dans l'appli et l'affichage de l'ét
 - **Liens universels** : seul le paquet de l'environnement courant est déclaré ; empreinte de signature fournie par `ANDROID_CLIENT_SIGNING_CERT_SHA256`.
 - **D-038 en Vercel Hobby** : expiration déclenchée à la lecture de la course par le client, à la tentative d'acceptation par un chauffeur et par une tâche quotidienne ; une course échue peut rester visible dans la liste du chauffeur jusqu'à l'un de ces déclencheurs (pas de modification de l'appli Chauffeur). Tâche toutes les 5 min au passage à Vercel Pro.
 
+## D-040 — Lot M4f (après la course, sans facturation) : choix provisoires (2026-12-16)
+**Date** : 2026-12-16 · **Statut** : provisoire (choix du chef, au plus près d'Uber), à valider par Fayssal
+
+- **Note** : 1 à 5 étoiles + commentaire facultatif (≤ 500 caractères, nettoyé), une seule par course, possibilité de passer ; invitation à l'avis Google **seulement après 5 étoiles**, lien fourni par `GOOGLE_REVIEW_URL` (hôtes Google uniquement). Moyenne du chauffeur publiée à partir de 10 notes puis toutes les 5, sur une fenêtre de 20 notes au minimum (précise D-036).
+- **Reçu** (pas de facture, D-032) : course terminée et encaissée, ou frais d'annulation encaissés ; date, trajet, montant TTC, carte (marque + 4 chiffres), numéro de course, prénom du chauffeur, mentions « Izymoto · 25 Rue de Ponthieu, 75008 Paris · contact@izymoto.com » et « Ce reçu n'est pas une facture ». Raison sociale, SIRET et mention de TVA à compléter (comptable). Un remboursement partiel n'est pas déduit.
+- **Recommander** : relance un devis avec le départ et l'arrivée d'une course passée (terminée ou annulée) du même compte ; prix recalculé.
+- **Lieux** : Domicile et Travail uniques ; renommer seulement les lieux « Autre ».
+
 ---
 
 ## Qui voit quoi (référence d'isolation)
