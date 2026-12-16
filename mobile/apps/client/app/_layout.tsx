@@ -231,6 +231,8 @@ function RootStack() {
           <Stack.Screen name="course" options={{ headerShown: false, gestureEnabled: false }} />
           <Stack.Screen name="suivi/[token]" options={{ title: "Suivi d'un trajet" }} />
           <Stack.Screen name="mes-courses" options={{ title: "Mes courses" }} />
+          <Stack.Screen name="detail-course" options={{ title: "Détail de la course" }} />
+          <Stack.Screen name="recu" options={{ title: "Reçu" }} />
           <Stack.Screen name="lieux" options={{ title: "Lieux" }} />
           <Stack.Screen name="permission-position" options={{ title: "Position", presentation: "modal", headerBackVisible: false }} />
           <Stack.Screen name="compte" options={{ title: "Compte" }} />

@@ -48,7 +48,8 @@ function PropositionScreen({ depart, arrivee }: { depart: TripPoint; arrivee: Tr
 
   // Adresse refusée par le serveur (et position non renouvelable) : retour à la recherche.
   useEffect(() => {
-    if (errorCode === "invalid_address") router.replace("/recherche");
+    // `not_found` : course de « Recommander » devenue introuvable pour le serveur.
+    if (errorCode === "invalid_address" || errorCode === "not_found") router.replace("/recherche");
   }, [errorCode, router]);
 
   // Affichage : adresse et coordonnées retenues par le serveur (celles du devis), sinon celles de la sélection.

@@ -72,9 +72,9 @@ describe("raccourcis", () => {
     expect(findShortcut("<script>")).toBeUndefined();
     expect(findShortcut("")).toBeUndefined();
   });
-  it("menu : Mes courses, Lieux, Aide, Compte ; Mes courses n'est pas encore prêt", () => {
+  it("menu : Mes courses, Lieux, Aide, Compte ; tous les écrans sont prêts (M4f)", () => {
     expect(MENU_ITEMS.map((m) => m.label)).toEqual(["Mes courses", "Lieux", "Aide", "Compte"]);
-    expect(MENU_ITEMS.filter((m) => m.ready).map((m) => m.id)).toEqual(["lieux", "aide", "compte"]);
+    expect(MENU_ITEMS.filter((m) => m.ready).map((m) => m.id)).toEqual(["mes-courses", "lieux", "aide", "compte"]);
     for (const m of MENU_ITEMS) expect(m.path).toMatch(/^\/[a-z-]+$/);
   });
 });

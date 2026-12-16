@@ -3,6 +3,7 @@ import { getAdminFirestore } from "@/lib/firebase/admin-server";
 import { isValidLatLng } from "@/lib/pricing";
 import { fail } from "@/lib/client/route";
 import { SAVED_PLACES_MAX } from "@/lib/client/pricingConfig";
+import { cleanText } from "@/lib/client/text";
 
 // Lieux enregistrés (lot M4a) : `users/{uid}/savedPlaces/{id}`, Admin SDK seulement (règles
 // Firestore inchangées : refus par défaut). `home` et `work` sont uniques par compte.
@@ -25,9 +26,9 @@ const view = (id: string, d: DocumentData) => ({
 function parse(body: Record<string, unknown>) {
   const kind = body.kind === undefined ? "other" : body.kind;
   if (typeof kind !== "string" || !KINDS.has(kind)) return fail(400, "invalid_request", "Type de lieu invalide.");
-  const label = typeof body.label === "string" ? body.label.trim() : "";
+  const label = typeof body.label === "string" ? cleanText(body.label).trim() : "";
   if (label.length < 1 || label.length > 40) return fail(400, "invalid_request", "Nom du lieu : 1 à 40 caractères.");
-  const address = typeof body.address === "string" ? body.address.trim() : "";
+  const address = typeof body.address === "string" ? cleanText(body.address).trim() : "";
   if (address.length < 1 || address.length > 300) return fail(400, "invalid_request", "Adresse : 1 à 300 caractères.");
   if (!isValidLatLng({ lat: body.lat, lng: body.lng })) return fail(400, "invalid_request", "Coordonnées invalides.");
   return { kind, label, address, lat: body.lat as number, lng: body.lng as number };

@@ -5,6 +5,7 @@ import { clientApi } from "../src/api/instance";
 import type { SavedPlace, SavedPlaceKind, TripPoint } from "../src/api/types";
 import { Row } from "../src/components/Row";
 import { Segmented } from "../src/components/Segmented";
+import { cleanText } from "../src/text";
 import { usePlaceSearch } from "../src/trip/hooks";
 import { Body, Button, Card, ErrorText, Field, Heading, Loading, Screen, Title } from "../src/ui";
 
@@ -22,6 +23,7 @@ export default function Lieux() {
   const [query, setQuery] = useState("");
   const [point, setPoint] = useState<TripPoint | null>(null);
   const [busy, setBusy] = useState(false);
+  const [editing, setEditing] = useState<{ id: string; label: string } | null>(null);
   const search = usePlaceSearch(point ? "" : query, null);
 
   const load = useCallback(async () => {
@@ -77,6 +79,29 @@ export default function Lieux() {
     }
   };
 
+  // Renommer (« Autre » seulement : Domicile et Travail gardent leur nom). Le serveur reçoit le lieu tel qu'il l'a donné.
+  const rename = async () => {
+    if (!editing || busy) return;
+    const place = places?.find((p) => p.id === editing.id);
+    const label = editing.label.trim().slice(0, 40);
+    if (!place || place.kind !== "other") return;
+    if (!label) {
+      setError("Donnez un nom à ce lieu.");
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      await clientApi.renameSavedPlace(place, label);
+      setEditing(null);
+      await load();
+    } catch (e) {
+      setError(describeApiError(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const remove = (place: SavedPlace) =>
     Alert.alert(`Supprimer « ${place.label} » ?`, undefined, [
       { text: "Annuler", style: "cancel" },
@@ -100,9 +125,20 @@ export default function Lieux() {
       {places.length === 0 && !adding ? <Body muted>Aucun lieu enregistré. Ajoutez votre domicile ou votre travail pour commander en un geste.</Body> : null}
       {places.map((p) => (
         <Card key={p.id}>
-          <Heading>{p.label}</Heading>
-          <Body muted>{p.address}</Body>
-          <Button label="Supprimer" variant="link" onPress={() => remove(p)} />
+          {editing?.id === p.id ? (
+            <>
+              <Field label="Nom du lieu" value={editing.label} onChangeText={(v) => setEditing({ id: p.id, label: cleanText(v).slice(0, 40) })} autoFocus />
+              <Button label="Enregistrer" onPress={() => void rename()} loading={busy} />
+              <Button label="Annuler" variant="link" onPress={() => setEditing(null)} disabled={busy} />
+            </>
+          ) : (
+            <>
+              <Heading>{p.label}</Heading>
+              <Body muted>{p.address}</Body>
+              {p.kind === "other" ? <Button label="Renommer" variant="secondary" onPress={() => setEditing({ id: p.id, label: p.label })} /> : null}
+              <Button label="Supprimer" variant="link" onPress={() => remove(p)} />
+            </>
+          )}
         </Card>
       ))}
       {adding ? (
@@ -112,7 +148,7 @@ export default function Lieux() {
             value={kind}
             onChange={setKind}
           />
-          {kind === "other" ? <Field label="Nom du lieu" value={label} onChangeText={(v) => setLabel(v.slice(0, 40))} placeholder="Ex. : Bureau, Maman" /> : null}
+          {kind === "other" ? <Field label="Nom du lieu" value={label} onChangeText={(v) => setLabel(cleanText(v).slice(0, 40))} placeholder="Ex. : Bureau, Maman" /> : null}
           <Field
             label="Adresse"
             value={point ? (point.name ?? point.address) : query}

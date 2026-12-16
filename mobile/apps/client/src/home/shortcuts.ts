@@ -49,7 +49,7 @@ export function findShortcut(id: string): Shortcut | undefined {
 
 /** Entrées du menu de l'accueil. `ready` : l'écran existe ; sinon « Bientôt disponible ». */
 export const MENU_ITEMS = [
-  { id: "mes-courses", label: "Mes courses", path: "/mes-courses", ready: false },
+  { id: "mes-courses", label: "Mes courses", path: "/mes-courses", ready: true },
   { id: "lieux", label: "Lieux", path: "/lieux", ready: true },
   { id: "aide", label: "Aide", path: "/aide", ready: true },
   { id: "compte", label: "Compte", path: "/compte", ready: true },

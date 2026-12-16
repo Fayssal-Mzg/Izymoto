@@ -14,3 +14,6 @@ export function courseHrefFromNotification(data: unknown): string | null {
   if (typeof type !== "string" || !CLIENT_EVENTS.has(type) || !isRideId(bookingId)) return null;
   return courseHref(bookingId);
 }
+
+export const receiptHref = (id: string): string => `/recu?id=${id}`;
+export const detailHref = (id: string): string => `/detail-course?id=${id}`;

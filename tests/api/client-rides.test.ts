@@ -34,6 +34,7 @@ beforeEach(async () => {
   await resetEmulators();
   resetPricingConfigCache();
   vi.clearAllMocks();
+  delete process.env.GOOGLE_REVIEW_URL;
   stripeMock.paymentIntents.cancel.mockResolvedValue({ status: "canceled" });
   stripeMock.paymentIntents.capture.mockResolvedValue({ status: "succeeded" });
 });
@@ -402,7 +403,7 @@ describe("partage du trajet", () => {
 describe("note de la course", () => {
   it("1 à 5, une seule fois ; 5 étoiles -> avis Google ; moyenne des N dernières, sans auteur côté chauffeur", async () => {
     const c = await mkClient("c");
-    await db().collection("settings").doc("pricing").set({ ratings: { windowSize: 5 } });
+    process.env.GOOGLE_REVIEW_URL = "https://g.page/r/Cdn8LqQQF9TKEBM/review";
     await seedDriver("drv1");
     for (const id of ["r1", "r2", "r3", "r4", "r5", "r6"]) await seedBooking(id, { userId: c.uid, driverId: "drv1", status: "completed", paymentStatus: "captured" });
     const rate = (id: string, body: unknown) => req(ratingRoute, c, { id, body });
@@ -414,17 +415,13 @@ describe("note de la course", () => {
     expect((await json(await rate("r2", { stars: 4 }))).suggestGoogleReview).toBe(false);
     await rate("r3", { stars: 2 });
     await rate("r4", { stars: 1 });
-    // Moins de 5 notes : aucune moyenne publiée au chauffeur.
-    expect((await db().collection("drivers").doc("drv1").get()).data()!.rating).toBeUndefined();
     await rate("r5", { stars: 3 });
     await rate("r6", { stars: 4 });
     const d = (await db().collection("drivers").doc("drv1").get()).data()!;
-    // Publication toutes les 5 notes : la 5e a publié (moyenne à 0,1 près, nombre arrondi à la dizaine inférieure), la 6e non.
-    expect(d.rating).toMatchObject({ count: 0, windowSize: 5, average: 3 });
+    // D-036 : moins de 10 notes, rien n'est écrit sur la fiche du chauffeur.
+    expect(d.rating).toBeUndefined();
     // Notes individuelles : uniquement dans la collection serveur, jamais sur la fiche du chauffeur.
-    expect(d.rating.recent).toBeUndefined();
-    expect((await db().collection("driverRatingStats").doc("drv1").get()).data()!.recent).toEqual([4, 2, 1, 3, 4]);
-    expect(JSON.stringify(d.rating)).not.toContain(c.uid);
+    expect((await db().collection("driverRatingStats").doc("drv1").get()).data()!.recent).toEqual([5, 4, 2, 1, 3, 4]);
     expect((await db().collection("ratings").doc("r1").get()).data()).toMatchObject({ userId: c.uid, driverId: "drv1", stars: 5, comment: "Super" });
     expect((await json(await get(detailRoute, c, "r1"))).ride.rating).toEqual({ stars: 5 });
   });

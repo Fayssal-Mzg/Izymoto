@@ -730,16 +730,21 @@ describe("note : unicité, validité, texte hostile", () => {
     expect(detail).not.toContain("script");
   });
   it("fenêtre configurée : seules les N dernières notes comptent, moyenne arrondie au centième ; fiche chauffeur absente tolérée", async () => {
-    const c = await mkClient("c");
-    await db().collection("settings").doc("pricing").set({ ratings: { windowSize: 5 } });
-    for (const [i, s] of [1, 5, 4, 5, 5, 4].entries()) {
-      await done(c, `w${i}`);
-      await rate(c, `w${i}`, { stars: s });
+    // Trois comptes : la note est limitée à 10 par minute et par compte.
+    const clients = [await mkClient("c"), await mkClient("c2"), await mkClient("c3")];
+    const c = clients[0]!;
+    await db().collection("settings").doc("pricing").set({ ratings: { windowSize: 20 } });
+    const stars = [...Array(5).fill(1), ...Array.from({ length: 20 }, (_, i) => (i % 2 ? 4 : 5))];
+    for (const [i, s] of stars.entries()) {
+      const owner = clients[i % 3]!;
+      await done(owner, `w${i}`);
+      expect((await rate(owner, `w${i}`, { stars: s })).status).toBe(200);
     }
     const d = (await db().collection("drivers").doc("drv1").get()).data()!;
-    expect(d.rating).toMatchObject({ count: 0, average: 4, windowSize: 5 });
+    // 25e note : publication ; seules les 20 dernières comptent (les cinq « 1 » sortent de la fenêtre).
+    expect(d.rating).toMatchObject({ count: 20, average: 4.5, windowSize: 20 });
     expect(d.rating.recent).toBeUndefined();
-    expect((await db().collection("driverRatingStats").doc("drv1").get()).data()!.recent).toEqual([5, 4, 5, 5, 4]);
+    expect((await db().collection("driverRatingStats").doc("drv1").get()).data()!.recent).toEqual(stars.slice(5));
     await seedBooking("nodrv", { userId: c.uid, driverId: "inexistant", status: "completed" });
     expect((await rate(c, "nodrv", { stars: 3 })).status).toBe(200);
     expect((await db().collection("drivers").doc("inexistant").get()).exists).toBe(false);

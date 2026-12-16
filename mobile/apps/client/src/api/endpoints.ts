@@ -3,6 +3,9 @@ import { ClientApiError } from "./errors";
 import { parseCancelQuote, parseCancelResult, type CancelQuote, type CancelResult } from "../ride/cancelFlow";
 import { isRideId, parseRide, parseRideList, type RideSummary, type RideView } from "../ride/ride";
 import { parseShareLink, type ShareLink } from "../ride/share";
+import { pageQuery, parseRidePage, type RidePage, type RideScope } from "../ride/history";
+import { parseConfigReviewUrl, parseRatingResult, ratingBody, type RatingResult } from "../ride/rating";
+import { parseReceipt, type Receipt } from "../ride/receipt";
 import {
   parseConfigSavedMax,
   parseOrderFinalized,
@@ -114,6 +117,28 @@ export function endpoints(api: ClientApi) {
       return parseShareLink(await api.request("POST", `/api/client/rides/${id}/share`, { body: {} }));
     },
 
+    /** Lien d'avis Google fourni par le serveur (https seulement) ; null s'il n'est pas configuré. */
+    async googleReviewUrl(): Promise<string | null> {
+      return parseConfigReviewUrl(await api.request("GET", "/api/client/config"));
+    },
+
+    /** Une page de « Mes courses » (§6) : `cursor` = `nextCursor` de la page précédente. */
+    async ridesPage(scope: RideScope, cursor: string | null): Promise<RidePage> {
+      return parseRidePage(await api.request("GET", "/api/client/rides", { query: pageQuery(scope, cursor) }));
+    },
+
+    /** Note de la course terminée (une seule fois, le serveur refuse `already_rated`). Aucun identifiant de compte dans le corps. */
+    async rateRide(id: string, stars: number, comment: string): Promise<RatingResult> {
+      if (!isRideId(id)) throw new Error("Identifiant de course invalide.");
+      return parseRatingResult(await api.request("POST", `/api/client/rides/${id}/rating`, { body: ratingBody(stars, comment) }));
+    },
+
+    /** Reçu (pas une facture) d'une course terminée payée ou annulée avec frais. */
+    async receipt(id: string): Promise<Receipt> {
+      if (!isRideId(id)) throw new Error("Identifiant de course invalide.");
+      return parseReceipt(await api.request("GET", `/api/client/rides/${id}/receipt`));
+    },
+
     async savedPlaces(): Promise<SavedPlace[]> {
       return parseSavedPlaces(await api.request("GET", "/api/client/saved-places"));
     },
@@ -121,6 +146,14 @@ export function endpoints(api: ClientApi) {
     async saveSavedPlace(input: { kind: SavedPlaceKind; label: string; point: TripPoint }): Promise<SavedPlace> {
       const body = { kind: input.kind, label: input.label, address: input.point.address, lat: input.point.lat, lng: input.point.lng };
       const raw = (await api.request("POST", "/api/client/saved-places", { body })) as { place?: unknown };
+      return parseSavedPlace(raw.place);
+    },
+
+    /** Renomme un lieu (le serveur exige les mêmes champs : ceux du lieu tel que le serveur l'a donné). */
+    async renameSavedPlace(place: SavedPlace, label: string): Promise<SavedPlace> {
+      if (!/^[A-Za-z0-9_-]+$/.test(place.id)) throw new Error("Identifiant de lieu invalide.");
+      const body = { kind: place.kind, label, address: place.address, lat: place.lat, lng: place.lng };
+      const raw = (await api.request("PUT", `/api/client/saved-places/${place.id}`, { body })) as { place?: unknown };
       return parseSavedPlace(raw.place);
     },
 
