@@ -348,6 +348,21 @@ La modification du profil (identité, moto) dans l'appli et l'affichage de l'ét
 - **Message neutre** pour un numéro déjà pris : « Impossible de vérifier ce numéro. Essayez un autre numéro ou contactez-nous. »
 - **iOS** : non compilable tant que `expo-build-properties` (frameworks dynamiques) n'est pas autorisé et que `GOOGLE_SERVICE_INFO_PLIST` n'est pas fourni.
 
+## D-036 — Lot M4a (serveur de l'appli Client) : choix provisoires (2026-12-16)
+**Date** : 2026-12-16 · **Statut** : provisoire (choix du chef, au plus près d'Uber), à valider par Fayssal
+
+- **Adresses** : le devis n'accepte que des références fournies par le serveur (lieu Google, résultat de géocodage inverse lié au compte et valable 1 h, raccourci) ; adresse et coordonnées enregistrées sont celles du serveur. Trajet refusé si la distance routière est < 0,9 × ou > 25 × + 10 km la ligne droite.
+- **Course payée par l'entreprise** annulée ou client absent : remboursement automatique au solde de l'entreprise et au budget du membre (même période), jamais au portefeuille personnel ; paiement mixte → contact support.
+- **Client absent** : attente comptée depuis le plus tardif de l'arrivée du chauffeur et de l'heure prévue ; chauffeur actif ; position de son téléphone de moins de 2 min à moins de 300 m du départ, journalisée. **Limite assumée** : cette position est déclarée par le téléphone du chauffeur (comme chez Uber) ; garde-fous : audit, plafond des frais, alerte admin à prévoir sur le taux de clients absents par chauffeur.
+- **Téléphone du chauffeur** visible seulement à partir de « en route » ou de l'ouverture de la fenêtre de suivi ; après la course, fiche sans téléphone (prénom, moto, plaque).
+- **Note du chauffeur** : notes individuelles côté serveur seulement ; publication toutes les 5 notes, moyenne arrondie à 0,1, nombre arrondi à la dizaine (« 10+ »), rien avant 10 notes.
+- **E-mail de confirmation** sans la note libre du client.
+- **Commande** refusée par le serveur sans numéro vérifié (D-035) ; le téléphone de la réservation est le numéro vérifié.
+- **Google** : plafond de 3 000 appels par jour au total et 300 par compte (réglables par l'admin) ; au-delà, recherche d'adresse indisponible. Cache par instance (cache partagé en attente de Fayssal).
+- **Empreinte sans confirmation de l'appli** : la réservation est créée à partir du webhook Stripe.
+- **Clé Stripe live** refusée hors production pour l'appli Client.
+- **Hors M4a, constaté** : l'annulation d'une course payée par l'entreprise par l'admin ne rembourse pas la société (antérieur) ; à traiter dans le lot de fiabilisation.
+
 ---
 
 ## Qui voit quoi (référence d'isolation)
