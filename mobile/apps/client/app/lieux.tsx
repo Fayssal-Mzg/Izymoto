@@ -48,7 +48,17 @@ export default function Lieux() {
   };
 
   const save = async () => {
-    if (!point) return;
+    if (!point || places === null) return;
+    // Contrôles locaux avant l'envoi (le serveur reste juge) : limite, et doublon d'adresse pour « Autre ».
+    const replaces = kind !== "other" && places.some((p) => p.kind === kind);
+    if (!replaces && places.length >= max) {
+      setError("Vous avez atteint le nombre maximal de lieux enregistrés.");
+      return;
+    }
+    if (kind === "other" && places.some((p) => p.kind === "other" && p.address.trim().toLowerCase() === point.address.trim().toLowerCase())) {
+      setError("Ce lieu est déjà enregistré.");
+      return;
+    }
     const finalLabel = kind === "other" ? label.trim() : KIND_LABEL[kind];
     if (!finalLabel) {
       setError("Donnez un nom à ce lieu.");

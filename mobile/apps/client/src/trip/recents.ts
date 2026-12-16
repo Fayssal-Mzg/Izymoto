@@ -8,7 +8,10 @@ export const RECENTS_KEY = "izymoto.client.recent.places.";
 const key = (p: TripPoint) => p.address.trim().toLowerCase();
 
 export function addRecent(list: readonly TripPoint[], point: TripPoint, max = RECENTS_MAX): TripPoint[] {
-  const clean: TripPoint = { address: point.address.trim(), lat: point.lat, lng: point.lng, ...(point.name ? { name: point.name } : {}) };
+  const previous = list.find((p) => key(p) === key(point));
+  // Un nom déjà mémorisé n'est pas perdu quand la même adresse revient sans nom.
+  const name = point.name || previous?.name;
+  const clean: TripPoint = { address: point.address.trim(), lat: point.lat, lng: point.lng, ...(name ? { name } : {}) };
   return [clean, ...list.filter((p) => key(p) !== key(clean))].slice(0, max);
 }
 

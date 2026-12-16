@@ -51,8 +51,17 @@ export function SessionProvider({ children }: { children: ReactNode }) {
 
   const resolve = useCallback(async (user: User | null) => {
     const current = ++generation.current;
-    // Changement d'utilisateur (ou déconnexion) : plus aucune vérification d'appareil n'est attendue.
-    if ((user?.uid ?? null) !== lastUid.current) clearPushVerification();
+    // Changement d'utilisateur (ou déconnexion) : plus aucune vérification d'appareil n'est attendue, et rien
+    // de l'ancien compte ne reste sur le téléphone (brouillon de trajet, dernières adresses) même si la session
+    // a pris fin sans déconnexion volontaire (jeton révoqué, compte supprimé ailleurs).
+    const previousUid = lastUid.current;
+    if ((user?.uid ?? null) !== previousUid) {
+      clearPushVerification();
+      if (previousUid) {
+        clearDraft();
+        void clearLocalUserData(previousUid);
+      }
+    }
     lastUid.current = user?.uid ?? null;
     if (!user) {
       const seen = await AsyncStorage.getItem(WELCOME_SEEN_KEY).catch(() => null);

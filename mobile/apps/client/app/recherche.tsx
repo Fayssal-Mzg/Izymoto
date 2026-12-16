@@ -74,7 +74,8 @@ export default function Recherche() {
     void clientApi.savedPlaces().then(setSaved).catch(() => undefined);
   }, []);
 
-  const choose = (point: TripPoint, field: FieldName = active) => {
+  // `remember` : les lieux enregistrés ne sont pas copiés dans les dernières adresses.
+  const choose = (point: TripPoint, field: FieldName = active, remember = true) => {
     advanced.current = false;
     setError(null);
     if (field === "depart") {
@@ -84,7 +85,7 @@ export default function Recherche() {
       setDraft({ arrivee: point });
       setArriveeText(point.name ?? point.address);
     }
-    add(point);
+    if (remember) add(point);
     if (draftReady(getDraft())) goToProposal();
     else setActive(field === "depart" ? "arrivee" : "depart");
   };
@@ -145,7 +146,7 @@ export default function Recherche() {
         <View style={{ gap: 4 }}>
           {saved.length > 0 ? <Heading>Lieux enregistrés</Heading> : null}
           {saved.map((p) => (
-            <Row key={p.id} title={p.label} subtitle={p.address} onPress={() => choose({ address: p.address, lat: p.lat, lng: p.lng, name: p.label })} />
+            <Row key={p.id} title={p.label} subtitle={p.address} onPress={() => choose({ address: p.address, lat: p.lat, lng: p.lng, name: p.label }, undefined, false)} />
           ))}
           <Heading>Aéroports et gares</Heading>
           {showPlaces.map((s) => {

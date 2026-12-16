@@ -101,6 +101,14 @@ export default ({ config }: ConfigContext): ExpoConfig => {
             NSPrivacyCollectedDataTypePurposes: ["NSPrivacyCollectedDataTypePurposeAppFunctionality"],
           },
           {
+            // Position du client (au premier plan seulement) : envoyée au serveur pour l'aide à la saisie
+            // (proximité, adresse de départ du devis). Liée au compte, jamais utilisée pour le pistage.
+            NSPrivacyCollectedDataType: "NSPrivacyCollectedDataTypePreciseLocation",
+            NSPrivacyCollectedDataTypeLinked: true,
+            NSPrivacyCollectedDataTypeTracking: false,
+            NSPrivacyCollectedDataTypePurposes: ["NSPrivacyCollectedDataTypePurposeAppFunctionality"],
+          },
+          {
             // Jeton d'appareil des notifications.
             NSPrivacyCollectedDataType: "NSPrivacyCollectedDataTypeDeviceID",
             NSPrivacyCollectedDataTypeLinked: true,

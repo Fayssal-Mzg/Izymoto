@@ -9,7 +9,7 @@ export const MINUTE_STEP = 5;
 const MIN = 60_000;
 const DAY = 86_400_000;
 
-/** Heure murale de Paris à l'instant donné (UTC fictif). Repli : heure locale de l'appareil. */
+/** Heure murale de Paris à l'instant donné (UTC fictif, à la minute). Repli : heure locale de l'appareil. */
 export function parisWall(now: Date): Date {
   try {
     const parts = new Intl.DateTimeFormat("en-GB", {
@@ -35,10 +35,33 @@ const roundUpToStep = (wall: Date): Date => {
   return new Date(ms);
 };
 
+// Marge d'une minute au-dessus des 15 min exigées : le serveur compare avec son horloge, après le trajet réseau.
+const LEAD_MARGIN_MINUTES = 1;
+
+// Dernier dimanche d'un mois (jour du mois) : changements d'heure de Paris (mars : 02:00 -> 03:00 ; octobre : 03:00 -> 02:00).
+function lastSunday(year: number, monthIndex: number): number {
+  const last = new Date(Date.UTC(year, monthIndex + 1, 0));
+  return last.getUTCDate() - last.getUTCDay();
+}
+
+const isSpringGap = (wall: Date) => wall.getUTCMonth() === 2 && wall.getUTCDate() === lastSunday(wall.getUTCFullYear(), 2) && wall.getUTCHours() === 2;
+const isAutumnOverlap = (wall: Date) => wall.getUTCMonth() === 9 && wall.getUTCDate() === lastSunday(wall.getUTCFullYear(), 9) && wall.getUTCHours() === 2;
+
+/**
+ * Heure inexistante (nuit du passage à l'heure d'été, 02:xx) : avant -> 01:55 ; sinon -> 03:00.
+ * Toute autre heure est rendue telle quelle.
+ */
+export function skipSpringGap(wall: Date, direction: "forward" | "backward" = "forward"): Date {
+  if (!isSpringGap(wall)) return wall;
+  const day = Date.UTC(wall.getUTCFullYear(), wall.getUTCMonth(), wall.getUTCDate());
+  return new Date(direction === "forward" ? day + 3 * 60 * MIN : day + 60 * MIN + 55 * MIN);
+}
+
 export function laterBounds(now: Date): { min: Date; max: Date } {
-  const wall = parisWall(now);
+  // Les secondes écoulées comptent : à 10:00:59, 15 min plus tard = 10:15:59, pas 10:15:00.
+  const wall = new Date(parisWall(now).getTime() + now.getUTCSeconds() * 1000);
   return {
-    min: roundUpToStep(new Date(wall.getTime() + MIN_LEAD_MINUTES * MIN)),
+    min: skipSpringGap(roundUpToStep(new Date(wall.getTime() + (MIN_LEAD_MINUTES + LEAD_MARGIN_MINUTES) * MIN))),
     max: new Date(wall.getTime() + MAX_AHEAD_DAYS * DAY),
   };
 }
@@ -48,11 +71,12 @@ export function defaultLater(now: Date): Date {
   return clampLater(roundUpToStep(new Date(parisWall(now).getTime() + 60 * MIN)), now);
 }
 
-export function clampLater(wall: Date, now: Date): Date {
+export function clampLater(wall: Date, now: Date, direction: "forward" | "backward" = "forward"): Date {
   const { min, max } = laterBounds(now);
   if (wall.getTime() < min.getTime()) return min;
   if (wall.getTime() > max.getTime()) return max;
-  return wall;
+  const fixed = skipSpringGap(wall, direction);
+  return fixed.getTime() < min.getTime() ? min : fixed;
 }
 
 /** Message d'erreur si l'heure choisie est hors bornes, sinon null. */
@@ -65,7 +89,7 @@ export function validateLater(wall: Date, now: Date): string | null {
 
 /** Ajoute des minutes (positives ou négatives) en restant dans les bornes. */
 export function stepWall(wall: Date, deltaMinutes: number, now: Date): Date {
-  return clampLater(new Date(wall.getTime() + deltaMinutes * MIN), now);
+  return clampLater(new Date(wall.getTime() + deltaMinutes * MIN), now, deltaMinutes < 0 ? "backward" : "forward");
 }
 
 /** Change le jour en gardant l'heure ; borné. */
@@ -84,7 +108,9 @@ export function dayOptions(now: Date, count = 14): Date[] {
 /** Corps `when` du devis. Heure murale de Paris « AAAA-MM-JJTHH:mm » sans fuseau (contrat §4). */
 export function whenPayload(mode: "now" | "later", wall: Date | null): { mode: "now" } | { mode: "later"; at: string } {
   if (mode === "now" || !wall) return { mode: "now" };
-  return { mode: "later", at: wall.toISOString().slice(0, 16) };
+  const at = wall.toISOString().slice(0, 16);
+  // Heure qui se répète en octobre (02:xx deux fois) : première occurrence, heure d'été (+02:00), explicitement.
+  return { mode: "later", at: isAutumnOverlap(wall) ? `${at}:00+02:00` : at };
 }
 
 const DAYS = ["dimanche", "lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi"];

@@ -7,6 +7,8 @@ import { clientApi } from "../api/instance";
 import { describeApiError } from "../api/errors";
 import type { Suggestion, TripPoint } from "../api/types";
 import { formatDeviceAddress } from "./deviceAddress";
+import { shouldUseDeviceGeocoder } from "./deviceFallback";
+import { createDebouncer, createLatestGuard } from "./requestGuard";
 import { getDraft, subscribeDraft } from "./draft";
 import { RECENTS_KEY, addRecent, parseRecents, serializeRecents } from "./recents";
 import { AUTOCOMPLETE_DEBOUNCE_MS, makeSessionToken, searchableInput } from "./sessionToken";
@@ -22,10 +24,18 @@ export function useRecents() {
   const [recents, setRecents] = useState<TripPoint[]>([]);
   const uid = getFirebaseAuth().currentUser?.uid;
   useEffect(() => {
+    // Changement de compte (ou plus de compte) : la liste de l'ancien compte est vidée avant toute lecture.
+    setRecents([]);
     if (!uid) return;
+    let cancelled = false;
     void AsyncStorage.getItem(RECENTS_KEY + uid)
-      .then((raw) => setRecents(parseRecents(raw)))
+      .then((raw) => {
+        if (!cancelled) setRecents(parseRecents(raw));
+      })
       .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
   }, [uid]);
   const add = useCallback(
     (point: TripPoint) => {
@@ -47,11 +57,11 @@ export function usePlaceSearch(input: string, near: { lat: number; lng: number }
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const token = useRef<string>(newToken());
-  const counter = useRef(0);
+  const guard = useRef(createLatestGuard()).current;
   const query = searchableInput(input);
 
   useEffect(() => {
-    const id = ++counter.current;
+    guard.invalidate();
     if (!query) {
       setSuggestions([]);
       setLoading(false);
@@ -59,24 +69,29 @@ export function usePlaceSearch(input: string, near: { lat: number; lng: number }
       return;
     }
     setLoading(true);
-    const timer = setTimeout(() => {
+    const debouncer = createDebouncer(AUTOCOMPLETE_DEBOUNCE_MS);
+    debouncer.run(() => {
+      const id = guard.next();
       clientApi
         .autocomplete(query, token.current, near ?? undefined)
         .then((result) => {
-          if (id !== counter.current) return;
+          if (!guard.isCurrent(id)) return;
           setSuggestions(result);
           setError(null);
         })
         .catch((e: unknown) => {
-          if (id !== counter.current) return;
+          if (!guard.isCurrent(id)) return;
           setSuggestions([]);
           setError(describeApiError(e));
         })
         .finally(() => {
-          if (id === counter.current) setLoading(false);
+          if (guard.isCurrent(id)) setLoading(false);
         });
-    }, AUTOCOMPLETE_DEBOUNCE_MS);
-    return () => clearTimeout(timer);
+    });
+    return () => {
+      debouncer.cancel();
+      guard.invalidate();
+    };
     // `near` : position stable pendant la saisie ; volontairement hors dépendances pour ne pas relancer la recherche.
   }, [query]);
 
@@ -89,8 +104,15 @@ export function usePlaceSearch(input: string, near: { lat: number; lng: number }
   return { suggestions, loading, error, pick };
 }
 
-// Adresse de départ issue de la position de l'appareil (géocodeur du système, sur l'appareil).
+// Adresse de départ issue de la position : géocodage inverse du serveur (format exact du devis) ; géocodeur du
+// téléphone seulement si le serveur répond `maps_unavailable`. Sinon null : le client saisit son départ.
 export async function resolveDevicePoint(position: { latitude: number; longitude: number }): Promise<TripPoint | null> {
+  try {
+    const place = await clientApi.reverse(position.latitude, position.longitude);
+    return { ...place, name: "Ma position" };
+  } catch (error) {
+    if (!shouldUseDeviceGeocoder(error)) return null;
+  }
   try {
     const [first] = await Location.reverseGeocodeAsync(position);
     const address = formatDeviceAddress(first ? { streetNumber: first.streetNumber, street: first.street, postalCode: first.postalCode, city: first.city } : null);

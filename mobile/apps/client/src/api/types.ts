@@ -65,8 +65,13 @@ const bad = (): never => {
 };
 const rec = (v: unknown): Record<string, unknown> => (v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : bad());
 const str = (v: unknown): string => (typeof v === "string" ? v : bad());
-const num = (v: unknown): number => (typeof v === "number" && Number.isFinite(v) ? v : bad());
-const cents = (v: unknown): number => (typeof v === "number" && Number.isInteger(v) && v >= 0 ? v : bad());
+// Montants : entiers de centimes, plafonnés (10 000 €) ; durées et distances : nombres finis positifs bornés.
+export const MAX_CENTS = 1_000_000;
+const cents = (v: unknown): number => (typeof v === "number" && Number.isInteger(v) && v >= 0 && v <= MAX_CENTS ? v : bad());
+const bounded = (v: unknown, max: number): number => (typeof v === "number" && Number.isFinite(v) && v >= 0 && v <= max ? v : bad());
+const lat = (v: unknown): number => (typeof v === "number" && Number.isFinite(v) && Math.abs(v) <= 90 ? v : bad());
+const lng = (v: unknown): number => (typeof v === "number" && Number.isFinite(v) && Math.abs(v) <= 180 ? v : bad());
+const address = (v: unknown): string => (typeof v === "string" && v.trim().length > 0 && v.length <= 300 ? v : bad());
 const arr = (v: unknown): unknown[] => (Array.isArray(v) ? v : bad());
 
 export function parseSuggestions(raw: unknown): Suggestion[] {
@@ -78,7 +83,13 @@ export function parseSuggestions(raw: unknown): Suggestion[] {
 
 export function parsePlaceDetails(raw: unknown): TripPoint {
   const p = rec(rec(raw).place);
-  return { address: str(p.address), lat: num(p.lat), lng: num(p.lng), name: typeof p.name === "string" ? p.name : undefined };
+  return { address: address(p.address), lat: lat(p.lat), lng: lng(p.lng), name: typeof p.name === "string" ? p.name : undefined };
+}
+
+/** Réponse de `GET /api/client/places/reverse` : même forme que les détails de lieu (nom fixé par l'appli). */
+export function parseReversePlace(raw: unknown): TripPoint {
+  const p = parsePlaceDetails(raw);
+  return { address: p.address, lat: p.lat, lng: p.lng };
 }
 
 export function parseQuote(raw: unknown): Quote {
@@ -93,12 +104,14 @@ export function parseQuote(raw: unknown): Quote {
         horsForfait: priceRaw.horsForfait === true,
         breakdown: arr(priceRaw.breakdown).map((line) => {
           const l = rec(line);
-          return { code: str(l.code), label: str(l.label), amountCents: num(l.amountCents) };
+          return { code: str(l.code), label: str(l.label), amountCents: cents(l.amountCents) };
         }),
       }
     : null;
+  // Le détail doit sommer au total (contrat §4) ; sinon il n'est pas affiché (le total du serveur reste le prix).
+  if (price && price.breakdown.reduce((sum, l) => sum + l.amountCents, 0) !== price.totalCents) price.breakdown = [];
   const routeRaw = q.route === null || q.route === undefined ? null : rec(q.route);
-  const route = routeRaw ? { distanceMeters: num(routeRaw.distanceMeters), durationSeconds: num(routeRaw.durationSeconds), polyline: str(routeRaw.polyline) } : null;
+  const route = routeRaw ? { distanceMeters: bounded(routeRaw.distanceMeters, 1e7), durationSeconds: bounded(routeRaw.durationSeconds, 1e6), polyline: str(routeRaw.polyline) } : null;
   const quoteId = typeof q.quoteId === "string" && q.quoteId ? q.quoteId : null;
   // Un prix ferme exige un identifiant de devis et un prix ; sinon la réponse est inexploitable.
   if (!requiresDevis && (!price || !quoteId)) bad();
@@ -129,7 +142,7 @@ const KINDS: SavedPlaceKind[] = ["home", "work", "other"];
 export function parseSavedPlace(raw: unknown): SavedPlace {
   const p = rec(raw);
   const kind = KINDS.find((k) => k === p.kind);
-  return { id: str(p.id), kind: kind ?? "other", label: str(p.label), address: str(p.address), lat: num(p.lat), lng: num(p.lng) };
+  return { id: str(p.id), kind: kind ?? "other", label: str(p.label), address: address(p.address), lat: lat(p.lat), lng: lng(p.lng) };
 }
 
 export function parseSavedPlaces(raw: unknown): SavedPlace[] {

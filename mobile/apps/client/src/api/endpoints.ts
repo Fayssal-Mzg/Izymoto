@@ -3,6 +3,7 @@ import {
   parseConfigSavedMax,
   parseOrderStarted,
   parsePlaceDetails,
+  parseReversePlace,
   parseQuote,
   parseSavedPlace,
   parseSavedPlaces,
@@ -31,6 +32,11 @@ export function endpoints(api: ClientApi) {
 
     async placeDetails(placeId: string, sessionToken: string): Promise<TripPoint> {
       return parsePlaceDetails(await api.request("POST", "/api/client/places/details", { body: { placeId, sessionToken } }));
+    },
+
+    /** Adresse de départ depuis la position (format accepté par le devis). Erreurs : out_of_area, place_not_found, maps_unavailable. */
+    async reverse(lat: number, lng: number): Promise<TripPoint> {
+      return parseReversePlace(await api.request("GET", "/api/client/places/reverse", { query: { lat: lat.toFixed(6), lng: lng.toFixed(6) } }));
     },
 
     async quote(depart: TripPoint, arrivee: TripPoint, when: QuoteWhen): Promise<Quote> {

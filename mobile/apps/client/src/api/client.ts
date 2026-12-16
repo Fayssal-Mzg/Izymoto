@@ -10,7 +10,8 @@ export function normalizeBaseUrl(raw: string | undefined): string {
   const value = (raw ?? "").trim().replace(/\/+$/, "");
   const devHttpAllowed = process.env.NODE_ENV !== "production";
   const isDevHttp = /^http:\/\/(localhost|127\.0\.0\.1|10\.0\.2\.2)(:\d+)?$/i.test(value);
-  if (!/^https:\/\/[^\s/]+$/i.test(value) && !(devHttpAllowed && isDevHttp)) {
+  // https strict : hôte et port seulement (ni identifiants, ni requête, ni fragment, ni chemin).
+  if (!/^https:\/\/[A-Za-z0-9.-]+(:\d{1,5})?$/.test(value) && !(devHttpAllowed && isDevHttp)) {
     throw new Error("URL du serveur invalide ou absente (EXPO_PUBLIC_API_BASE_URL).");
   }
   return value;
@@ -20,7 +21,7 @@ export type Method = "GET" | "POST" | "PUT" | "DELETE";
 
 export type FetchImpl = (
   url: string,
-  init: { method: Method; headers: Record<string, string>; body?: string; signal?: AbortSignal }
+  init: { method: Method; headers: Record<string, string>; body?: string; signal?: AbortSignal; redirect?: "error" }
 ) => Promise<{ ok: boolean; status: number; json(): Promise<unknown>; headers?: { get(name: string): string | null } }>;
 
 export interface ClientApiOptions {
@@ -38,6 +39,8 @@ export interface RequestOptions {
 }
 
 export const DEFAULT_TIMEOUT_MS = 15_000;
+/** Plafond de l'attente annoncée au client après un 429. */
+export const MAX_RETRY_AFTER_S = 120;
 const PATH = /^\/api\/client\/[A-Za-z0-9/_-]+$/;
 
 export function createClientApi(options: ClientApiOptions) {
@@ -66,6 +69,8 @@ export function createClientApi(options: ClientApiOptions) {
 
     const controller = new AbortController();
     init.signal = controller.signal;
+    // Aucune redirection suivie : le jeton Bearer ne doit jamais partir vers un autre hôte.
+    init.redirect = "error";
     const timeoutMs = opts.timeoutMs ?? options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const timeout = new Promise<never>((_, reject) => {
@@ -84,10 +89,10 @@ export function createClientApi(options: ClientApiOptions) {
         const retry = Number(res.headers?.get("Retry-After"));
         throw new ClientApiError(
           res.status,
-          typeof code === "string" ? code : res.status === 401 ? "unauthenticated" : res.status >= 500 ? "server_error" : "invalid_request",
+          typeof code === "string" ? code : res.status === 401 ? "unauthenticated" : res.status === 429 ? "rate_limited" : res.status >= 500 ? "server_error" : "invalid_request",
           typeof error === "string" ? error : "",
           extra,
-          Number.isFinite(retry) && retry > 0 ? retry : undefined
+          Number.isFinite(retry) && retry > 0 ? Math.min(retry, MAX_RETRY_AFTER_S) : undefined
         );
       }
       return data as T;

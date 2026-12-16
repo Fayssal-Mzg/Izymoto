@@ -4,7 +4,8 @@ import { nextLocationStep, type LocationStep } from "./locationFlow";
 import type { Coordinates } from "./shortcuts";
 
 // Position du client au premier plan. Ne demande jamais la permission d'elle-même : la demande système passe
-// par l'écran d'explication (`/permission-position`). Aucune position n'est envoyée au serveur dans ce lot.
+// par l'écran d'explication (`/permission-position`). La position n'est pas conservée par l'appli ; elle part au serveur Izymoto
+// seulement pour la recherche (`near` de l'autocomplétion) et l'adresse de départ (géocodage inverse, départ du devis).
 export function useUserLocation(): { step: LocationStep | "loading"; position: Coordinates | null; refresh: () => Promise<void> } {
   const [step, setStep] = useState<LocationStep | "loading">("loading");
   const [position, setPosition] = useState<Coordinates | null>(null);

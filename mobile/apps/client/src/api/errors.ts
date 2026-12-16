@@ -22,6 +22,7 @@ const MESSAGES: Record<string, string> = {
   routes_unavailable: "Le calcul de l'itinéraire est indisponible pour le moment. Réessayez dans un instant.",
   routes_failed: "Le calcul de l'itinéraire est indisponible pour le moment. Réessayez dans un instant.",
   place_not_found: "Adresse introuvable. Essayez une autre adresse.",
+  out_of_area: "Cette position est hors Île-de-France : saisissez votre départ.",
   invalid_address: "Adresse invalide. Choisissez une adresse dans la liste.",
   address_incomplete: "Adresse incomplète : il manque le code postal.",
   address_mismatch: "L'adresse et sa position ne correspondent pas. Choisissez-la de nouveau.",
@@ -51,12 +52,12 @@ export const GENERIC_ERROR = "La requête n'a pas pu aboutir. Réessayez dans un
 /** Message affichable pour toute erreur levée par le client API (ou autre). */
 export function describeApiError(error: unknown): string {
   if (!(error instanceof ClientApiError)) return GENERIC_ERROR;
-  if (error.code === "rate_limited") {
+  if (error.code === "rate_limited" || error.status === 429) {
     const wait = error.retryAfterSeconds;
     return wait && wait > 0 ? `Trop de demandes. Réessayez dans ${Math.ceil(wait)} s.` : "Trop de demandes. Réessayez dans un instant.";
   }
-  const known = MESSAGES[error.code];
-  if (known) return known;
+  // Code venu du serveur : lecture des seules clés propres (« constructor », « toString » ne sont pas des messages).
+  if (Object.prototype.hasOwnProperty.call(MESSAGES, error.code)) return MESSAGES[error.code] as string;
   if (error.status >= 500) return MESSAGES.server_error as string;
   // Le serveur renvoie un message français affichable (contrat §1) ; borné par prudence.
   return error.message && error.message.length <= 200 ? error.message : GENERIC_ERROR;
@@ -68,5 +69,5 @@ export function isStaleQuoteError(error: unknown): boolean {
 }
 
 export function isAuthError(error: unknown): boolean {
-  return error instanceof ClientApiError && (error.code === "unauthenticated" || error.code === "not_client");
+  return error instanceof ClientApiError && (error.status === 401 || error.code === "unauthenticated" || error.code === "not_client");
 }

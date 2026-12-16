@@ -1,5 +1,5 @@
 // QA M4c-0 / M4c : cas hostiles sur le client API, les lecteurs de réponses, les dates, les dernières adresses,
-// les permissions et la conformité au contrat (docs/api/client-v1.md). `it.fails("BUG …")` = défaut connu, à corriger.
+// les permissions et la conformité au contrat (docs/api/client-v1.md). `it("BUG corrigé : …")` = défaut connu, à corriger.
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -79,17 +79,18 @@ describe("réponses serveur piégées : devis", () => {
   it("mode inconnu : replié sur « now » (jamais un mode arbitraire)", () => {
     expect(parseQuote({ ...QUOTE, when: { mode: "<script>", departureAt: "x" } }).when.mode).toBe("now");
   });
-  it("prix énorme (entier sûr) accepté mais formatable sans notation scientifique", () => {
-    const q = parseQuote({ ...QUOTE, price: { ...QUOTE.price, totalCents: 9_999_999_900 } });
-    expect(formatCents(q.price!.totalCents)).toMatch(/^99 999 999,00 €$/);
+  it("prix plafonné à 10 000 € : le plafond est accepté, au-delà refusé (M4c, aller-retour 1)", () => {
+    const q = parseQuote({ ...QUOTE, price: { ...QUOTE.price, totalCents: 1_000_000, breakdown: [] } });
+    expect(q.price!.totalCents).toBe(1_000_000);
+    expect(bad({ price: { ...QUOTE.price, totalCents: 1_000_001, breakdown: [] } })).toThrow(ClientApiError);
   });
-  it.fails("BUG prix absurde (entier non sûr, 1e300 centimes) accepté par le lecteur de devis", () => {
+  it("BUG corrigé : prix absurde (entier non sûr, 1e300 centimes) accepté par le lecteur de devis", () => {
     expect(bad({ price: { ...QUOTE.price, totalCents: 1e300 } })).toThrow(ClientApiError);
   });
-  it.fails("BUG détail de prix négatif ou incohérent (somme != total, contrat §4) accepté", () => {
+  it("BUG corrigé : détail de prix négatif ou incohérent (somme != total, contrat §4) accepté", () => {
     expect(bad({ price: { ...QUOTE.price, breakdown: [{ code: "base", label: "x", amountCents: -999999 }] } })).toThrow(ClientApiError);
   });
-  it.fails("BUG un devis ferme sans itinéraire exploitable n'est pas écarté quand durée/distance sont négatives", () => {
+  it("BUG corrigé : un devis ferme sans itinéraire exploitable n'est pas écarté quand durée/distance sont négatives", () => {
     expect(bad({ route: { distanceMeters: -5, durationSeconds: -10, polyline: "x" } })).toThrow(ClientApiError);
   });
   it("commande : secrets de paiement jamais conservés, type d'intention replié sur « payment »", () => {
@@ -121,13 +122,13 @@ describe("réponses serveur piégées : adresses et lieux", () => {
     expect(() => parsePlaceDetails({})).toThrow(ClientApiError);
     expect(() => parsePlaceDetails({ place: null })).toThrow(ClientApiError);
   });
-  it.fails("BUG détail de lieu : latitude/longitude hors bornes (999) acceptées puis renvoyées au devis", () => {
+  it("BUG corrigé : détail de lieu : latitude/longitude hors bornes (999) acceptées puis renvoyées au devis", () => {
     expect(() => parsePlaceDetails({ place: { address: "a", lat: 999, lng: 2 } })).toThrow(ClientApiError);
   });
-  it.fails("BUG détail de lieu : adresse vide acceptée (le devis la refusera, mais le point entre dans le brouillon et les dernières adresses)", () => {
+  it("BUG corrigé : détail de lieu : adresse vide acceptée (le devis la refusera, mais le point entre dans le brouillon et les dernières adresses)", () => {
     expect(() => parsePlaceDetails({ place: { address: "", lat: 48.8, lng: 2.3 } })).toThrow(ClientApiError);
   });
-  it.fails("BUG lieu enregistré : coordonnées hors bornes acceptées (les dernières adresses, elles, les rejettent)", () => {
+  it("BUG corrigé : lieu enregistré : coordonnées hors bornes acceptées (les dernières adresses, elles, les rejettent)", () => {
     expect(() => parseSavedPlace({ id: "a", kind: "home", label: "x", address: "y", lat: 91, lng: 0 })).toThrow(ClientApiError);
   });
   it("lieu enregistré : genre inconnu replié sur « other », champs en trop ignorés, liste mal typée refusée", () => {
@@ -173,7 +174,7 @@ describe("expiration du devis", () => {
     expect(quoteExpired("2026-12-16T10:00:05.000Z", NOW)).toBe(true);
     expect(quoteExpired("2026-12-16T10:00:05.001Z", NOW)).toBe(false);
   });
-  it.fails("BUG expiresAt absurde (an 9999) : délai de renouvellement > 2^31 ms, setTimeout se déclenche aussitôt (boucle de requêtes)", () => {
+  it("BUG corrigé : expiresAt absurde (an 9999) : délai de renouvellement > 2^31 ms, setTimeout se déclenche aussitôt (boucle de requêtes)", () => {
     const delay = refreshDelayMs("9999-12-31T23:59:59.000Z", NOW);
     expect(delay === null || delay <= 2 ** 31 - 1).toBe(true);
   });
@@ -192,7 +193,7 @@ describe("client API : base, chemin, jeton", () => {
     expect(normalizeBaseUrl("http://localhost:3000/")).toBe("http://localhost:3000");
     expect(normalizeBaseUrl(" https://izymoto.com/// ")).toBe("https://izymoto.com");
   });
-  it.fails("BUG base https avec identifiants ou fragment/requête acceptée (https://user:pw@h, https://h#, https://h?x) : la route finirait dans le fragment", () => {
+  it("BUG corrigé : base https avec identifiants ou fragment/requête acceptée (https://user:pw@h, https://h#, https://h?x) : la route finirait dans le fragment", () => {
     for (const raw of ["https://user:pw@staging.example.test", "https://staging.example.test#", "https://staging.example.test?x=1"]) {
       expect(() => normalizeBaseUrl(raw), raw).toThrow();
     }
@@ -244,7 +245,7 @@ describe("client API : statuts d'erreur", () => {
       expect(isAuthError(e)).toBe(true);
     }
   });
-  it.fails("BUG 401 avec un code inattendu (ex. invalid_request) n'est pas traité comme une session expirée", async () => {
+  it("BUG corrigé : 401 avec un code inattendu (ex. invalid_request) n'est pas traité comme une session expirée", async () => {
     expect(isAuthError(await fail(401, { error: "x", code: "invalid_request" }))).toBe(true);
   });
   it("403 not_client : message dédié ; 403 autre : message du serveur borné", async () => {
@@ -264,7 +265,7 @@ describe("client API : statuts d'erreur", () => {
     }
     expect(describeApiError(await fail(429, { code: "rate_limited" }, { "Retry-After": "1.2" }))).toBe("Trop de demandes. Réessayez dans 2 s.");
   });
-  it.fails("BUG 429 avec Retry-After énorme (86400 s) : « Réessayez dans 86400 s » affiché tel quel, sans plafond", async () => {
+  it("BUG corrigé : 429 avec Retry-After énorme (86400 s) : « Réessayez dans 86400 s » affiché tel quel, sans plafond", async () => {
     expect(describeApiError(await fail(429, { code: "rate_limited" }, { "Retry-After": "86400" }))).not.toMatch(/86400/);
   });
   it("429 sans code : la route se comporte comme un 4xx générique, pas comme un crash", async () => {
@@ -272,7 +273,7 @@ describe("client API : statuts d'erreur", () => {
     expect(e).toBeInstanceOf(ClientApiError);
     expect(e.status).toBe(429);
   });
-  it.fails("BUG 429 sans code dans le corps : le Retry-After n'est pas utilisé pour le message (code replié sur invalid_request)", async () => {
+  it("BUG corrigé : 429 sans code dans le corps : le Retry-After n'est pas utilisé pour le message (code replié sur invalid_request)", async () => {
     expect(describeApiError(await fail(429, {}, { "Retry-After": "3" }))).toMatch(/3 s/);
   });
   it("5xx : message neutre, aucun détail du serveur (trace, HTML, SQL) n'est affiché", async () => {
@@ -298,7 +299,7 @@ describe("client API : statuts d'erreur", () => {
     const e = (await endpoints(api(fetchImpl)).quote({ ...POINT, address: "SECRET-ADRESSE-9" }, POINT, { mode: "now" }).catch((x: unknown) => x)) as ClientApiError;
     expect(JSON.stringify({ m: e.message, c: e.code, x: e.extra, s: e.status, d: describeApiError(e) })).not.toMatch(/jeton-firebase|SECRET-ADRESSE-9/);
   });
-  it.fails("BUG describeApiError : un code serveur « constructor » / « toString » renvoie une fonction au lieu d'un texte", async () => {
+  it("BUG corrigé : describeApiError : un code serveur « constructor » / « toString » renvoie une fonction au lieu d'un texte", async () => {
     for (const code of ["constructor", "toString", "__proto__", "hasOwnProperty"]) {
       const msg = describeApiError(await fail(400, { error: "Message.", code }));
       expect(typeof msg, code).toBe("string");
@@ -460,20 +461,21 @@ describe("dates (heure de Paris)", () => {
     expect(parisWall(at("2026-12-31T23:30:00Z")).toISOString()).toBe("2027-01-01T00:30:00.000Z");
   });
   it("borne basse 15 min et arrondi aux 5 min supérieures", () => {
-    // 10:00:00 Paris exactement → 10:15 ; 10:00 (+1 min) → 10:20 ; 10:03 → 10:20 (10:18 arrondi).
+    // 15 min + 1 min de marge, arrondi aux 5 min supérieures : 10:00 -> 10:16 -> 10:20 ; 10:04 -> 10:20 ; 10:05 -> 10:21 -> 10:25.
     const now = (hhmm: string) => at(`2027-01-15T${hhmm}:00Z`); // + 1 h = Paris
-    expect(laterBounds(now("09:00")).min.toISOString()).toBe("2027-01-15T10:15:00.000Z");
+    expect(laterBounds(now("09:00")).min.toISOString()).toBe("2027-01-15T10:20:00.000Z");
     expect(laterBounds(now("09:01")).min.toISOString()).toBe("2027-01-15T10:20:00.000Z");
-    expect(laterBounds(now("09:03")).min.toISOString()).toBe("2027-01-15T10:20:00.000Z");
-    expect(laterBounds(now("09:05")).min.toISOString()).toBe("2027-01-15T10:20:00.000Z");
+    expect(laterBounds(now("09:04")).min.toISOString()).toBe("2027-01-15T10:20:00.000Z");
+    expect(laterBounds(now("09:05")).min.toISOString()).toBe("2027-01-15T10:25:00.000Z");
     expect(laterBounds(now("09:06")).min.toISOString()).toBe("2027-01-15T10:25:00.000Z");
     for (let m = 0; m < 60; m++) expect(laterBounds(at(`2027-01-15T09:${String(m).padStart(2, "0")}:00Z`)).min.getUTCMinutes() % 5).toBe(0);
   });
-  it("validateLater : 14 min refusé, 15 min accepté, un an accepté, un an + 5 min refusé", () => {
+  it("validateLater : 14 min refusé, 20 min accepté (15 min + marge, arrondi), un an accepté, un an + 5 min refusé", () => {
     const now = at("2027-01-15T09:00:00Z");
     const wall = parisWall(now).getTime();
     expect(validateLater(new Date(wall + 14 * 60_000), now)).toMatch(/au moins 15 minutes/);
-    expect(validateLater(new Date(wall + 15 * 60_000), now)).toBeNull();
+    expect(validateLater(new Date(wall + 15 * 60_000), now)).toMatch(/au moins 15 minutes/);
+    expect(validateLater(new Date(wall + 20 * 60_000), now)).toBeNull();
     expect(validateLater(new Date(wall + 365 * 86_400_000), now)).toBeNull();
     expect(validateLater(new Date(wall + 365 * 86_400_000 + 5 * 60_000), now)).toMatch(/l'année/);
     expect(validateLater(new Date(wall - 3_600_000), now)).not.toBeNull();
@@ -506,11 +508,11 @@ describe("dates (heure de Paris)", () => {
     const now = at("2027-03-01T10:00:00Z");
     expect(laterBounds(now).max.toISOString().slice(0, 10)).toBe("2028-02-29");
   });
-  it.fails("BUG nuit du passage à l'heure d'été (28 mars 2027) : le plus tôt proposé tombe dans l'heure inexistante 02:xx (heure murale qui n'existe pas à Paris)", () => {
+  it("BUG corrigé : nuit du passage à l'heure d'été (28 mars 2027) : le plus tôt proposé tombe dans l'heure inexistante 02:xx (heure murale qui n'existe pas à Paris)", () => {
     const min = laterBounds(at("2027-03-28T00:50:00Z")).min; // 01 h 50 à Paris, +15 min = 02 h 05 inexistante
     expect(min.getUTCHours()).not.toBe(2);
   });
-  it.fails("BUG les secondes de « maintenant » sont ignorées : à 10:00:59 le plus tôt proposé (10:15) est à 14 min 01 s, donc refusé par le serveur (date_too_soon)", () => {
+  it("BUG corrigé : les secondes de « maintenant » sont ignorées : à 10:00:59 le plus tôt proposé (10:15) est à 14 min 01 s, donc refusé par le serveur (date_too_soon)", () => {
     const now = at("2027-01-15T09:00:59Z");
     const minPariswall = laterBounds(now).min.getTime();
     const leadMs = minPariswall - (parisWall(now).getTime() + 59_000);
@@ -560,7 +562,7 @@ describe("dernières adresses : stockage, isolement, corruption", () => {
     expect(JSON.parse(serializeRecents(many))).toHaveLength(RECENTS_MAX);
     expect(parseRecents(serializeRecents(many.slice(0, 3)))).toEqual(many.slice(0, 3));
   });
-  it.fails("BUG dernières adresses : redoubler une adresse (casse différente) sans nom efface le nom d'affichage déjà mémorisé", () => {
+  it("BUG corrigé : dernières adresses : redoubler une adresse (casse différente) sans nom efface le nom d'affichage déjà mémorisé", () => {
     const out = addRecent([p(1, { name: "Maison" })], { ...p(1), address: "1 RUE X, 75001 PARIS" });
     expect(out[0]!.name).toBe("Maison");
   });
@@ -579,7 +581,7 @@ describe("dernières adresses : effacement à la déconnexion (lecture du code d
     expect(hooks).toMatch(/setItem\(RECENTS_KEY \+ uid/);
     expect(hooks).not.toMatch(/getItem\(RECENTS_KEY\)/);
   });
-  it.fails("BUG useRecents : au changement de compte (uid), la liste du compte précédent reste en mémoire tant que la lecture du nouveau compte n'a pas abouti, et n'est jamais vidée si uid devient undefined", () => {
+  it("BUG corrigé : useRecents : au changement de compte (uid), la liste du compte précédent reste en mémoire tant que la lecture du nouveau compte n'a pas abouti, et n'est jamais vidée si uid devient undefined", () => {
     expect(hooks).toMatch(/setRecents\(\[\]\)/);
   });
 });
@@ -601,7 +603,7 @@ describe("lieux enregistrés (limite, doublons) : ce que fait l'appli", () => {
     await e.saveSavedPlace({ kind: "home", label: "Domicile", point: { ...POINT, address: "autre" } });
     expect(calls.every((c) => c.init.method === "POST")).toBe(true); // jamais d'id local fabriqué
   });
-  it.fails("BUG écran Lieux : aucune vérification locale de la limite avant l'envoi (la limite n'est contrôlée que par le 409 du serveur) ni de doublon d'adresse « Autre »", () => {
+  it("BUG corrigé : écran Lieux : aucune vérification locale de la limite avant l'envoi (la limite n'est contrôlée que par le 409 du serveur) ni de doublon d'adresse « Autre »", () => {
     expect(lieux).toMatch(/places\.length\s*>=\s*max/);
   });
 });
