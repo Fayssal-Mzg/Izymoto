@@ -226,6 +226,7 @@ function RootStack() {
         <Stack.Protected guard={kind === "active"}>
           <Stack.Screen name="index" options={{ headerShown: false }} />
           <Stack.Screen name="recherche" options={{ title: "Recherche" }} />
+          <Stack.Screen name="carte" options={{ title: "Choisir sur la carte" }} />
           <Stack.Screen name="proposition" options={{ title: "Votre course" }} />
           <Stack.Screen name="paiement" options={{ title: "Paiement", headerBackVisible: false, gestureEnabled: false }} />
           <Stack.Screen name="course" options={{ headerShown: false, gestureEnabled: false }} />
