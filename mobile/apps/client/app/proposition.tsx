@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View } from "react-native";
+import { Pressable, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View } from "react-native";
 import { Redirect, useRouter } from "expo-router";
 import type { TripPoint } from "../src/api/types";
 import { BigButton } from "../src/components/BigButton";
@@ -15,6 +15,7 @@ import { useDraft } from "../src/trip/hooks";
 import { useQuote } from "../src/trip/useQuote";
 import { MINUTE_STEP, clampLater, defaultLater, dayOptions, formatDay, formatTime, laterBounds, stepWall, validateLater, whenPayload, withDay } from "../src/trip/when";
 import { useSession } from "../src/session";
+import { Spinner } from "../src/ui";
 import { colors, radius, spacing } from "../src/theme";
 
 const MAX_NOTE = 500;
@@ -140,7 +141,7 @@ function PropositionScreen({ depart, arrivee }: { depart: TripPoint; arrivee: Tr
           ) : null}
 
           {loading && !quote ? (
-            <View style={styles.center}><ActivityIndicator color={colors.navy} /></View>
+            <View style={styles.center}><Spinner /></View>
           ) : quote?.requiresDevis ? (
             <View style={{ gap: spacing.xs }}>
               <Text style={styles.devisTitle}>Ce trajet nécessite un devis personnalisé.</Text>

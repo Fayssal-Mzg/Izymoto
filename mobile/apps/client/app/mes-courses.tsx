@@ -1,11 +1,11 @@
 import { useState } from "react";
-import { ActivityIndicator, Pressable, StyleSheet, Text, View } from "react-native";
+import { Pressable, StyleSheet, Text, View } from "react-native";
 import { useRouter } from "expo-router";
 import { Segmented } from "../src/components/Segmented";
 import { detailHref } from "../src/ride/links";
 import { formatRideDate, paymentLabel, rideAmountLabel, statusLabel, type HistoryRide, type RideScope } from "../src/ride/history";
 import { useRideHistory } from "../src/ride/useHistory";
-import { Body, Button, ErrorText, Screen, Title } from "../src/ui";
+import { Body, Button, ErrorText, Screen, Spinner, Title } from "../src/ui";
 import { colors, radius, spacing, TOUCH_MIN } from "../src/theme";
 
 // Mes courses (M4f) : « À venir » et « Passées », pages du serveur. Une carte compacte par course ; le détail est
@@ -24,7 +24,7 @@ export default function MesCourses() {
         onChange={setScope}
       />
       <ErrorText>{error}</ErrorText>
-      {rides === null ? <ActivityIndicator color={colors.navy} /> : null}
+      {rides === null ? <Spinner /> : null}
       {rides !== null && rides.length === 0 ? (
         <Body muted>{error ? "Impossible de charger vos courses." : scope === "upcoming" ? "Aucune course à venir." : "Aucune course passée."}</Body>
       ) : null}

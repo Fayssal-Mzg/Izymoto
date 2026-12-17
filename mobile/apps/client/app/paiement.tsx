@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ActivityIndicator, StyleSheet, View } from "react-native";
+import { StyleSheet, View } from "react-native";
 import { useRouter } from "expo-router";
 import { clientApi } from "../src/api/instance";
 import { BigButton } from "../src/components/BigButton";
@@ -9,7 +9,7 @@ import { courseHref } from "../src/ride/links";
 import { isRideId } from "../src/ride/ride";
 import { pendingStoreForCurrentUser } from "../src/payment/useCheckout";
 import { clearDraft } from "../src/trip/draft";
-import { Body, Screen, Title, colors } from "../src/ui";
+import { Body, Screen, Spinner, Title } from "../src/ui";
 
 // Confirmation de la course (M4d) : après la PaymentSheet, demande au serveur de créer la réservation (`finalize`,
 // idempotent). En cas de coupure, « Réessayer » ; la même finalisation est relancée au lancement suivant de l'appli.
@@ -57,7 +57,7 @@ export default function Paiement() {
         <Title>Confirmation de votre course</Title>
         {state.kind === "working" ? (
           <>
-            <ActivityIndicator size="large" color={colors.navy} />
+            <Spinner size="large" />
             <Body muted>Un instant, nous confirmons votre course.</Body>
           </>
         ) : (

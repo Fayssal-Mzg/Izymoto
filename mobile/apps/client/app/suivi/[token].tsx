@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { ActivityIndicator, StyleSheet, Text, View } from "react-native";
+import { StyleSheet, Text, View } from "react-native";
 import { Redirect, useLocalSearchParams, useRouter } from "expo-router";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { apiBaseUrlRaw, getFirebaseAuth } from "@izymoto/shared";
@@ -8,7 +8,7 @@ import { createPoller } from "../../src/ride/poller";
 import { courseHref } from "../../src/ride/links";
 import { SHARE_TOKEN_RE, createShareStore, fetchPublicShare, type PublicShare } from "../../src/ride/share";
 import { etaText } from "../../src/ride/ride";
-import { Screen } from "../../src/ui";
+import { Screen, Spinner } from "../../src/ui";
 import { colors, spacing } from "../../src/theme";
 
 // Suivi d'un trajet partagé (lien universel /t/{jeton}, D-033). Si le lien est celui d'une course de ce compte
@@ -85,7 +85,7 @@ function SuiviScreen({ token }: { token: string }) {
             <Text style={styles.muted}>Ce lien cesse de fonctionner à la fin de la course.</Text>
           </>
         ) : (
-          <ActivityIndicator size="large" color={colors.navy} />
+          <Spinner size="large" />
         )}
         <BigButton label="Retour à l'accueil" onPress={home} />
       </View>

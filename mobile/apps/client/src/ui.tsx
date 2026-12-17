@@ -10,7 +10,7 @@ import {
   type TextInputProps,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { colors } from "./theme";
+import { colors, spacing } from "./theme";
 
 export { colors };
 
@@ -22,6 +22,11 @@ export function Screen({ children }: { children: ReactNode }) {
       </ScrollView>
     </SafeAreaView>
   );
+}
+
+// Indicateur de chargement centré horizontalement, partout dans l'appli.
+export function Spinner({ size = "small", color = colors.navy }: { size?: "small" | "large"; color?: string }) {
+  return <ActivityIndicator size={size} color={color} style={styles.spinner} />;
 }
 
 export function Loading() {
@@ -125,7 +130,8 @@ export function Field(props: TextInputProps & { label: string }) {
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.cream },
   center: { alignItems: "center", justifyContent: "center" },
-  content: { padding: 20, gap: 16, flexGrow: 1 },
+  content: { paddingHorizontal: spacing.lg, paddingTop: 20, paddingBottom: spacing.xl, gap: 16, flexGrow: 1 },
+  spinner: { alignSelf: "center" },
   title: { fontSize: 26, fontWeight: "700", color: colors.navy },
   body: { fontSize: 16, lineHeight: 23, color: colors.text },
   error: { fontSize: 15, color: colors.danger },
