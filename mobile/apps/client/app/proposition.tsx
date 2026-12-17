@@ -6,14 +6,15 @@ import { BigButton } from "../src/components/BigButton";
 import { BottomSheet } from "../src/components/BottomSheet";
 import { RouteMap } from "../src/components/RouteMap";
 import { Segmented } from "../src/components/Segmented";
+import { LaterPicker } from "../src/components/LaterPicker";
 import { ShortcutChip } from "../src/components/ShortcutChip";
 import { Stepper } from "../src/components/Stepper";
 import { useCheckout } from "../src/payment/useCheckout";
-import { draftReady } from "../src/trip/draft";
+import { draftReady, getDraft, initialWhen, setDraft } from "../src/trip/draft";
 import { formatCents, formatDistance, formatDuration } from "../src/trip/format";
 import { useDraft } from "../src/trip/hooks";
 import { useQuote } from "../src/trip/useQuote";
-import { MINUTE_STEP, clampLater, defaultLater, dayOptions, formatDay, formatTime, laterBounds, stepWall, validateLater, whenPayload, withDay } from "../src/trip/when";
+import { clampLater, validateLater, whenPayload } from "../src/trip/when";
 import { useSession } from "../src/session";
 import { Spinner } from "../src/ui";
 import { colors, radius, spacing } from "../src/theme";
@@ -35,8 +36,18 @@ function PropositionScreen({ depart, arrivee }: { depart: TripPoint; arrivee: Tr
   const { session } = useSession();
   const phoneVerified = session.status === "ready" && session.gate.kind === "active" && session.gate.phoneVerified;
   const { height } = useWindowDimensions();
-  const [mode, setMode] = useState<"now" | "later">("now");
-  const [later, setLater] = useState<Date>(() => defaultLater(new Date()));
+  // Moment présélectionné à l'accueil (« Prise en charge plus tard »), modifiable ici ; le choix est reporté au brouillon.
+  const [initial] = useState(() => initialWhen(getDraft(), new Date()));
+  const [mode, setModeState] = useState(initial.mode);
+  const [later, setLaterState] = useState<Date>(initial.later);
+  const setMode = (next: "now" | "later") => {
+    setModeState(next);
+    setDraft({ mode: next, later: next === "later" ? later : null });
+  };
+  const changeLater = (next: Date) => {
+    setLaterState(next);
+    setDraft({ later: next });
+  };
   const [optionsOpen, setOptionsOpen] = useState(false);
   const [note, setNote] = useState("");
   const [luggage, setLuggage] = useState(0);
@@ -56,10 +67,6 @@ function PropositionScreen({ depart, arrivee }: { depart: TripPoint; arrivee: Tr
   // Affichage : adresse et coordonnées retenues par le serveur (celles du devis), sinon celles de la sélection.
   const shownDepart: TripPoint = quote?.depart ? { ...depart, ...quote.depart } : depart;
   const shownArrivee: TripPoint = quote?.arrivee ? { ...arrivee, ...quote.arrivee } : arrivee;
-
-  const now = new Date();
-  const bounds = laterBounds(now);
-  const days = dayOptions(now);
 
   const order = async () => {
     if (!quote?.quoteId || !quote.price || ordering) return;
@@ -122,23 +129,7 @@ function PropositionScreen({ depart, arrivee }: { depart: TripPoint; arrivee: Tr
             onChange={setMode}
           />
 
-          {mode === "later" ? (
-            <View style={{ gap: spacing.sm }}>
-              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: spacing.sm }}>
-                {days.map((day) => {
-                  const on = day.getUTCFullYear() === later.getUTCFullYear() && day.getUTCMonth() === later.getUTCMonth() && day.getUTCDate() === later.getUTCDate();
-                  return (
-                    <View key={day.getTime()} style={on ? styles.dayOn : undefined}>
-                      <ShortcutChip label={formatDay(day)} onPress={() => setLater(withDay(later, day, new Date()))} />
-                    </View>
-                  );
-                })}
-              </ScrollView>
-              <Stepper label="Heure" value={formatTime(later)} onMinus={() => setLater(stepWall(later, -60, new Date()))} onPlus={() => setLater(stepWall(later, 60, new Date()))} minusDisabled={later.getTime() <= bounds.min.getTime()} plusDisabled={later.getTime() >= bounds.max.getTime()} />
-              <Stepper label="Minutes" value={`${String(later.getUTCMinutes()).padStart(2, "0")}`} onMinus={() => setLater(stepWall(later, -MINUTE_STEP, new Date()))} onPlus={() => setLater(stepWall(later, MINUTE_STEP, new Date()))} minusDisabled={later.getTime() <= bounds.min.getTime()} plusDisabled={later.getTime() >= bounds.max.getTime()} />
-              {laterError ? <Text style={styles.error}>{laterError}</Text> : null}
-            </View>
-          ) : null}
+          {mode === "later" ? <LaterPicker later={later} onChange={changeLater} error={laterError} /> : null}
 
           {loading && !quote ? (
             <View style={styles.center}><Spinner /></View>
@@ -215,5 +206,4 @@ const styles = StyleSheet.create({
   notice: { fontSize: 14, color: colors.navy, backgroundColor: colors.mintSoft, borderRadius: radius.sm, padding: spacing.sm },
   link: { fontSize: 15, fontWeight: "600", color: colors.navy, textDecorationLine: "underline" },
   input: { minHeight: 72, borderWidth: 1, borderColor: colors.border, borderRadius: radius.sm, padding: spacing.md, fontSize: 16, color: colors.text, textAlignVertical: "top" },
-  dayOn: { borderRadius: radius.pill, borderWidth: 2, borderColor: colors.navy },
 });

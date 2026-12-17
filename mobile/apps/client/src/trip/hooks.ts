@@ -6,7 +6,8 @@ import { clientApi } from "../api/instance";
 import { describeApiError } from "../api/errors";
 import type { Suggestion, TripPoint } from "../api/types";
 import { createDebouncer, createLatestGuard } from "./requestGuard";
-import { getDraft, subscribeDraft } from "./draft";
+import { departKeyToResolve, type Position } from "./departState";
+import { getDraft, setDraft, subscribeDraft } from "./draft";
 import { RECENTS_KEY, addRecent, parseRecents, serializeRecents } from "./recents";
 import { AUTOCOMPLETE_DEBOUNCE_MS, makeSessionToken, searchableInput } from "./sessionToken";
 
@@ -122,8 +123,38 @@ export type DevicePointResult = { point: TripPoint; message: null } | { point: n
 export async function resolveDevicePoint(position: { latitude: number; longitude: number }): Promise<DevicePointResult> {
   try {
     const place = await clientApi.reverse(position.latitude, position.longitude);
-    return { point: { ...place, name: "Ma position" }, message: null };
+    return { point: place, message: null };
   } catch (error) {
     return { point: null, message: describeApiError(error) };
   }
+}
+
+// Départ pré-rempli dès l'ouverture : adresse exacte de la position (géocodage inverse du serveur). Ne remplace jamais
+// un départ déjà choisi ; une position déjà tentée n'est pas relancée. Échec : message court, départ laissé vide.
+export function useAutoDepart(position: Position | null) {
+  const [resolving, setResolving] = useState(false);
+  const [message, setMessage] = useState<string | null>(null);
+  const lastKey = useRef<string | null>(null);
+  const busy = useRef(false);
+  const hasDepart = useDraft().depart !== null;
+
+  useEffect(() => {
+    const key = departKeyToResolve({ hasDepart, position, lastKey: lastKey.current, busy: busy.current });
+    if (!key || !position) return;
+    lastKey.current = key;
+    busy.current = true;
+    setResolving(true);
+    void resolveDevicePoint(position).then(({ point, message: failure }) => {
+      busy.current = false;
+      setResolving(false);
+      if (!point) {
+        setMessage(failure);
+        return;
+      }
+      setMessage(null);
+      if (!getDraft().depart) setDraft({ depart: point });
+    });
+  }, [hasDepart, position]);
+
+  return { resolving, message };
 }
