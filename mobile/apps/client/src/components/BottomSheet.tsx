@@ -27,7 +27,7 @@ export function BottomSheet({ children }: { children: ReactNode }) {
     <Animated.View
       style={[
         styles.sheet,
-        { paddingBottom: Math.max(insets.bottom, spacing.lg), bottom: keyboard },
+        { paddingBottom: insets.bottom + spacing.lg, bottom: keyboard },
         {
           opacity: slide,
           transform: [{ translateY: slide.interpolate({ inputRange: [0, 1], outputRange: [60, 0] }) }],

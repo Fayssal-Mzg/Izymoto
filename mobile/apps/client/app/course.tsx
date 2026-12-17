@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useReducer, useRef, useState } from "react";
-import { ActivityIndicator, Linking, Pressable, Share, StyleSheet, Text, View } from "react-native";
+import { Linking, Pressable, Share, StyleSheet, Text, View } from "react-native";
 import { Redirect, Stack, useLocalSearchParams, useRouter } from "expo-router";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { getFirebaseAuth } from "@izymoto/shared";
@@ -30,6 +30,7 @@ import {
 import { createShareStore, shareErrorMessage, shareMessage } from "../src/ride/share";
 import { useRide } from "../src/ride/useRide";
 import { SUPPORT_PHONE_TEL } from "../src/constants";
+import { Spinner } from "../src/ui";
 import { colors, radius, spacing, TOUCH_MIN } from "../src/theme";
 
 const SHEET_HEIGHT_ESTIMATE = 330;
@@ -131,9 +132,9 @@ function CourseScreen({ id, openCancelPanel }: { id: string; openCancelPanel: bo
       <View style={[styles.root, styles.center]}>
         <Stack.Screen options={{ headerShown: false }} />
         {loading ? (
-          <ActivityIndicator size="large" color={colors.navy} />
+          <Spinner size="large" />
         ) : (
-          <View style={[styles.errorBox, { paddingBottom: Math.max(insets.bottom, spacing.lg) }]}>
+          <View style={[styles.errorBox, { paddingBottom: insets.bottom + spacing.lg }]}>
             <Text style={styles.title}>{fatal ? "Course introuvable" : "Connexion impossible"}</Text>
             <Text style={styles.body}>{error ?? "Cette course n'est pas disponible."}</Text>
             {fatal ? null : <BigButton label="Réessayer" onPress={refresh} />}
@@ -198,7 +199,7 @@ function RideSheet(props: {
       <Text style={styles.title} accessibilityRole="header">
         {phaseTitle(view)}
       </Text>
-      {view.status === "searching" ? <ActivityIndicator color={colors.navy} style={styles.spinner} /> : null}
+      {view.status === "searching" ? <Spinner /> : null}
       {subtitle ? <Text style={styles.body}>{subtitle}</Text> : null}
       {eta && !terminal ? <Text style={styles.eta}>{eta}</Text> : null}
       {view.tracking?.position?.stale ? <Text style={styles.muted}>Position du chauffeur en attente de mise à jour.</Text> : null}
@@ -247,7 +248,7 @@ function CancelPanel({
       <Text style={styles.title} accessibilityRole="header">
         Annuler la course ?
       </Text>
-      {state.step === "loading" ? <ActivityIndicator color={colors.navy} style={styles.spinner} /> : null}
+      {state.step === "loading" ? <Spinner /> : null}
       {state.step === "confirm" ? (
         <>
           {state.note ? <Text style={styles.warning}>{state.note}</Text> : null}
@@ -304,7 +305,6 @@ const styles = StyleSheet.create({
   muted: { fontSize: 14, color: colors.muted },
   eta: { fontSize: 17, fontWeight: "600", color: colors.navy },
   warning: { fontSize: 14, lineHeight: 20, color: colors.danger },
-  spinner: { alignSelf: "flex-start" },
   secondaryRow: { flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
   link: { minHeight: TOUCH_MIN, justifyContent: "center", paddingHorizontal: spacing.xs, borderRadius: radius.sm },
   linkText: { fontSize: 16, fontWeight: "600", color: colors.navy, textAlign: "center" },
