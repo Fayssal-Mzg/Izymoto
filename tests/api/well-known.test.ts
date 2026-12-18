@@ -19,7 +19,10 @@ describe("/.well-known/apple-app-site-association", () => {
     expect(json.applinks.details[0].components).toEqual([
       expect.objectContaining({ "/": "/chauffeur/inscription*", exclude: true }),
       { "/": "/chauffeur" },
-      { "/": "/chauffeur/*" },
+      { "/": "/chauffeur/courses*" },
+      { "/": "/chauffeur/mes-courses*" },
+      { "/": "/chauffeur/profil*" },
+      { "/": "/chauffeur/connexion*" },
     ]);
     expect(json).not.toHaveProperty("webcredentials");
   });
@@ -45,13 +48,13 @@ describe("/.well-known/apple-app-site-association", () => {
     expect((await aasa().json()).applinks.details[0].appIDs).toEqual(["ABCDE12345.com.izymoto.chauffeur"]);
   });
 
-  it("l'exclusion de l'inscription chauffeur précède la règle /chauffeur/* (ordre = priorité)", async () => {
+  it("l'exclusion de l'inscription chauffeur précèdes règles ouvertes (ordre = priorité)", async () => {
     vi.stubEnv("APPLE_TEAM_ID", "ABCDE12345");
     const comps = (await aasa().json()).applinks.details[0].components as Array<Record<string, unknown>>;
     const excl = comps.findIndex((c) => c["/"] === "/chauffeur/inscription*" && c.exclude === true);
-    const all = comps.findIndex((c) => c["/"] === "/chauffeur/*");
+    const first = comps.findIndex((c) => !c.exclude);
     expect(excl).toBeGreaterThanOrEqual(0);
-    expect(all).toBeGreaterThan(excl);
+    expect(first).toBeGreaterThan(excl);
     expect(comps.filter((c) => !c.exclude).every((c) => String(c["/"]).startsWith("/chauffeur"))).toBe(true);
   });
 });
